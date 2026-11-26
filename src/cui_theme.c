@@ -272,6 +272,7 @@ void cui__theme_init(cui_ctx *ui, cui_theme_mode mode, cui_accent accent) {
     ui->mode = mode;
     ui->accent = accent;
     cui__theme_build(&ui->target_theme, mode, accent);
+    if (ui->theme_builder.build) ui->theme_builder.build(&ui->target_theme, mode, accent, ui->theme_builder.user);
     ui->theme = ui->target_theme;
     ui->from_theme = ui->theme;
     ui->theme_t = 1;
@@ -281,6 +282,11 @@ static void cui__theme_retarget(cui_ctx *ui) {
     cui_theme keep = ui->theme;
     ui->from_theme = ui->theme;
     cui__theme_build(&ui->target_theme, ui->mode, ui->accent);
+    if (ui->theme_builder.build) {
+        ui->theme_builder.build(&ui->target_theme, ui->mode, ui->accent, ui->theme_builder.user);
+        ui->theme_t = 0;
+        return;   /* the builder owns every field */
+    }
     /* keep user customizations of the non-color fields */
     memcpy(ui->target_theme.shadow_resting, keep.shadow_resting, sizeof keep.shadow_resting);
     ui->target_theme.radius_control = keep.radius_control;
@@ -307,6 +313,15 @@ cui_accent cui_get_accent(cui_ctx *ui) { return ui->accent; }
 
 cui_theme *cui_theme_get(cui_ctx *ui) { return &ui->theme; }
 
+void cui_set_theme_builder(cui_ctx *ui, cui_theme_builder build, void *user) {
+    ui->theme_builder.build = build;
+    ui->theme_builder.user = user;
+    cui__theme_build(&ui->target_theme, ui->mode, ui->accent);
+    if (build) build(&ui->target_theme, ui->mode, ui->accent, user);
+    ui->theme = ui->from_theme = ui->target_theme;
+    ui->theme_t = 1;
+}
+
 void cui_set_reduced_motion(cui_ctx *ui, bool reduced) {
     ui->reduced_motion = reduced;
     ui->theme.motion = reduced ? 0.0f : 1.0f;
@@ -319,15 +334,23 @@ void cui__theme_update(cui_ctx *ui) {
     ui->theme_t = dur > 0 ? CUI_MIN(1.0f, ui->theme_t + ui->step / dur) : 1.0f;
     float t = ui->theme_t;
     t = 1 - (1 - t) * (1 - t) * (1 - t);   /* ease out */
-    for (int i = 0; i < CUI_TOKEN_COUNT; i++)
-        ui->theme.colors[i] = cui_mix(ui->from_theme.colors[i], ui->target_theme.colors[i], t);
-    cui_color *tf = &ui->from_theme.tone_sky, *tt = &ui->target_theme.tone_sky, *td = &ui->theme.tone_sky;
+    /* every field the new theme's (sizes, radii, the menu look, shadows), the colors on their way to it;
+     * keeping the old fields left menus and syntax colors in the theme the app started with */
+    float motion = ui->theme.motion;
+    const cui_theme *from = &ui->from_theme, *to = &ui->target_theme;
+    cui_theme next = *to;
+    next.motion = motion;
+    for (int i = 0; i < CUI_TOKEN_COUNT; i++) next.colors[i] = cui_mix(from->colors[i], to->colors[i], t);
+    const cui_color *tf = &from->tone_sky, *tt = &to->tone_sky;
+    cui_color *td = &next.tone_sky;
     for (int i = 0; i < 7; i++) td[i] = cui_mix(tf[i], tt[i], t);
-    for (int i = 0; i < 2; i++) {
-        ui->theme.shadow_resting[i] = ui->target_theme.shadow_resting[i];
-        ui->theme.shadow_raised[i] = ui->target_theme.shadow_raised[i];
-        ui->theme.shadow_floating[i] = ui->target_theme.shadow_floating[i];
-    }
+    for (int i = 0; i < 10; i++)
+        next.syntax[i] = from->syntax[i].a && to->syntax[i].a ? cui_mix(from->syntax[i], to->syntax[i], t) : to->syntax[i];
+    const cui_menu_look *mf = &from->menu, *mt = &to->menu;
+    if (mf->bg.a && mt->bg.a) next.menu.bg = cui_mix(mf->bg, mt->bg, t);
+    if (mf->highlight.a && mt->highlight.a) next.menu.highlight = cui_mix(mf->highlight, mt->highlight, t);
+    if (mf->highlight_fg.a && mt->highlight_fg.a) next.menu.highlight_fg = cui_mix(mf->highlight_fg, mt->highlight_fg, t);
+    ui->theme = next;
     if (ui->theme_t < 1) ui->animating = true;
 }
 

@@ -2809,6 +2809,168 @@ static void test_json_tokens(void) {
     cui_destroy(ui);
 }
 
+/* the same line drawn by the code block, the code editor and the diff viewer:
+ * with the built-in C colors (0), with spans that say the same (1), with
+ * spans that say something else (2), and as plain text (3) */
+typedef struct { int mode; char buf[64]; } syntax_case;
+
+static const cui_syntax_span *syntax_fence_spans(void *user, const char *lang, const char *code, int len, int *count);
+
+static void build_syntax(cui_ctx *ui, void *user) {
+    syntax_case *c = user;
+    static const char *code = "int x = 1;\n\tx = 22; // n\n";
+    /* what the C tokenizer makes of it: int (a type), =, 1, ;, =, 22, ;, // n */
+    static const cui_syntax_span same[] = {
+        { 0, 3, CUI_SYNTAX_TYPE }, { 6, 1, CUI_SYNTAX_PUNCT }, { 8, 1, CUI_SYNTAX_NUMBER }, { 9, 1, CUI_SYNTAX_PUNCT },
+        { 14, 1, CUI_SYNTAX_PUNCT }, { 16, 2, CUI_SYNTAX_NUMBER }, { 18, 1, CUI_SYNTAX_PUNCT }, { 20, 4, CUI_SYNTAX_COMMENT },
+    };
+    static const cui_syntax_span other[] = { { 0, 5, CUI_SYNTAX_STRING }, { 11, 12, CUI_SYNTAX_TYPE } };
+    const cui_syntax_span *sp = c->mode == 1 ? same : c->mode == 2 ? other : NULL;
+    int n = c->mode == 1 ? (int)(sizeof same / sizeof same[0]) : c->mode == 2 ? 2 : 0;
+    const char *lang = c->mode == 3 ? "text" : "c";
+    snprintf(c->buf, sizeof c->buf, "%s", code);
+    cui_column(ui, .pad = 10, .gap = 10) {
+        cui_code_block(ui, "block", code, .lang = lang, .no_header = true, .spans = sp, .span_count = n);
+        cui_code_editor(ui, "editor", c->buf, sizeof c->buf, .lang = lang, .read_only = true, .height = 60, .spans = sp, .span_count = n);
+        cui_diff_view(ui, "diff", "", code, .language = lang, .mode = CUI_DIFF_INLINE, .new_spans = sp, .new_span_count = n, .height = 80);
+        cui_markdown(ui, "md", c->mode == 3 ? "```text\nint x = 1;\n\tx = 22; // n\n```\n" : "```c\nint x = 1;\n\tx = 22; // n\n```\n",
+                     .code_spans = sp ? syntax_fence_spans : NULL, .code_spans_user = c);
+    }
+}
+
+/* a fence asks with its language and text (no final newline); answer with build_syntax's spans */
+static const cui_syntax_span *syntax_fence_spans(void *user, const char *lang, const char *code, int len, int *count) {
+    syntax_case *c = user;
+    static const cui_syntax_span same[] = {
+        { 0, 3, CUI_SYNTAX_TYPE }, { 6, 1, CUI_SYNTAX_PUNCT }, { 8, 1, CUI_SYNTAX_NUMBER }, { 9, 1, CUI_SYNTAX_PUNCT },
+        { 14, 1, CUI_SYNTAX_PUNCT }, { 16, 2, CUI_SYNTAX_NUMBER }, { 18, 1, CUI_SYNTAX_PUNCT }, { 20, 4, CUI_SYNTAX_COMMENT },
+    };
+    static const cui_syntax_span other[] = { { 0, 5, CUI_SYNTAX_STRING }, { 11, 12, CUI_SYNTAX_TYPE } };
+    if (strcmp(lang, "c") || len != 23 || strncmp(code, "int x = 1;", 10)) return NULL;
+    *count = c->mode == 1 ? (int)(sizeof same / sizeof same[0]) : 2;
+    return c->mode == 1 ? same : other;
+}
+
+static uint64_t syntax_pixels(int mode) {
+    cui_ctx *ui = new_ctx();
+    syntax_case c = { mode, { 0 } };
+    run(ui, build_syntax, &c, 3);
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    size_t n = (size_t)dd->width_px * dd->height_px * 4;
+    unsigned char *px = malloc(n);
+    cui_sw_render(g_sw, dd, px, dd->width_px, dd->height_px, dd->width_px * 4, CUI_SW_RGBA);
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; i++) h = (h ^ px[i]) * 1099511628211ull;
+    free(px);
+    cui_destroy(ui);
+    return h;
+}
+
+/** App spans replace the built-in colors: the same spans draw the same pixels, other spans other pixels. */
+/* ---- font collections ---- */
+
+static unsigned char *read_font_file(const char *name, size_t *size) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", CUI_TEST_FONT_DIR, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    unsigned char *buf = n > 0 ? malloc((size_t)n) : NULL;
+    if (buf && fread(buf, 1, (size_t)n, f) != (size_t)n) { free(buf); buf = NULL; }
+    fclose(f);
+    *size = buf ? (size_t)n : 0;
+    return buf;
+}
+
+static void put_be32(unsigned char *p, size_t v) { p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }
+
+/* a .ttc holding two fonts: table offsets in a collection count from the start of the file */
+static unsigned char *make_collection(const unsigned char *a, size_t na, const unsigned char *b, size_t nb, size_t *size) {
+    size_t head = 20, total = head + na + nb;
+    unsigned char *c = calloc(1, total);
+    memcpy(c, "ttcf", 4);
+    put_be32(c + 4, 0x00010000);
+    put_be32(c + 8, 2);
+    put_be32(c + 12, head);
+    put_be32(c + 16, head + na);
+    memcpy(c + head, a, na);
+    memcpy(c + head + na, b, nb);
+    size_t starts[2] = { head, head + na };
+    for (int f = 0; f < 2; f++) {
+        unsigned char *dir = c + starts[f];
+        int tables = dir[4] << 8 | dir[5];
+        for (int t = 0; t < tables; t++) {
+            unsigned char *rec = dir + 12 + t * 16 + 8;
+            size_t off = (size_t)rec[0] << 24 | (size_t)rec[1] << 16 | (size_t)rec[2] << 8 | rec[3];
+            put_be32(rec, off + starts[f]);
+        }
+    }
+    *size = total;
+    return c;
+}
+
+static void test_font_collection(void) {
+    printf("font collections: cui_font_load_memory_face loads one face of a .ttc\n");
+    size_t na, nb;
+    unsigned char *a = read_font_file("Inter-Regular.ttf", &na), *b = read_font_file("GeistMono-Regular.ttf", &nb);
+    CHECK(a && b);
+    if (!a || !b) { free(a); free(b); return; }
+    size_t nc;
+    unsigned char *c = make_collection(a, na, b, nb, &nc);
+    cui_ctx *ui = new_ctx();
+    cui_font inter = cui_font_load_memory_face(ui, c, nc, false, 0);
+    cui_font mono = cui_font_load_memory_face(ui, c, nc, false, 1);
+    CHECK(inter >= 0 && mono >= 0);
+    /* face 1 is the monospaced one: i and m as wide; face 0 is Inter, the same as CUI_FONT_BODY */
+    cui_text_metrics mi = cui_measure_text(ui, mono, 14, "i", 1), mm = cui_measure_text(ui, mono, 14, "m", 1);
+    cui_text_metrics ii = cui_measure_text(ui, inter, 14, "iiii", 4), bi = cui_measure_text(ui, CUI_FONT_BODY, 14, "iiii", 4);
+    CHECK(fabsf(mi.width - mm.width) < 0.01f);
+    CHECK(fabsf(ii.width - bi.width) < 0.01f);
+    CHECK(cui_font_load_memory_face(ui, c, nc, false, 2) < 0);
+    CHECK(cui_font_load_memory_face(ui, c, nc, false, -1) < 0);
+    CHECK(cui_font_load_memory_face(ui, a, na, false, 1) < 0);      /* a single font has only face 0 */
+    CHECK(cui_font_load_memory_face(ui, a, na, true, 0) >= 0);
+    cui_destroy(ui);
+    free(c); free(a); free(b);
+}
+
+static void test_missing_glyphs(void) {
+    printf("missing glyphs: characters no font has are reported once\n");
+    cui_ctx *ui = new_ctx();
+    uint32_t got[8];
+    CHECK(cui_missing_glyphs(ui, got, 8) == 0);
+    /* Hangul and Thai are not in the embedded fonts; Latin, controls, joiners and private use are not reported */
+    const char *text = "Hello \xed\x95\x9c \xe0\xb8\x81\xe2\x80\x8d\x01\xee\x80\x80\xef\xb8\x8f \xed\x95\x9c";
+    cui_measure_text(ui, CUI_FONT_BODY, 14, text, -1);
+    CHECK(cui_missing_glyphs(ui, got, 1) == 1 && got[0] == 0xD55C);   /* oldest first, max respected */
+    CHECK(cui_missing_glyphs(ui, got, 8) == 1 && got[0] == 0x0E01);
+    cui_measure_text(ui, CUI_FONT_MEDIUM, 14, text, -1);                /* seen already, in any font */
+    CHECK(cui_missing_glyphs(ui, got, 8) == 0);
+    /* many characters: the set grows and each comes out once */
+    char many[4 * 600 + 1]; int len = 0;
+    for (uint32_t cp = 0xAC00; cp < 0xAC00 + 600; cp++) {
+        many[len++] = (char)(0xE0 | (cp >> 12)); many[len++] = (char)(0x80 | ((cp >> 6) & 0x3F)); many[len++] = (char)(0x80 | (cp & 0x3F));
+    }
+    cui_measure_text(ui, CUI_FONT_MONO, 14, many, len);
+    cui_measure_text(ui, CUI_FONT_MONO, 14, many, len);
+    int total = 0, ordered = 1; uint32_t next = 0xAC00, buf[64];
+    for (int n; (n = cui_missing_glyphs(ui, buf, 64)) > 0; total += n)
+        for (int i = 0; i < n; i++) ordered &= buf[i] == next++;
+    CHECK(total == 600 && ordered);
+    cui_destroy(ui);
+}
+
+static void test_syntax_spans(void) {
+    printf("syntax spans: code block, editor, diff and markdown fences take the app's colors\n");
+    uint64_t builtin = syntax_pixels(0), same = syntax_pixels(1), other = syntax_pixels(2), plain = syntax_pixels(3);
+    CHECK(same == builtin);
+    CHECK(other != builtin);
+    CHECK(other != plain);
+    CHECK(builtin != plain);
+}
+
 typedef struct { int count, first, last; } grid_range_case;
 
 /** Build only the rows in the returned range for the current grid size. */
@@ -10333,6 +10495,9 @@ int main(void) {
     test_checklist();
     test_data_grid();
     test_json_tokens();
+    test_syntax_spans();
+    test_font_collection();
+    test_missing_glyphs();
     test_cell_text_before_row();
     test_data_grid_shrinks();
     test_data_grid_home_range();

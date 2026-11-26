@@ -212,7 +212,9 @@ You own the buffer; CUI never writes past `cap`. Returns flags: `CUI_CHANGED`, `
 | `icon` | Leading icon |
 | `password` | Masks the text and adds a show/hide button that honors `disabled` |
 | `clearable` | Adds a clear button when not empty (always on for `cui_search`). Hidden for `read_only` fields; `Ctrl+Z` restores the cleared text |
-| `autofocus`, `read_only`, `disabled`, `size`, `width` | |
+| `autofocus` | Takes the keyboard when the field appears (each time, so a field in a popover opened again gets it again) and when the flag turns on for a field already shown |
+| `read_only`, `disabled`, `size`, `width` | |
+| `bare` | No box of its own: no background, border, padding or focus ring, only the text, placeholder, caret and selection. For a field inside a box you draw, such as a search bar with toggles in it. `height` sets its height |
 
 Editing: click to place the caret, drag or Shift+arrows to select, double click selects a word, triple click selects everything. Ctrl (Option on macOS) with arrows or Backspace moves or deletes by word. Home/End, Ctrl+A, cut, copy, paste, undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y; Cmd on macOS). Esc clears the selection, then leaves the field. Full UTF-8.
 
@@ -394,9 +396,9 @@ cui_popover(ui, "filters", .width = 280) {
 }
 ```
 
-Anchored to the component before it, flips to stay on screen. Options: `placement`, `width`, `pad`, `gap`.
+Anchored to the component before it, flips to stay on screen. Options: `placement`, `width`, `pad`, `gap`. To hang it from something painted inside a canvas (an item of a status bar), call `cui_popover_anchor(ui, "id", rect)` each frame before it: it is placed around that rectangle instead.
 
-The block runs only while the popover is on screen. You keep no state: the library stores whether it is open under `id`, and `cui_popover_toggle`, `cui_popover_open` and `cui_popover_close` change that from anywhere in the same id scope, while `cui_popover_is_open` reads it. Call `cui_popover` on every frame, right after the control it should hang from, not inside that control's `if`. A press outside closes it. `width` is in points; without it the panel is as wide as its content and at least as wide as its anchor. Use a dialog when the rest of the window must wait, and a dropdown menu for a list of commands.
+The block runs only while the popover is on screen. You keep no state: the library stores whether it is open under `id`, and `cui_popover_toggle`, `cui_popover_open` and `cui_popover_close` change that from anywhere in the same id scope, while `cui_popover_is_open` reads it. Call `cui_popover` on every frame, right after the control it should hang from, not inside that control's `if`. It is at most 420 points high and never taller than the room on its side of the anchor; what does not fit is clipped, so give a long list a `max_height` column with a scroll in it, and it shrinks first. With `.menu = true` it is a menu: the menu look (`cui_theme.menu`) and arrow keys, for `cui_menu_item`s under a button of your own. A press outside closes it, and so does the window losing focus (unless `cui_popover_keep_open(ui, "id", true)`). `width` is in points; without it the panel is as wide as its content and at least as wide as its anchor. Use a dialog when the rest of the window must wait, and a dropdown menu for a list of commands.
 
 Keyboard: Enter or Space on the trigger opens the popover. Tab moves through what is inside, and Esc closes it.
 
@@ -419,6 +421,8 @@ Appears after a short delay. Moving on to a neighbour while it is open, it glide
 The hover delay is measured in elapsed time, including when the app sleeps between frames.
 
 Keyboard: a tooltip takes no focus. It belongs to the control before it, which keeps its own keys.
+
+For something painted inside a canvas (one button of a status bar), `cui_tooltip_rect(ui, "Settings", rect)` takes the rectangle in window coordinates instead of the part before it, and shows while the pointer rests in it.
 
 ## Dialog
 
@@ -447,6 +451,17 @@ cui_dialog(ui, "Edit profile", &open, .draggable = true, .resizable = true) { /*
 ```
 
 Escape first clears a text selection or leaves the focused editor. Once focus leaves the editor, the next Escape can close the dialog.
+
+
+### Bare modal
+
+`cui_modal` is a dialog with nothing of its own inside: the window dims and a panel of a fixed size opens in the middle, with no title, close button or padding, so the app lays out its own card (a settings window with a list of pages at the left). It closes on Esc and on a click outside unless `.persistent`, and keeps the keyboard while open. In a window too small for it, it shrinks to leave `.margin` (32) free around it and clips what no longer fits.
+
+```c
+cui_modal(ui, "settings", &open, .width = 1040, .height = 720) {
+    cui_row(ui, .width = CUI_FILL, .height = CUI_FILL) { /* the pages, then the page */ }
+}
+```
 
 ## Sheet
 

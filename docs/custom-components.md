@@ -43,6 +43,27 @@ if (c.pressed) level = c.mouse.x / c.rect.w;
 
 The user data is shallow-copied (pass `sizeof`), because painting happens at the end of the frame. If it contains pointers to temporary data, use `cui_frame_strdup` or `cui_frame_alloc` to keep the pointed-to data alive through paint. A zero or unrepresentable allocation size returns `NULL` without consuming frame memory. `cui_canvas_result` has `rect`, `hovered`, `pressed`, `clicked` and `mouse` (relative to the canvas). The canvas clips to its rectangle.
 
+`pressed` holds for every frame the button is down over the canvas; act on a click in `clicked`, or remember the last frame's `pressed` to catch the press as it starts. The result arrives after the paint data is copied, so to paint a hover in the same frame, ask first: `cui_hovered_id(ui)` is the interactive part under the pointer this frame (hit tested like the result's `hovered`, so a part clipped by a scroll area or under a menu is not it).
+
+```c
+row_data d = { .hovered = cui_hovered_id(ui) == cui_make_id(ui, "row") };
+cui_canvas(ui, "row", CUI_FILL, CUI_PX(24), paint_row, &d, sizeof d);
+```
+
+A canvas paints inside its rectangle. To show something past it for a moment, as a list row that shows its whole text over its neighbours while hovered, paint it with `cui_paint_overlay(ui, paint, &data, sizeof data)`: the function runs once the page is drawn, with the window's rectangle, under menus, popovers and tooltips, and takes no input, so a click still goes to the row under it.
+
+### Painting past the box
+
+A painter is clipped to its canvas's rectangle. Pass `.unclipped = true` to
+let it draw outside, for example a guide line that runs through the gap
+between two rows. The clips of the canvas's ancestors (a scroll view, a box
+with `.clip`) still apply, and the pointer only reaches the canvas's own
+rectangle.
+
+```c
+cui_canvas_ex(ui, "guide", CUI_PX(1), CUI_FILL, paint_guide, NULL, 0, &(cui_canvas_opts){ .unclipped = true });
+```
+
 ### Keyboard focus
 
 Pass `cui_canvas_ex` the option `.focusable = true` to make the canvas a
@@ -61,6 +82,12 @@ was submitted and enabled. Use `cui_focus_visible(ui, id)` in the painter to
 decide when to draw a focus ring. A painter can also use `cui_set_cursor` for
 a resize grip or other hit area. CUI starts each frame with the arrow cursor,
 so request the cursor each frame it applies.
+
+A canvas that takes text (an editor of your own) draws the input method's
+composition itself: `cui_preedit_text(ui, &caret)` returns the text being
+composed ("" when none) and the composing caret's byte offset. Tell the input
+method where your caret is with `cui_set_text_input_rect(ui, rect)` each frame
+the canvas has the keyboard, so its candidate window opens beside it.
 
 ### Wheel input
 
@@ -100,6 +127,7 @@ All coordinates are in points; CUI handles the display scale.
 | `cui_draw_polygon(ui, points, n, color)` | Convex, anti-aliased |
 | `cui_draw_arc(ui, center, radius, a0, a1, thickness, color)` | Angles in radians |
 | `cui_draw_text(ui, font, size, pos, color, text, len)` | `len` -1 for the whole string |
+| `cui_draw_text_slanted(ui, font, size, pos, color, text, len, shear)` | slanted around the baseline (a synthesized italic); `shear` 0.2 is about 11 degrees |
 | `cui_draw_icon(ui, CUI_ICON_*, rect, size, color)` | Centered in `rect` |
 | `cui_draw_image(ui, texture, rect, uv, radius, tint)` | Rounded images too |
 | `cui_push_clip(ui, r)` / `cui_pop_clip(ui)` | |

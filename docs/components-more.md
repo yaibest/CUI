@@ -804,6 +804,24 @@ Returns nothing. `source` is your string, read on every frame, so it can change 
 
 Keyboard: the copy button takes Tab, and Enter or Space presses it. The code itself takes no focus.
 
+#### Your own syntax colors
+
+The built-in highlighter reads one line at a time from word lists, which is quick and right most of the time. When your app parses the code itself, with tree-sitter for example, hand the code block, the code editor or the diff viewer its result as spans: byte ranges of the text with a kind each, sorted by start and not overlapping.
+
+```c
+static const cui_syntax_span spans[] = { { 0, 3, CUI_SYNTAX_TYPE }, { 4, 4, CUI_SYNTAX_FUNCTION } };   /* "int main..." */
+cui_code_block(ui, "src", source, .lang = "c", .spans = spans, .span_count = 2);
+cui_code_editor(ui, "file", buf, sizeof buf, .read_only = true, .spans = spans, .span_count = 2);
+cui_diff_view(ui, "diff", before, after, .old_spans = old_spans, .old_span_count = n_old, .new_spans = spans, .new_span_count = 2);
+cui_markdown(ui, "reply", reply, .code_spans = fence_spans, .code_spans_user = app);   /* asked for each fenced block */
+```
+
+The kinds are the built-in highlighter's: `CUI_SYNTAX_KEYWORD`, `TYPE`, `STRING`, `NUMBER`, `COMMENT`, `FUNCTION`, `PREPROC`, `PUNCT` and `CONSTANT`, in the same theme colors, and bytes outside every span are plain text. The markdown view asks `code_spans` for every fenced code block it draws, with the fence's language in lower case and the block's text; return your spans for it (valid until the frame ends) or NULL for the built-in colors. With spans the component does not run its own highlighter; `lang` still names the language in the code block's title bar. Spans describe the text they were computed for: in an editable editor, compute them again when the result says the text `changed`. Spans past the end of the text are ignored, and one that overlaps the one before it starts where that one ends.
+
+To draw fenced code blocks your own way (a frame of your own, a copy button that shows on hover), give the markdown view `.code_block`: it is called where each block goes, with the language (lower case, `"text"` for none), the code (frame memory) and the block's index in the text, and builds the block with ordinary components; `code_spans` is not asked then.
+
+The colors of the kinds come from the theme. To use your own, set `cui_theme_get(ui)->syntax[kind]` (or set them in a theme builder, so they follow light and dark); a color left with alpha 0 keeps CUI's.
+
 ### JSON viewer
 
 JSON shown as a tree that folds, with a color for each type of value.
@@ -864,7 +882,7 @@ if (error_line) cui_code_editor_goto(ui, "shader", error_line, error_column);   
 
 Editable code for shader editors, script consoles and config files, with the code block's highlighting (C, C++, JavaScript, TypeScript, Python, Rust, Go, JSON and shell, or plain text with no `lang`), its surface and its monospace font. You own the text: a NUL terminated buffer and its capacity, edited in place. An edit that would not fit is refused whole, never cut in half, and the result reports it (`refused`) so you can say so. The result also gives the caret's line and column (columns count a tab to its stop), the selection as byte offsets, the line count, whether the text changed this frame and, with the find bar open, how many matches there are and which one is selected. A gutter on the left numbers the lines and marks the caret's line, which also gets a quiet band across the editor; the bracket beside the caret and its partner are boxed. Lines never wrap: long ones scroll sideways under the gutter, which stays, and a hairline marks the gutter's edge while the code is scrolled. Only the lines in view are tokenized and drawn, so a file of tens of thousands of lines scrolls and types like a short one. `.read_only` keeps selection, copy, find and go to line but refuses every edit; `.placeholder` shows while the text is empty; `.tab_size` (default 4) and `.use_tabs` choose how indentation is typed; `.height` defaults to 320 points and a negative height fills the space. `cui_code_editor_goto` puts the caret at a line and column, `cui_code_editor_select` selects bytes and `cui_code_editor_find` opens the find bar with a query; each focuses the editor and scrolls there on its next frame (call them from the same id scope).
 
-Use `.lang = "text"` for plain text without syntax colors. Leading spaces and tabs preserve the visible text on the line; tabs advance to the next `.tab_size` column stop.
+Use `.lang = "text"` for plain text without syntax colors, or `.spans` for colors your app computed (see [Your own syntax colors](#your-own-syntax-colors)). Leading spaces and tabs preserve the visible text on the line; tabs advance to the next `.tab_size` column stop.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/components/code-editor-text-dark.png"><img src="images/components/code-editor-text.png" alt="Plain-text code editor preserving spaces and tab indentation"></picture>
 
@@ -895,7 +913,7 @@ if (cui_icon_button(ui, CUI_ICON_ARROW_DOWN, .tooltip = "Next change", .shortcut
 cui_textf(ui, "+%d -%d", r.added, r.removed);
 ```
 
-Split mode puts the old text on the left and the new on the right, rows aligned with a quiet filler opposite added or removed lines; inline mode shows removed lines above the lines that replaced them. Below `split_min_width` (560 points by default) split shows inline, so the view reads on a phone, and `r.mode` says which mode is shown. Each side has its line numbers and a + or - sign, added lines are tinted with the success color and removed lines with the danger color, and the words that changed inside a replaced line get a stronger tint. With `.language` the code keeps its syntax colors. Lines longer than the view scroll sideways, both sides together.
+Split mode puts the old text on the left and the new on the right, rows aligned with a quiet filler opposite added or removed lines; inline mode shows removed lines above the lines that replaced them. Below `split_min_width` (560 points by default) split shows inline, so the view reads on a phone, and `r.mode` says which mode is shown. Each side has its line numbers and a + or - sign, added lines are tinted with the success color and removed lines with the danger color, and the words that changed inside a replaced line get a stronger tint. With `.language` the code keeps its syntax colors, and `.old_spans` and `.new_spans` give each side colors your app computed (see [Your own syntax colors](#your-own-syntax-colors)). Lines longer than the view scroll sideways, both sides together.
 
 Unchanged stretches keep `.context` lines (3) next to each change and fold the rest into a "42 unchanged lines" row that opens on a click (`.no_fold` shows everything). With the view focused, N or Alt+Down goes to the next change and P or Alt+Up to the previous one, E opens every fold and Shift+E folds them again, arrows and Page Up/Down scroll, and clicking a change selects it. `.current` is read and written, so buttons only have to change the number; the result also has the `+added -removed` summary, the change count and whether the texts were diffed again this frame.
 
@@ -2100,6 +2118,10 @@ if (ev & CUI_COMPOSER_REMOVE) remove_file(removed);
 ```
 
 The text area grows with its content up to `max_lines`, then scrolls. Enter sends and Shift+Enter starts a new line. Send stays disabled while the draft is empty, and while `busy` it becomes a stop button. The model picker can also be used alone: `cui_model_picker(ui, "model", models, n, &model)`. With `mic` the composer also records voice messages: see [Voice recorder](#voice-recorder).
+
+To fit an app's own look, `.bg`, `.border_color` and `.radius` set the box's color, border and corners, and `.flat` drops its shadow. `.tools` is a function the composer calls in its bottom row, after the attach button and the model picker, to build the app's own controls there: an agent menu, a mode switch, a file picker. `.focus` gives the text the keyboard in the frame it is set, for a button elsewhere that sends the person back to writing.
+
+Paste in the text sets `CUI_COMPOSER_PASTE` in the result (the clipboard's text goes in as always). An app that takes pictures or files looks at the clipboard then: `cui_app_clipboard_files(NULL)` for files copied in a file manager, else `cui_app_clipboard_image(NULL, 0, &len)` for a picture as PNG bytes. Both return memory you free, or NULL.
 
 ### Suggestions, response actions and the context meter
 

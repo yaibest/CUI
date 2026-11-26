@@ -38,7 +38,7 @@ cui_app_destroy(app);
 | `fixed_size` | The window cannot be resized. |
 | `continuous` | Draw every frame even when nothing changes, for games and video. |
 | `no_vsync` | With OpenGL, do not wait for the display. Frames are still capped at 120 Hz or the refresh rate. |
-| `hidden` | Create the window without showing it, for tests. |
+| `hidden` | Create the window without showing it, for tests. On macOS the app also stays out of the Dock and the app switcher and never takes the focus. Frames still render, so `cui_app_screenshot` works. |
 | `renderer` | `CUI_RENDERER_AUTO` (default), `CUI_RENDERER_OPENGL`, `CUI_RENDERER_SOFTWARE` or `CUI_RENDERER_GPU` (Direct3D 12, Vulkan or Metal, in builds that have it; OpenGL if it cannot start). |
 | `theme`, `accent` | The theme and accent to start with. |
 | `follow_system_theme` | Use the system's light or dark setting where the platform reports it. `cui_app_follow_system_theme` turns it on or off while the app runs. |
@@ -84,6 +84,13 @@ cui_app *next = cui_app_create(&(cui_app_desc){ .title = "Notes", .placement = &
 ```
 
 A placement holds the size and place the window has when it is neither maximized nor minimized, and whether it is maximized, so a window closed maximized reopens maximized and restores to its normal size. For a minimized window it holds the state the window comes back in: one closed from the taskbar reopens maximized if it was minimized from maximized. The size is in points; the position is the top-left corner of the window's content in desktop coordinates (pixels on Windows and X11, points on macOS), only to be passed back. A place on a monitor that is no longer there is left to the system. Wayland lets a window neither read nor choose its place: there `has_position` is false and the compositor places the window.
+
+An app that draws its own title bar (tabs in it, say) sets `custom_titlebar`. On macOS the content then reaches the window's top edge under a transparent title bar with no title; the window buttons stay, centered in the top `titlebar_height` points with the close button's left edge at `titlebar_buttons_left`. Start a window drag from a left press in your bar with `cui_app_drag_window(NULL)` and call `cui_app_titlebar_double_click(NULL)` on a double click there; `cui_app_titlebar_buttons_end(NULL)` says where the buttons end so the bar can start after them (0 in full screen). Other platforms keep the system title bar for now.
+
+```c
+cui_app *app = cui_app_create(&(cui_app_desc){ .title = "Editor", .custom_titlebar = true,
+                                               .titlebar_height = 52, .titlebar_buttons_left = 20 });
+```
 
 `cui_app_native_window` returns the system's handle (an `HWND`, an `NSWindow *`, an X11 `Window`, an `SDL_Window *` or a `GLFWwindow *`) for the things CUI does not wrap, such as a window icon or a system tray entry. `cui_app_backend` names the backend in use.
 

@@ -91,6 +91,7 @@ void cui__apply_box(cui_ctx *ui, cui_node *n, const cui_box *b) {
     n->elevation_alpha = 1;
     if (b->clip) n->flags |= CUI_NF_CLIP;
     if (b->opacity > 0) n->opacity = b->opacity;
+    if (b->scale > 0) n->scale = b->scale;
 }
 
 int cui__leaf(cui_ctx *ui, cui_id id, cui_size w, cui_size h) {
@@ -702,6 +703,63 @@ static void cui__resolve_direction(cui_ctx *ui, int i, bool inherited) {
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) cui__resolve_direction(ui, c, n->rtl);
 }
 
+/* a placed subtree moved up or down (scroll anchoring), its recorded rects with it */
+static void cui__shift_y(cui_ctx *ui, int i, float dy) {
+    cui_node *n = &ui->nodes[i];
+    n->rect.y += dy;
+    cui__record_rect(ui, n);
+    for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__shift_y(ui, c, dy);
+    for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) cui__shift_y(ui, c, dy);
+}
+
+/* the placed content and the offset moved by d (the offset into the content grows by d) */
+static void cui__scroll_move(cui_ctx *ui, cui_node *n, float d) {
+    n->scroll_y += d;
+    for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__shift_y(ui, c, -d);
+    for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) cui__shift_y(ui, c, -d);
+}
+
+/* cui_scroll_anchor: once the scroll area's content is placed, the anchor back where it was on screen;
+ * cui_scroll_stick_end: the offset at the end of it */
+static void cui__scroll_keep_anchor(cui_ctx *ui, int i) {
+    cui_node *n = &ui->nodes[i];
+    cui_scroll_state *ss = cui_state(ui, n->id, sizeof(cui_scroll_state));
+    cui_id want = ss->anchor_want;
+    bool end = ss->end_want;
+    ss->anchor_want = 0;
+    ss->end_want = false;
+    float px = ui->scale > 0 ? ui->scale : 1;   /* targets on device pixels, as the offset is (cui__scroll_begin_ex) */
+    if (end) {
+        float max_y = roundf(CUI_MAX(0, n->content_h - n->rect.h) * px) / px, d = max_y - n->scroll_y;
+        ss->anchor = 0;
+        ss->y = ss->ty = max_y;
+        if (fabsf(d) > 0.01f) cui__scroll_move(ui, n, d);
+        return;
+    }
+    int a = -1;
+    for (int k = i + 1; want && k < ui->node_count && a < 0; k++) {
+        if (ui->nodes[k].id != want) continue;
+        int up = ui->nodes[k].parent;
+        while (up >= 0 && up != i) up = ui->nodes[up].parent;
+        if (up == i) a = k;
+    }
+    if (a < 0) { ss->anchor = 0; return; }
+    float top = n->rect.y + n->pad[0] - n->scroll_y;   /* the content's top on screen */
+    float at = ui->nodes[a].rect.y - top;
+    if (ss->anchor == want) {
+        float moved = at - ss->anchor_y, max_y = CUI_MAX(0, n->content_h - n->rect.h);
+        float to = roundf(cui__clampf(n->scroll_y + moved, 0, max_y) * px) / px, d = to - n->scroll_y;
+        if (fabsf(d) > 0.01f) {
+            ss->y += d;
+            ss->ty = cui__clampf(ss->ty + d, 0, max_y);
+            cui__scroll_move(ui, n, d);
+            ss = cui_state(ui, n->id, sizeof(cui_scroll_state));   /* recording the rects may have moved the state */
+        }
+    }
+    ss->anchor = want;
+    ss->anchor_y = at;
+}
+
 /* Pass 5: positions, top down. */
 static void cui__place(cui_ctx *ui, int i) {
     cui_node *n = &ui->nodes[i];
@@ -829,6 +887,7 @@ static void cui__place(cui_ctx *ui, int i) {
         }
         cui__place(ui, c);
     }
+    if (n->flags & CUI_NF_SCROLL_Y) cui__scroll_keep_anchor(ui, i);
 }
 
 static cui_rect cui__anchor_rect(cui_ctx *ui, cui_id anchor) {
@@ -865,13 +924,21 @@ static void cui__layout_float(cui_ctx *ui, int i) {
         cui_rect A = cui__anchor_rect(ui, n->anchor);
         switch (n->placement) {
         case CUI_PLACE_BOTTOM_START: case CUI_PLACE_BOTTOM: case CUI_PLACE_BOTTOM_END:
-            y = A.y + A.h + off;
-            if (y + H > vh - margin && A.y - off - H >= margin) y = A.y - off - H;
+        case CUI_PLACE_TOP_START: case CUI_PLACE_TOP: case CUI_PLACE_TOP_END: {
+            /* the side asked for; the other when only it has room; when neither has, the roomier one,
+             * the panel no taller than that room (it never slides over its anchor) */
+            float below = vh - margin - (A.y + A.h + off), above = A.y - off - margin;
+            bool down = n->placement <= CUI_PLACE_BOTTOM_END;
+            float want = down ? below : above, other = down ? above : below;
+            if (H > want && H <= other) down = !down;
+            else if (H > want && H > other) {
+                if (other > want) down = !down;
+                H = CUI_MAX(0, CUI_MAX(want, other));
+                n->rect.h = H;
+            }
+            y = down ? A.y + A.h + off : A.y - off - H;
             break;
-        case CUI_PLACE_TOP_START: case CUI_PLACE_TOP: case CUI_PLACE_TOP_END:
-            y = A.y - off - H;
-            if (y < margin && A.y + A.h + off + H <= vh - margin) y = A.y + A.h + off;
-            break;
+        }
         case CUI_PLACE_RIGHT_START: case CUI_PLACE_RIGHT:
             x = A.x + A.w + off;
             if (x + W > vw - margin && A.x - off - W >= margin) x = A.x - off - W;
@@ -1101,11 +1168,36 @@ void cui_wheel_region(cui_ctx *ui, cui_id id, cui_rect rect) {
     if (!cui_is_disabled(ui)) cui__paint_wheel_hit(ui, id, rect);   /* a disabled canvas leaves the wheel to the page */
 }
 
+typedef struct cui__overlay { cui_paint_fn fn; void *user; struct cui__overlay *next; } cui__overlay;
+
+void cui_paint_overlay(cui_ctx *ui, cui_paint_fn paint, const void *user, size_t user_size) {
+    if (!paint) return;
+    cui__overlay *o = cui__frame_alloc(ui, sizeof *o);
+    if (!o) return;
+    o->fn = paint;
+    o->user = (void *)user;
+    if (user && user_size) {
+        o->user = cui__frame_alloc(ui, user_size);
+        if (!o->user) return;
+        memcpy(o->user, user, user_size);
+    }
+    o->next = NULL;
+    cui__overlay **at = &ui->building.overlays;
+    while (*at) at = &(*at)->next;   /* in the order they were asked for */
+    *at = o;
+}
+
 void cui__paint(cui_ctx *ui) {
     if (ui->node_count == 0) return;
     cui_rect full = { 0, 0, ui->vw, ui->vh };
     ui->current_layer = 0;
     cui__paint_node(ui, 0, full);
+    /* overlays: over the page, under its floating layers (menus, popovers, tooltips), no hit test */
+    for (cui__overlay *o = ui->building.overlays; o; o = o->next) {
+        cui_push_clip(ui, full);
+        o->fn(ui, full, o->user);
+        cui_pop_clip(ui);
+    }
     /* floating layers, by z then creation order */
     int n = ui->float_count;
     int *order = cui__frame_alloc(ui, sizeof(int) * (size_t)(n > 0 ? n : 1));

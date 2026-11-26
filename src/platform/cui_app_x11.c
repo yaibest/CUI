@@ -1,5 +1,6 @@
 /* X11 backend (Linux, BSD). Uses Xlib for windows and input, XIM for text
- * input with the candidate window at the caret, GLX (loaded at runtime) for
+ * input (the composition drawn by CUI at the caret when the input method
+ * supports on-the-spot callbacks, else in its own window at the caret), GLX (loaded at runtime) for
  * OpenGL and XPutImage for the software renderer. Links only against libX11. */
 #include "cui_platform.h"
 
@@ -62,8 +63,13 @@ typedef struct {
     XIM im;
     XIC ic;
     XFontSet ic_fontset;       /* core font set; XIMPreeditPosition needs one for the preedit */
-    XVaNestedList ime_attrs;   /* XNSpotLocation (+ XNFontSet) handed to the IC, updated in place */
+    XVaNestedList ime_attrs;   /* the preedit attributes the IC was created with */
+    XVaNestedList ime_spot_attrs;   /* just XNSpotLocation, sent when the caret moves */
     XPoint ime_spot;           /* caret, in window pixels */
+    XICCallback ime_start;     /* on-the-spot: preedit start (it returns a length limit) */
+    XIMCallback ime_cb[3];     /* on-the-spot: preedit done, draw, caret */
+    wchar_t *preedit;          /* on-the-spot: the composition the input method reported */
+    int preedit_len, preedit_cap, preedit_caret;
     bool ime_spot_ok;          /* the IC takes a spot, so the IME opens at the caret */
     bool ime_spot_set;
     unsigned long event_mask;
@@ -158,57 +164,159 @@ static bool cui__x11_load_glx(cui__x11 *x) {
     return x->GetProcAddress && x->MakeCurrent && x->SwapBuffers && x->DestroyContext;
 }
 
-/* Input styles to ask for, best first. XIMPreeditPosition is the only one that
- * gives the input method a spot (XNSpotLocation) to open its candidate list and
- * its preedit at; XIMPreeditNothing leaves it guessing. A spot needs an
- * XFontSet, which XIM uses to draw the preedit: CUI draws its own text, so a
- * font set of the server's default font is enough. Status is never drawn by
- * CUI. The best style without a spot comes back through `fallback`; the return
- * value is 0 when the input method lists no style at all. */
-static unsigned long cui__x11_style(XIM im, bool have_fontset, unsigned long *fallback) {
-    unsigned long want[4];
-    int count = 0;
-    if (have_fontset) {
-        want[count++] = XIMPreeditPosition | XIMStatusNothing;
-        want[count++] = XIMPreeditPosition | XIMStatusNone;
-    }
-    want[count++] = XIMPreeditNothing | XIMStatusNothing;
-    want[count++] = XIMPreeditNothing | XIMStatusNone;
+/* ---- input method ----
+ * Styles, best first:
+ *  - XIMPreeditCallbacks (on the spot): the input method reports its
+ *    composition through the callbacks below and CUI draws it in the focused
+ *    field (cui_input_preedit), as on macOS and Windows.
+ *  - XIMPreeditPosition (over the spot): the input method draws the
+ *    composition itself at a spot (XNSpotLocation), which needs an XFontSet;
+ *    CUI draws its own text, so the server's default font is enough.
+ *  - XIMPreeditNothing: the input method opens where it guesses.
+ * Both of the first two get the caret as a spot (set_text_input_rect below)
+ * for the candidate list. Status is never drawn by CUI. */
 
-    unsigned long style = 0, plain = 0;
-    XIMStyles *styles = NULL;
-    if (XGetIMValues(im, XNQueryInputStyle, &styles, NULL) != NULL || !styles) return 0;
-    for (int w = 0; w < count && !style; w++)
-        for (int i = 0; i < styles->count_styles && !style; i++)
-            if (styles->supported_styles[i] == want[w]) style = want[w];
-    for (int w = 0; w < count && !plain; w++) {
-        if (want[w] & XIMPreeditPosition) continue;
-        for (int i = 0; i < styles->count_styles && !plain; i++)
-            if (styles->supported_styles[i] == want[w]) plain = want[w];
-    }
-    XFree(styles);
-    *fallback = plain;
-    return style;
+static bool cui__x11_ime_supports(XIMStyles *styles, unsigned long style) {
+    for (int i = 0; i < styles->count_styles; i++) if (styles->supported_styles[i] == style) return true;
+    return false;
 }
 
-/* An XIC for the text fields. With a spot the input method is told where the
- * caret is whenever it moves (see set_text_input_rect below), so the candidate
- * window opens there instead of at the pointer. */
-static XIC cui__x11_create_ic(cui__x11 *x) {
-    unsigned long plain = 0;
-    unsigned long style = cui__x11_style(x->im, x->ic_fontset != NULL, &plain);
-    if (style & XIMPreeditPosition) {
-        x->ime_attrs = XVaCreateNestedList(0, XNSpotLocation, &x->ime_spot, XNFontSet, x->ic_fontset, NULL);
-        XIC ic = XCreateIC(x->im, XNInputStyle, style, XNClientWindow, x->win, XNFocusWindow, x->win,
-                           XNPreeditAttributes, x->ime_attrs, NULL);
-        if (ic) { x->ime_spot_ok = true; return ic; }
-        /* the input method offered a spot but would not create the IC: old style */
-        XFree(x->ime_attrs);
-        x->ime_attrs = NULL;
-        style = plain;
+/* the composition, as UTF-8 with the caret as a byte offset, to the focused field */
+static void cui__x11_preedit_send(cui_app *app) {
+    cui__x11 *x = cui__x(app);
+    if (!x->preedit_len) { cui_input_preedit(app->ui, NULL, 0); return; }
+    char *utf8 = malloc((size_t)x->preedit_len * 4 + 1);
+    if (!utf8) return;
+    int n = 0, caret = -1;
+    for (int i = 0; i < x->preedit_len; i++) {
+        if (i == x->preedit_caret) caret = n;
+        uint32_t c = (uint32_t)x->preedit[i];
+        if (c >= 0xD800 && c < 0xE000) c = 0xFFFD;
+        if (c < 0x80) utf8[n++] = (char)c;
+        else if (c < 0x800) { utf8[n++] = (char)(0xC0 | (c >> 6)); utf8[n++] = (char)(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { utf8[n++] = (char)(0xE0 | (c >> 12)); utf8[n++] = (char)(0x80 | ((c >> 6) & 0x3F)); utf8[n++] = (char)(0x80 | (c & 0x3F)); }
+        else if (c < 0x110000) { utf8[n++] = (char)(0xF0 | (c >> 18)); utf8[n++] = (char)(0x80 | ((c >> 12) & 0x3F)); utf8[n++] = (char)(0x80 | ((c >> 6) & 0x3F)); utf8[n++] = (char)(0x80 | (c & 0x3F)); }
     }
-    if (!style) style = XIMPreeditNothing | XIMStatusNothing;   /* the input method is silent; try the old default */
+    utf8[n] = 0;
+    cui_input_preedit(app->ui, utf8, caret);
+    free(utf8);
+}
+
+static int cui__x11_preedit_start(XIC ic, XPointer client, XPointer call) {
+    (void)ic; (void)call;
+    cui__x((cui_app *)client)->preedit_len = 0;
+    cui__x((cui_app *)client)->preedit_caret = 0;
+    return -1;   /* no length limit */
+}
+
+static void cui__x11_preedit_done(XIC ic, XPointer client, XPointer call) {
+    (void)ic; (void)call;
+    cui__x((cui_app *)client)->preedit_len = 0;
+    cui__x11_preedit_send((cui_app *)client);
+}
+
+/* the input method replaced chg_length characters at chg_first with text (NULL: deleted) */
+static void cui__x11_preedit_draw(XIC ic, XPointer client, XPointer call) {
+    (void)ic;
+    cui_app *app = (cui_app *)client;
+    cui__x11 *x = cui__x(app);
+    XIMPreeditDrawCallbackStruct *d = (XIMPreeditDrawCallbackStruct *)call;
+    int first = d->chg_first < 0 ? 0 : d->chg_first > x->preedit_len ? x->preedit_len : d->chg_first;
+    int removed = d->chg_length < 0 ? 0 : d->chg_length > x->preedit_len - first ? x->preedit_len - first : d->chg_length;
+    int added = 0;
+    wchar_t *ins = NULL;
+    if (d->text && d->text->length > 0) {
+        ins = malloc(sizeof(wchar_t) * ((size_t)d->text->length + 1));
+        if (!ins) return;
+        if (d->text->encoding_is_wchar) {
+            if (d->text->string.wide_char) { memcpy(ins, d->text->string.wide_char, sizeof(wchar_t) * d->text->length); added = d->text->length; }
+        } else if (d->text->string.multi_byte) {   /* in the locale's encoding */
+            size_t n = mbstowcs(ins, d->text->string.multi_byte, (size_t)d->text->length + 1);
+            added = n == (size_t)-1 ? 0 : (int)(n > d->text->length ? d->text->length : n);
+        }
+    }
+    int len = x->preedit_len - removed + added;
+    if (len > x->preedit_cap) {
+        int cap = len * 2 + 16;
+        wchar_t *p = realloc(x->preedit, sizeof(wchar_t) * (size_t)cap);
+        if (!p) { free(ins); return; }
+        x->preedit = p;
+        x->preedit_cap = cap;
+    }
+    memmove(x->preedit + first + added, x->preedit + first + removed, sizeof(wchar_t) * (size_t)(x->preedit_len - first - removed));
+    if (added) memcpy(x->preedit + first, ins, sizeof(wchar_t) * (size_t)added);
+    free(ins);
+    x->preedit_len = len;
+    x->preedit_caret = d->caret < 0 ? 0 : d->caret > len ? len : d->caret;
+    cui__x11_preedit_send(app);
+}
+
+static void cui__x11_preedit_caret(XIC ic, XPointer client, XPointer call) {
+    (void)ic;
+    cui_app *app = (cui_app *)client;
+    cui__x11 *x = cui__x(app);
+    XIMPreeditCaretCallbackStruct *c = (XIMPreeditCaretCallbackStruct *)call;
+    int caret = x->preedit_caret;
+    switch (c->direction) {
+    case XIMAbsolutePosition: caret = c->position; break;
+    case XIMForwardChar: caret++; break;
+    case XIMBackwardChar: caret--; break;
+    case XIMLineStart: caret = 0; break;
+    case XIMLineEnd: caret = x->preedit_len; break;
+    default: break;
+    }
+    x->preedit_caret = caret < 0 ? 0 : caret > x->preedit_len ? x->preedit_len : caret;
+    c->position = x->preedit_caret;
+    cui__x11_preedit_send(app);
+}
+
+static XIC cui__x11_try_ic(cui__x11 *x, unsigned long style, XVaNestedList preedit) {
+    if (preedit)
+        return XCreateIC(x->im, XNInputStyle, style, XNClientWindow, x->win, XNFocusWindow, x->win, XNPreeditAttributes, preedit, NULL);
     return XCreateIC(x->im, XNInputStyle, style, XNClientWindow, x->win, XNFocusWindow, x->win, NULL);
+}
+
+/* the first style the input method offers and accepts, from the list above */
+static XIC cui__x11_create_ic(cui__x11 *x, cui_app *app) {
+    XIMStyles *styles = NULL;
+    if (XGetIMValues(x->im, XNQueryInputStyle, &styles, NULL) != NULL) styles = NULL;
+    const unsigned long status[2] = { XIMStatusNothing, XIMStatusNone };
+    /* Xlib declares these XIMProc (an XIM first) but calls them with the XIC */
+    void (*procs[3])(XIC, XPointer, XPointer) = { cui__x11_preedit_done, cui__x11_preedit_draw, cui__x11_preedit_caret };
+    x->ime_start.client_data = (XPointer)app;
+    x->ime_start.callback = cui__x11_preedit_start;
+    for (int i = 0; i < 3; i++) { x->ime_cb[i].client_data = (XPointer)app; x->ime_cb[i].callback = (XIMProc)(void (*)(void))procs[i]; }
+    x->ime_spot_attrs = XVaCreateNestedList(0, XNSpotLocation, &x->ime_spot, NULL);
+    XIC ic = NULL;
+    for (int s = 0; styles && s < 2 && !ic; s++) {
+        unsigned long style = XIMPreeditCallbacks | status[s];
+        if (!cui__x11_ime_supports(styles, style)) continue;
+        x->ime_attrs = XVaCreateNestedList(0, XNPreeditStartCallback, &x->ime_start, XNPreeditDoneCallback, &x->ime_cb[0],
+                                           XNPreeditDrawCallback, &x->ime_cb[1], XNPreeditCaretCallback, &x->ime_cb[2],
+                                           XNSpotLocation, &x->ime_spot, NULL);
+        ic = cui__x11_try_ic(x, style, x->ime_attrs);
+        if (!ic) {   /* some input methods refuse a spot in this style */
+            XFree(x->ime_attrs);
+            x->ime_attrs = XVaCreateNestedList(0, XNPreeditStartCallback, &x->ime_start, XNPreeditDoneCallback, &x->ime_cb[0],
+                                               XNPreeditDrawCallback, &x->ime_cb[1], XNPreeditCaretCallback, &x->ime_cb[2], NULL);
+            ic = cui__x11_try_ic(x, style, x->ime_attrs);
+            if (ic) break;
+        } else x->ime_spot_ok = true;
+        if (!ic) { XFree(x->ime_attrs); x->ime_attrs = NULL; }
+    }
+    for (int s = 0; styles && x->ic_fontset && s < 2 && !ic; s++) {
+        unsigned long style = XIMPreeditPosition | status[s];
+        if (!cui__x11_ime_supports(styles, style)) continue;
+        x->ime_attrs = XVaCreateNestedList(0, XNSpotLocation, &x->ime_spot, XNFontSet, x->ic_fontset, NULL);
+        ic = cui__x11_try_ic(x, style, x->ime_attrs);
+        if (ic) x->ime_spot_ok = true;
+        else { XFree(x->ime_attrs); x->ime_attrs = NULL; }
+    }
+    for (int s = 0; styles && s < 2 && !ic; s++)
+        if (cui__x11_ime_supports(styles, XIMPreeditNothing | status[s])) ic = cui__x11_try_ic(x, XIMPreeditNothing | status[s], NULL);
+    if (styles) XFree(styles);
+    if (!ic) ic = cui__x11_try_ic(x, XIMPreeditNothing | XIMStatusNothing, NULL);   /* the input method is silent; try the old default */
+    return ic;
 }
 
 bool cui__plat_init(cui_app *app) {
@@ -342,7 +450,7 @@ bool cui__plat_init(cui_app *app) {
         char *missing_default = NULL;
         x->ic_fontset = XCreateFontSet(x->dpy, "-*-*-*-*-*-*-*-*-*-*-*-*-*", &missing, &missing_count, &missing_default);
         if (missing) XFreeStringList(missing);
-        x->ic = cui__x11_create_ic(x);
+        x->ic = cui__x11_create_ic(x, app);
         if (x->ic) {
             /* events the input method wants while it composes, on top of ours */
             unsigned long filter = 0;
@@ -395,8 +503,10 @@ void cui__plat_shutdown(cui_app *app) {
     if (!x) return;
     if (x->ctx) { x->MakeCurrent(x->dpy, None, NULL); x->DestroyContext(x->dpy, x->ctx); }
     if (x->image) { x->image->data = NULL; XDestroyImage(x->image); }
-    if (x->ime_attrs) XFree(x->ime_attrs);
     if (x->ic) XDestroyIC(x->ic);
+    if (x->ime_attrs) XFree(x->ime_attrs);
+    if (x->ime_spot_attrs) XFree(x->ime_spot_attrs);
+    free(x->preedit);
     if (x->im) XCloseIM(x->im);
     if (x->ic_fontset) XFreeFontSet(x->dpy, x->ic_fontset);
     for (int i = 0; i < CUI_CURSOR_COUNT; i++) if (x->cursors[i]) XFreeCursor(x->dpy, x->cursors[i]);
@@ -549,7 +659,7 @@ static void cui__x11_text_input_rect(void *user, cui_rect caret) {
     if (x->ime_spot_set && spot.x == x->ime_spot.x && spot.y == x->ime_spot.y) return;
     x->ime_spot = spot;
     x->ime_spot_set = true;
-    XSetICValues(x->ic, XNPreeditAttributes, x->ime_attrs, NULL);
+    XSetICValues(x->ic, XNPreeditAttributes, x->ime_spot_attrs, NULL);
 }
 
 static void cui__x11_set_clip(void *user, const char *utf8) {
@@ -645,6 +755,9 @@ static cui_key cui__x11_key(KeySym ks) {
     case XK_comma: return CUI_KEY_COMMA;
     case XK_period: return CUI_KEY_PERIOD;
     case XK_slash: return CUI_KEY_SLASH;
+    case XK_bracketleft: return CUI_KEY_LEFT_BRACKET;
+    case XK_bracketright: return CUI_KEY_RIGHT_BRACKET;
+    case XK_backslash: return CUI_KEY_BACKSLASH;
     default: return CUI_KEY_NONE;
     }
 }
@@ -1013,4 +1126,82 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->height = (int)((float)x->normal_h / x->scale + 0.5f);
     out->has_position = x->normal_pos_known;
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
+}
+
+/* custom_titlebar is macOS only for now: the system title bar stays */
+void cui__plat_drag_window(cui_app *app) { (void)app; }
+void cui__plat_titlebar_double_click(cui_app *app) { (void)app; }
+float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
+
+/* The clipboard converted to a target (image/png, text/uri-list), waited for as the text is (0.5 s);
+ * an owner that sends it in pieces (INCR) is not read */
+static unsigned char *cui__x11_clip_target(cui_app *app, const char *target, size_t max_bytes, size_t *len) {
+    cui__x11 *x = cui__x(app);
+    *len = 0;
+    Window owner = XGetSelectionOwner(x->dpy, x->clipboard);
+    if (owner == None || owner == x->win) return NULL;
+    Atom want = XInternAtom(x->dpy, target, False), incr = XInternAtom(x->dpy, "INCR", False);
+    XConvertSelection(x->dpy, x->clipboard, want, x->cui_sel, x->win, CurrentTime);
+    XFlush(x->dpy);
+    double start = cui__plat_now();
+    while (cui__plat_now() - start < 0.5) {
+        XEvent ev;
+        if (XCheckTypedWindowEvent(x->dpy, x->win, SelectionNotify, &ev)) {
+            if (ev.xselection.property == None) return NULL;
+            Atom type;
+            int fmt;
+            unsigned long n, rest;
+            unsigned char *data = NULL, *out = NULL;
+            XGetWindowProperty(x->dpy, x->win, x->cui_sel, 0, (long)(max_bytes / 4 + 1), True, AnyPropertyType, &type, &fmt, &n, &rest, &data);
+            size_t bytes = fmt == 8 ? n : 0;
+            if (data && type != incr && bytes && !rest && bytes <= max_bytes && (out = malloc(bytes + 1))) {
+                memcpy(out, data, bytes);
+                out[bytes] = 0;
+                *len = bytes;
+            }
+            if (data) XFree(data);
+            return out;
+        }
+        if (XCheckTypedWindowEvent(x->dpy, x->win, SelectionRequest, &ev)) cui__x11_handle_selection_request(x, &ev.xselectionrequest);
+        { struct timespec ts = { 0, 1000000 }; nanosleep(&ts, NULL); }
+    }
+    return NULL;
+}
+
+unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) {
+    size_t n = 0;
+    char *files = (char *)cui__x11_clip_target(app, "text/uri-list", 1 << 20, &n);
+    bool has_files = files && strstr(files, "file://");
+    free(files);
+    if (has_files) { *len = 0; return NULL; }
+    return cui__x11_clip_target(app, "image/png", max_bytes, len);
+}
+
+static int cui__x11_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+/* text/uri-list: one URI a line (CR LF), '#' a comment; file://[host]/path, its %XX decoded */
+char *cui__plat_clipboard_files(cui_app *app) {
+    size_t n = 0;
+    char *list = (char *)cui__x11_clip_target(app, "text/uri-list", 1 << 20, &n);
+    if (!list) return NULL;
+    char *out = malloc(n + 2), *o = out;
+    if (!out) { free(list); return NULL; }
+    for (char *line = list; line && *line;) {
+        char *end = strpbrk(line, "\r\n"), *next = end ? end + strspn(end, "\r\n") : NULL;
+        if (end) *end = 0;
+        if (!strncmp(line, "file://", 7)) {
+            const char *p = strchr(line + 7, '/');
+            for (; p && *p; p++) {
+                int a, b;
+                if (*p == '%' && (a = cui__x11_hex(p[1])) >= 0 && (b = cui__x11_hex(p[2])) >= 0) { *o++ = (char)(a * 16 + b); p += 2; }
+                else *o++ = *p;
+            }
+            if (p) *o++ = '\n';
+        }
+        line = next;
+    }
+    *o = 0;
+    free(list);
+    if (o == out) { free(out); return NULL; }
+    return out;
 }

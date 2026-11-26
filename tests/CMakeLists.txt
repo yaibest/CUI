@@ -1,5 +1,6 @@
 add_executable(cui_tests test_main.c)
 target_link_libraries(cui_tests PRIVATE cui::cui)
+target_compile_definitions(cui_tests PRIVATE CUI_TEST_FONT_DIR="${PROJECT_SOURCE_DIR}/assets/fonts")
 if(WIN32 AND CUI_STB_IMAGE)
     target_compile_definitions(cui_tests PRIVATE CUI_TEST_WINDOWS_IMAGE_PATH)
 endif()

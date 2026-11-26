@@ -63,6 +63,9 @@ static cui_key cui__glfw_key(int k) {
     case GLFW_KEY_COMMA: return CUI_KEY_COMMA;
     case GLFW_KEY_PERIOD: return CUI_KEY_PERIOD;
     case GLFW_KEY_SLASH: return CUI_KEY_SLASH;
+    case GLFW_KEY_LEFT_BRACKET: return CUI_KEY_LEFT_BRACKET;
+    case GLFW_KEY_RIGHT_BRACKET: return CUI_KEY_RIGHT_BRACKET;
+    case GLFW_KEY_BACKSLASH: return CUI_KEY_BACKSLASH;
     default: return CUI_KEY_NONE;
     }
 }
@@ -354,3 +357,10 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     bool maximized = state == CUI_WINDOW_MAXIMIZED || (state == CUI_WINDOW_MINIMIZED && g->was_maximized);
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }
+
+/* custom_titlebar is macOS only for now: the system title bar stays */
+void cui__plat_drag_window(cui_app *app) { (void)app; }
+void cui__plat_titlebar_double_click(cui_app *app) { (void)app; }
+float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
+unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) { (void)app; (void)max_bytes; *len = 0; return NULL; }
+char *cui__plat_clipboard_files(cui_app *app) { (void)app; return NULL; }

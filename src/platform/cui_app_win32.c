@@ -158,6 +158,9 @@ static cui_key cui__win32_key(WPARAM vk) {
     case VK_OEM_COMMA: return CUI_KEY_COMMA;
     case VK_OEM_PERIOD: return CUI_KEY_PERIOD;
     case VK_OEM_2: return CUI_KEY_SLASH;
+    case VK_OEM_4: return CUI_KEY_LEFT_BRACKET;
+    case VK_OEM_6: return CUI_KEY_RIGHT_BRACKET;
+    case VK_OEM_5: return CUI_KEY_BACKSLASH;
     default: return CUI_KEY_NONE;
     }
 }
@@ -424,9 +427,38 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     }
     /* Text committed in an IME arrives as WM_CHAR, one UTF-16 unit at a time:
      * DefWindowProcW turns the result string of WM_IME_COMPOSITION into
-     * WM_IME_CHAR and those into WM_CHAR, so neither is read here. */
+     * WM_IME_CHAR and those into WM_CHAR, so neither is read here. The text
+     * being composed is drawn by the focused field (cui_input_preedit), so
+     * the system's own composition window stays hidden. */
+    case WM_IME_SETCONTEXT:
+        lp &= ~(LPARAM)ISC_SHOWUICOMPOSITIONWINDOW;
+        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_IME_STARTCOMPOSITION:
         if (w) cui__win32_place_ime(w);
+        return 0;   /* no system composition window */
+    case WM_IME_COMPOSITION:
+        if (lp & GCS_COMPSTR) {
+            HIMC imc = ImmGetContext(hwnd);
+            if (imc) {
+                LONG bytes = ImmGetCompositionStringW(imc, GCS_COMPSTR, NULL, 0);
+                WCHAR wbuf[256];
+                if (bytes < 0) bytes = 0;
+                if (bytes > (LONG)sizeof wbuf - 2) bytes = (LONG)sizeof wbuf - 2;
+                ImmGetCompositionStringW(imc, GCS_COMPSTR, wbuf, (DWORD)bytes);
+                int wn = (int)(bytes / 2);
+                wbuf[wn] = 0;
+                LONG caret16 = ImmGetCompositionStringW(imc, GCS_CURSORPOS, NULL, 0);
+                char utf8[768];
+                int n = WideCharToMultiByte(CP_UTF8, 0, wbuf, wn, utf8, (int)sizeof utf8 - 1, NULL, NULL);
+                utf8[n < 0 ? 0 : n] = 0;
+                int caret = caret16 >= 0 && caret16 <= wn ? WideCharToMultiByte(CP_UTF8, 0, wbuf, (int)caret16, NULL, 0, NULL, NULL) : -1;
+                cui_input_preedit(ui, utf8, caret);
+                ImmReleaseContext(hwnd, imc);
+            }
+        }
+        break;   /* DefWindowProcW still turns the result string into WM_CHAR */
+    case WM_IME_ENDCOMPOSITION:
+        cui_input_preedit(ui, NULL, 0);
         break;
     case WM_SETFOCUS:
         if (w) cui__win32_place_ime(w);
@@ -768,4 +800,94 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->has_position = true;
     bool maximized = IsZoomed(w->hwnd) || (IsIconic(w->hwnd) && (wp.flags & WPF_RESTORETOMAXIMIZED));
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
+}
+
+/* custom_titlebar is macOS only for now: the system title bar stays */
+void cui__plat_drag_window(cui_app *app) { (void)app; }
+void cui__plat_titlebar_double_click(cui_app *app) { (void)app; }
+float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
+
+/* A CF_DIB bitmap (BITMAPINFOHEADER, then the masks for BI_BITFIELDS, then the rows, bottom-up when the
+ * height is positive) as RGBA, then PNG; 24 and 32 bits a pixel only (what screenshots and browsers put) */
+static unsigned char *cui__win32_dib_png(const unsigned char *dib, size_t size, size_t max_bytes, size_t *len) {
+    if (size < sizeof(BITMAPINFOHEADER)) return NULL;
+    const BITMAPINFOHEADER *bi = (const BITMAPINFOHEADER *)dib;
+    LONG w = bi->biWidth, h = bi->biHeight < 0 ? -bi->biHeight : bi->biHeight;
+    int bpp = bi->biBitCount;
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || (bpp != 24 && bpp != 32)) return NULL;
+    if (bi->biCompression != BI_RGB && !(bi->biCompression == BI_BITFIELDS && bpp == 32)) return NULL;
+    size_t head = bi->biSize + (bi->biCompression == BI_BITFIELDS && bi->biSize == sizeof(BITMAPINFOHEADER) ? 12 : 0);
+    size_t row = (((size_t)w * (size_t)bpp + 31) / 32) * 4;
+    if (head > size || row * (size_t)h > size - head || (size_t)w * (size_t)h * 4 > max_bytes * 4) return NULL;
+    unsigned char *rgba = malloc((size_t)w * (size_t)h * 4);
+    if (!rgba) return NULL;
+    bool alpha = false;   /* 32 bits with every alpha 0: the alpha is unused */
+    for (LONG y = 0; y < h; y++) {
+        const unsigned char *src = dib + head + row * (size_t)(bi->biHeight > 0 ? h - 1 - y : y);
+        unsigned char *dst = rgba + (size_t)y * (size_t)w * 4;
+        for (LONG x = 0; x < w; x++, src += bpp / 8, dst += 4) {
+            dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0];
+            dst[3] = bpp == 32 ? src[3] : 255;
+            alpha |= bpp == 32 && src[3];
+        }
+    }
+    if (bpp == 32 && !alpha) for (size_t i = 3; i < (size_t)w * (size_t)h * 4; i += 4) rgba[i] = 255;
+    unsigned char *png = cui__png_encode(rgba, (int)w, (int)h, (int)w * 4, len);
+    free(rgba);
+    if (png && *len > max_bytes) { free(png); png = NULL; *len = 0; }
+    return png;
+}
+
+unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) {
+    cui__win32 *w = cui__w(app);
+    *len = 0;
+    if (!OpenClipboard(w->hwnd)) return NULL;
+    unsigned char *out = NULL;
+    UINT png = RegisterClipboardFormatW(L"PNG");
+    HANDLE h;
+    if (IsClipboardFormatAvailable(CF_HDROP)) {   /* files: cui_app_clipboard_files */
+    } else if (png && (h = GetClipboardData(png))) {
+        SIZE_T n = GlobalSize(h);
+        const void *p = GlobalLock(h);
+        if (p && n && n <= max_bytes && (out = malloc(n))) { memcpy(out, p, n); *len = n; }
+        if (p) GlobalUnlock(h);
+    } else if ((h = GetClipboardData(CF_DIB))) {
+        SIZE_T n = GlobalSize(h);
+        const unsigned char *p = GlobalLock(h);
+        if (p) { out = cui__win32_dib_png(p, n, max_bytes, len); GlobalUnlock(h); }
+    }
+    CloseClipboard();
+    return out;
+}
+
+char *cui__plat_clipboard_files(cui_app *app) {
+    cui__win32 *w = cui__w(app);
+    if (!OpenClipboard(w->hwnd)) return NULL;
+    char *out = NULL;
+    HANDLE h = GetClipboardData(CF_HDROP);
+    HDROP drop = h ? (HDROP)GlobalLock(h) : NULL;
+    if (drop) {
+        UINT count = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
+        size_t cap = 0, n = 0;
+        for (UINT i = 0; i < count && i < 256; i++) {
+            WCHAR path[32768];
+            if (!DragQueryFileW(drop, i, path, 32768)) continue;
+            int u = WideCharToMultiByte(CP_UTF8, 0, path, -1, NULL, 0, NULL, NULL);
+            if (u <= 0) continue;
+            if (n + (size_t)u + 1 > cap) {
+                size_t c = (n + (size_t)u + 1) * 2;
+                char *p = realloc(out, c);
+                if (!p) break;
+                out = p;
+                cap = c;
+            }
+            WideCharToMultiByte(CP_UTF8, 0, path, -1, out + n, u, NULL, NULL);
+            n += (size_t)u - 1;
+            out[n++] = '\n';
+            out[n] = 0;
+        }
+        GlobalUnlock(h);
+    }
+    CloseClipboard();
+    return out;
 }

@@ -1,0 +1,49 @@
+# CUI in ycode
+
+- Upstream: https://github.com/yappologistic/CUI (MIT, see `LICENSE`).
+- Vendored from release 1.4 (2026-11-11, "instruments"), then changed here in place. There is no patch series: ycode's changes are in the source, each with a line in `CHANGELOG.md` under "Unreleased" and its docs page, as `CLAUDE.md` asks.
+- The upstream clone's last commit is `e0124ea` ("README: a Buy Me a Coffee button under the showcase image"). Its git history is kept outside the repository, in `tmp/cui.git` (since 2026-11-27 ycode's repository holds these files as its own): `git --git-dir=tmp/cui.git --work-tree=third_party/cui diff` shows ycode's changes against it.
+- Moved from `sources/CUI` to `third_party/cui` on 2026-11-25. Its own tests build on their own: `cmake -S third_party/cui -B build-cui && cmake --build build-cui -j8 && ctest --test-dir build-cui` (`cui_test_window_state` fails on the development Mac for its window manager, not for a change).
+
+## What ycode added
+
+To take a newer upstream: diff upstream 1.4 against this folder for the changes below, apply them to the new release, and keep the CHANGELOG lines.
+
+| Change | Why ycode needs it |
+|---|---|
+| `cui_scroll_get` | rows built only in view |
+| `cui_input_preedit` (Cocoa, Win32, SDL2, X11) | input method text in place |
+| `cui_selectable` | selecting and copying across markdown |
+| `.line_marks` on the code editor | git changes and review notes in the gutter |
+| `cui_font_load_memory_face` | one face of a `.ttc` (system CJK fonts) |
+| `cui_missing_glyphs` | per-character system font fallback |
+| `cui_syntax_span`, `.spans`, `.code_spans`, `cui_theme.syntax[]`, 13 more built-in languages | ycode's own highlighter and colors |
+| `cui_app_desc.custom_titlebar`, `cui_app_drag_window` | the app's own title bar |
+| `cui_set_theme_builder` | the app's theme animating with light/dark |
+| `cui_font_set_plain_advances` | text widths like the editor it follows |
+| `cui_app_desc.hidden` (no Dock, no focus on macOS) | silent self tests |
+| `CUI_KEY_LEFT_BRACKET`, `CUI_KEY_RIGHT_BRACKET`, `CUI_KEY_BACKSLASH` | fold and split shortcuts |
+| `cui_draw_text_slanted` | a synthesized italic |
+| `cui_markdown_opts.code_block` | the app's own code blocks |
+| composer `.bg`, `.border_color`, `.radius`, `.flat`, `.tools` | the app's composer look |
+| composer `.focus` | "continue" after reviewing a turn puts the caret in the message box |
+| `cui_hovered_id` | hover known before a canvas is built |
+| `cui_theme.menu` (`cui_menu_look`, with `check_left`); context menus as wide as their items | compact menus with no motion, ticks in a left column |
+| a menu opened with the pointer starts with nothing highlighted (fix) | the first item no longer looks chosen |
+| `cui_paint_overlay` | a cut row shown whole over its neighbours |
+| `cui_input_opts.bare` | fields inside the app's own boxes |
+| `cui_box.scale` | cards that grow in |
+| `cui_popover_anchor` | a popover over a part painted in a canvas |
+| `cui_tooltip_rect` | tooltips over status bar buttons, not the bar's middle |
+| `autofocus` on every appearance and when it turns on (fix) | popovers opened again get the keyboard |
+| a theme switch brings every field (fix) | menus and syntax colors follow light/dark |
+| popups close when the window loses focus; `cui_popover_keep_open` | menus and cards do not stay open behind other windows |
+| popups clip what does not fit; anchored panels fit their side (fix) | cards never draw past their edge |
+| macOS: double clicks in the title bar's band go to the app, not AppKit's zoom (fix) | buttons in the top bar clicked quickly no longer restore a zoomed window |
+| macOS: the view never lets AppKit move the window (`mouseDownCanMoveWindow` NO) (fix) | a press on a top bar button that moves a little no longer drags (and unzooms) the window |
+| `cui_canvas_opts.unclipped`: a canvas painting past its own box | the conversation's open tool runs: one guide line through the gaps between their rows |
+| `cui_app_clipboard_image`, `cui_app_clipboard_files`, `CUI_COMPOSER_PASTE` | pictures and files pasted into the composer become the message's attachments |
+| a context menu closes on a press on the part it was opened on (fix) | the editor's menu goes when the editor is clicked |
+| `cui_popover_opts.menu`, `.max_height`; the check column only in menus with a tick | the kit's menus from its own buttons; cards that grow past 420 |
+| `cui_scroll_anchor`, `cui_scroll_stick_end`, `cui_scroll_jump`, `cui_scroll_info.user_dy` | the long chat: rows measured as they are built move nothing on screen, the end followed in the same layout, a jump with no glide, the person's scrolling told from the app's |
+| `cui_modal` (a bare modal of a fixed size) | the settings window, the app's own large card |

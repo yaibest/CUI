@@ -240,6 +240,8 @@ cui_app_open_url("https://example.com");
 
 Native dialogs on Windows and macOS; on Linux `zenity` or `kdialog` when installed. Kinds: `CUI_FILE_OPEN`, `CUI_FILE_SAVE`, `CUI_FILE_FOLDER`. Inside a `cui_app_run` callback, pass `NULL` for the app.
 
+The clipboard holds more than text. `cui_app_clipboard_image(app, max_bytes, &len)` returns its picture as PNG bytes (a screenshot, an image copied from a browser), and `cui_app_clipboard_files(app)` the files copied in a file manager, one path a line. Both return memory you free, or NULL when there is nothing of the kind. A picture larger than `max_bytes` (0 means 20 MB) is not read. When files are on the clipboard the picture reads as none, because a file manager puts the files' icons beside them. SDL2 and GLFW cannot read pictures and report none.
+
 ## 8. Screenshots and tests
 
 Any CUI app can save a screenshot and exit, which is handy for docs and visual tests:

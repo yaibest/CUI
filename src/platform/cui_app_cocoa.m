@@ -23,7 +23,10 @@
 @property (nonatomic, assign) NSRect normal;      /* content rectangle, screen coordinates */
 @property (nonatomic, assign) BOOL holdNormal;    /* zooming: the frames on the way are not normal */
 @property (nonatomic, assign) BOOL wasZoomed;     /* the state before a miniaturize */
+@property (nonatomic, assign) BOOL fullScreen;    /* in or entering full screen */
+@property (nonatomic, assign) CGFloat buttonsEnd; /* custom_titlebar: right edge of the window buttons, 0 none */
 - (void)noteNormal;
+- (void)placeButtons;
 @end
 
 static void *cui__mac_libgl;
@@ -83,20 +86,29 @@ static cui_key cui__mac_key(NSEvent *e) {
     case ',': return CUI_KEY_COMMA;
     case '.': return CUI_KEY_PERIOD;
     case '/': return CUI_KEY_SLASH;
+    case '[': return CUI_KEY_LEFT_BRACKET;
+    case ']': return CUI_KEY_RIGHT_BRACKET;
+    case '\\': return CUI_KEY_BACKSLASH;
     default: return CUI_KEY_NONE;
     }
 }
 
 @interface CUIView : NSView <NSTextInputClient>
 @property (nonatomic, assign) cui_app *app;
+@property (nonatomic, assign) NSUInteger markedLength;   /* UTF-16 units of the composition, 0 when none */
 @property (nonatomic, strong) NSTrackingArea *tracking;
 @property (nonatomic, assign) NSRect caret;   /* the focused text field's caret in view points, for the input method */
+@property (nonatomic, strong) NSEvent *lastDown;   /* the last left press, for cui_app_drag_window */
 @end
 
 @implementation CUIView
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
+/* custom_titlebar: the view fills the title bar's band; AppKit would move the window on a press there
+ * that moves a little, over the app's own buttons too (and unzoom a zoomed window). The app moves it
+ * where it says (cui_app_drag_window), nowhere else */
+- (BOOL)mouseDownCanMoveWindow { return NO; }
 - (BOOL)wantsUpdateLayer { return YES; }
 
 - (void)updateTrackingAreas {
@@ -141,7 +153,7 @@ static cui_key cui__mac_key(NSEvent *e) {
 - (void)otherMouseDragged:(NSEvent *)e { [self mouseAt:e]; }
 - (void)mouseEntered:(NSEvent *)e { [self mouseAt:e]; }
 - (void)mouseExited:(NSEvent *)e { (void)e; if (!cui_mouse_down(self.app->ui, CUI_MOUSE_LEFT)) cui_input_mouse_leave(self.app->ui); }
-- (void)mouseDown:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, true); }
+- (void)mouseDown:(NSEvent *)e { self.lastDown = e; [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, true); }
 - (void)mouseUp:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, false); }
 - (void)rightMouseDown:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_RIGHT, true); }
 - (void)rightMouseUp:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_RIGHT, false); }
@@ -159,6 +171,8 @@ static cui_key cui__mac_key(NSEvent *e) {
 - (void)keyDown:(NSEvent *)e {
     cui_key k = cui__mac_key(e);
     int mods = cui__mac_mods(e.modifierFlags);
+    /* while the input method composes, Enter, Backspace, arrows and Esc are its own */
+    if (self.markedLength) { [self interpretKeyEvents:@[ e ]]; return; }
     if (k) cui_input_key(self.app->ui, k, true, mods);
     if (!(mods & (CUI_MOD_SUPER | CUI_MOD_CTRL))) [self interpretKeyEvents:@[ e ]];
 }
@@ -186,14 +200,27 @@ static cui_key cui__mac_key(NSEvent *e) {
     (void)r;
     NSString *s = [string isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)string string] : (NSString *)string;
     const char *utf8 = s.UTF8String;
+    self.markedLength = 0;
     if (utf8) cui_input_text(self.app->ui, utf8);
 }
 - (void)doCommandBySelector:(SEL)sel { (void)sel; }
-- (void)setMarkedText:(id)s selectedRange:(NSRange)a replacementRange:(NSRange)b { (void)s; (void)a; (void)b; }
-- (void)unmarkText {}
+/* The composition is drawn by the focused text field (cui_input_preedit);
+ * the caret goes where the input method's selection starts. */
+- (void)setMarkedText:(id)s selectedRange:(NSRange)a replacementRange:(NSRange)b {
+    (void)b;
+    NSString *str = [s isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)s string] : (NSString *)s;
+    self.markedLength = str.length;
+    NSUInteger at = a.location == NSNotFound || a.location > str.length ? str.length : a.location;
+    const char *before = [str substringToIndex:at].UTF8String;
+    cui_input_preedit(self.app->ui, str.UTF8String, before ? (int)strlen(before) : -1);
+}
+- (void)unmarkText {
+    self.markedLength = 0;
+    cui_input_preedit(self.app->ui, NULL, 0);
+}
 - (NSRange)selectedRange { return NSMakeRange(NSNotFound, 0); }
-- (NSRange)markedRange { return NSMakeRange(NSNotFound, 0); }
-- (BOOL)hasMarkedText { return NO; }
+- (NSRange)markedRange { return self.markedLength ? NSMakeRange(0, self.markedLength) : NSMakeRange(NSNotFound, 0); }
+- (BOOL)hasMarkedText { return self.markedLength > 0; }
 - (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)r actualRange:(NSRangePointer)a { (void)r; (void)a; return nil; }
 - (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText { return @[]; }
 - (NSRect)firstRectForCharacterRange:(NSRange)r actualRange:(NSRangePointer)a {
@@ -240,9 +267,44 @@ static void cui__mac_wake(void) {
 }
 - (void)windowDidMove:(NSNotification *)n { (void)n; [self noteNormal]; }
 - (void)windowWillMiniaturize:(NSNotification *)n { (void)n; self.wasZoomed = self.window.isZoomed; }
+/* custom_titlebar: AppKit puts the window buttons back after a resize, an
+ * appearance or title change and full screen, so they are placed again then.
+ * They are centered in the app's bar; the container's bottom edge goes to the
+ * bar's bottom (AppKit may keep its own height, the buttons sit relative to the
+ * bottom edge either way). The placement follows Winc's TrafficLights
+ * (https://github.com/DEEIX-AI/Winc, crates/winc-app/src/macos/window.rs, Apache-2.0). */
+- (void)placeButtons {
+    cui_app *app = self.app;
+    if (!app->desc.custom_titlebar || self.fullScreen) { self.buttonsEnd = 0; return; }
+    NSButton *b[3] = { [self.window standardWindowButton:NSWindowCloseButton], [self.window standardWindowButton:NSWindowMiniaturizeButton],
+                       [self.window standardWindowButton:NSWindowZoomButton] };
+    if (!b[0] || !b[1] || !b[2]) { self.buttonsEnd = 0; return; }
+    NSView *container = b[0].superview;
+    while (container && ![NSStringFromClass([container class]) hasSuffix:@"TitlebarContainerView"]) container = container.superview;
+    CGFloat bar = app->desc.titlebar_height, left = app->desc.titlebar_buttons_left;
+    if (container && bar > 0) {
+        NSRect f = container.frame;
+        f.size.height = bar;
+        f.origin.y = self.window.frame.size.height - bar;
+        container.frame = f;
+    }
+    CGFloat spacing = b[1].frame.origin.x - b[0].frame.origin.x, end = 0;
+    for (int i = 0; i < 3; i++) {
+        NSRect f = b[i].frame;
+        NSPoint o = f.origin;
+        if (left > 0) o.x = left + i * spacing;
+        if (bar > 0) o.y = round((bar - f.size.height) / 2);
+        [b[i] setFrameOrigin:o];
+        end = o.x + f.size.width;
+    }
+    if (end != self.buttonsEnd) { self.buttonsEnd = end; cui_request_redraw(app->ui); }
+}
+- (void)windowWillEnterFullScreen:(NSNotification *)n { (void)n; self.fullScreen = YES; self.buttonsEnd = 0; cui_request_redraw(self.app->ui); }
+- (void)windowDidExitFullScreen:(NSNotification *)n { (void)n; self.fullScreen = NO; [self placeButtons]; }
 - (void)windowDidResize:(NSNotification *)n {
     (void)n;
     [self noteNormal];
+    [self placeButtons];
     if (self.gl) [self.gl update];
     cui_request_redraw(self.app->ui);
     if (self.window.inLiveResize) cui__app_live_frame(self.app);
@@ -325,7 +387,8 @@ static CGFloat cui__mac_main_top(void) { return NSScreen.screens.count ? NSScree
 bool cui__plat_init(cui_app *app) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        /* a hidden window (tests) keeps the app out of the Dock and the app switcher */
+        [NSApp setActivationPolicy:app->desc.hidden ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
         if (![NSApp mainMenu]) cui__mac_menu();
         [NSApp finishLaunching];
         CUIPlat *p = [[CUIPlat alloc] init];
@@ -333,9 +396,14 @@ bool cui__plat_init(cui_app *app) {
         p.cursor = CUI_CURSOR_ARROW;
         NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
         if (!app->desc.fixed_size) style |= NSWindowStyleMaskResizable;
+        if (app->desc.custom_titlebar) style |= NSWindowStyleMaskFullSizeContentView;
         NSRect frame = NSMakeRect(0, 0, app->desc.width, app->desc.height);
         NSWindow *w = [[NSWindow alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
         w.releasedWhenClosed = NO;
+        if (app->desc.custom_titlebar) {
+            w.titlebarAppearsTransparent = YES;
+            w.titleVisibility = NSWindowTitleHidden;
+        }
         w.title = [NSString stringWithUTF8String:app->title];
         w.contentMinSize = NSMakeSize(app->desc.min_width, app->desc.min_height);
         w.acceptsMouseMovedEvents = YES;
@@ -366,6 +434,7 @@ bool cui__plat_init(cui_app *app) {
         p.window = w;
         p.view = v;
         p.normal = [w contentRectForFrameRect:w.frame];
+        [p placeButtons];
         app->plat = (__bridge_retained void *)p;
         cui_platform_iface pi;
         memset(&pi, 0, sizeof pi);
@@ -466,6 +535,66 @@ void cui__plat_metrics(cui_app *app, float *w, float *h, float *scale, int *fb_w
 
 void cui__plat_set_title(cui_app *app, const char *title) {
     cui__p(app).window.title = [NSString stringWithUTF8String:title];
+    [cui__p(app) placeButtons];
+}
+
+void cui__plat_drag_window(cui_app *app) {
+    CUIPlat *p = cui__p(app);
+    NSEvent *e = p.view.lastDown;
+    if (!e) return;
+    [p.window performWindowDragWithEvent:e];
+    /* the drag ate the release: the press must not stay down in CUI */
+    cui_input_mouse_button(app->ui, CUI_MOUSE_LEFT, false);
+    p.view.lastDown = nil;
+}
+
+void cui__plat_titlebar_double_click(cui_app *app) {
+    NSWindow *w = cui__p(app).window;
+    NSString *act = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
+    if ([act isEqualToString:@"Minimize"]) [w performMiniaturize:nil];
+    else if (![act isEqualToString:@"None"]) [w performZoom:nil];
+}
+
+float cui__plat_titlebar_buttons_end(cui_app *app) { return (float)cui__p(app).buttonsEnd; }
+
+static NSArray *cui__mac_clip_file_urls(void) {
+    return [[NSPasteboard generalPasteboard] readObjectsForClasses:@[ [NSURL class] ] options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
+}
+
+unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) {
+    (void)app;
+    *len = 0;
+    @autoreleasepool {
+        if (cui__mac_clip_file_urls().count) return NULL;   /* files (Finder puts their icons beside them) */
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        NSData *d = [pb dataForType:NSPasteboardTypePNG];
+        if (!d) {   /* a TIFF (screenshots, Preview): made PNG */
+            NSData *tiff = [pb dataForType:NSPasteboardTypeTIFF];
+            NSBitmapImageRep *rep = tiff ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
+            d = rep ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
+        }
+        if (!d.length || d.length > max_bytes) return NULL;
+        unsigned char *out = malloc(d.length);
+        if (!out) return NULL;
+        memcpy(out, d.bytes, d.length);
+        *len = d.length;
+        return out;
+    }
+}
+
+char *cui__plat_clipboard_files(cui_app *app) {
+    (void)app;
+    @autoreleasepool {
+        NSMutableString *s = [NSMutableString string];
+        for (NSURL *u in cui__mac_clip_file_urls())
+            if (u.isFileURL && u.path) [s appendFormat:@"%@\n", u.path];
+        if (!s.length) return NULL;
+        const char *utf8 = s.UTF8String;
+        size_t n = strlen(utf8);
+        char *out = malloc(n + 1);
+        if (out) memcpy(out, utf8, n + 1);
+        return out;
+    }
 }
 
 void cui__plat_set_size(cui_app *app, int w, int h) {
@@ -474,12 +603,36 @@ void cui__plat_set_size(cui_app *app, int w, int h) {
 
 void *cui__plat_native(cui_app *app) { return (__bridge void *)cui__p(app).window; }
 
+/* custom_titlebar: AppKit takes a double click anywhere in the titlebar's band as one on the title bar
+ * and zooms the window, even over the app's own buttons there (two quick clicks on two of them do it).
+ * The app decides what a double click in that band does (cui_app_titlebar_double_click on its empty
+ * parts), so such a press, its drags and its release go to the view, not through the window. */
+static BOOL cui__mac_titlebar_double(cui_app *app, NSEvent *e) {
+    static BOOL held;   /* a press taken from AppKit: its drags and release follow it */
+    CUIPlat *p = cui__p(app);
+    if (!app->desc.custom_titlebar || p.fullScreen || !p.view || e.window != p.window) return NO;
+    if (held && (e.type == NSEventTypeLeftMouseDragged || e.type == NSEventTypeLeftMouseUp)) {
+        if (e.type == NSEventTypeLeftMouseDragged) [p.view mouseDragged:e];
+        else { [p.view mouseUp:e]; held = NO; }
+        return YES;
+    }
+    if (e.type != NSEventTypeLeftMouseDown || e.clickCount < 2) return NO;
+    NSWindow *w = p.window;
+    CGFloat band = w.frame.size.height - w.contentLayoutRect.size.height;   /* the titlebar's height */
+    NSPoint at = e.locationInWindow;
+    CGFloat from_top = w.contentView.frame.size.height - at.y;
+    if (band <= 0 || from_top < 0 || from_top > band || at.x < p.buttonsEnd) return NO;   /* the window buttons keep theirs */
+    [p.view mouseDown:e];
+    held = YES;
+    return YES;
+}
+
 void cui__plat_wait(cui_app *app, double timeout) {
     @autoreleasepool {
         NSDate *until = timeout < 0 ? [NSDate distantFuture] : [NSDate dateWithTimeIntervalSinceNow:timeout];
         NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
         while (e) {
-            [NSApp sendEvent:e];
+            if (!cui__mac_titlebar_double(app, e)) [NSApp sendEvent:e];
             e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES];
         }
         [NSApp updateWindows];

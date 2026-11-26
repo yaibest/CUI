@@ -382,6 +382,8 @@ typedef struct {
     int br_line[2], br_col[2];
     const char *query; int qn;
     const cui_text_mark *marks; int nmarks;   /* the app's marks that reach the lines in view */
+    const cui_line_mark *lmarks; int nlmarks; /* the app's gutter bars */
+    const cui_syntax_span *spans; int nspans; /* the app's syntax colors that reach the lines in view, in buffer offsets */
     cui_color mark_colors[7];
     const char *placeholder;
     float size, lh, cw, gutter, view_h;
@@ -459,6 +461,17 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         }
         if (p->sx > 0.5f) cui_draw_rect(ui, (cui_rect){ gx, r.y, 1, r.h }, CUI_CORNERS(0), p->line);   /* code scrolled under the gutter */
     }
+    /* the app's line marks: a bar at the gutter's right edge */
+    for (int m = 0; m < p->nlmarks; m++) {
+        const cui_line_mark *lm = &p->lmarks[m];
+        int a = CUI_MAX(lm->first, p->first), b = CUI_MIN(lm->last, p->first + p->count - 1);
+        if (b < a) continue;
+        float y0 = r.y + CUI__ED_INSET + (float)((double)a * p->lh - p->sy);
+        float y1 = r.y + CUI__ED_INSET + (float)((double)(b + 1) * p->lh - p->sy);
+        int k = CUI_CLAMP(lm->color, 0, 6);
+        cui_color c = k == 0 ? (ui->accent == CUI_ACCENT_NEUTRAL ? cui_oklch(0.6f, 0.13f, 250, 1) : CUI_C(ui, ACCENT)) : ui->theme.colors[CUI_TOKEN_SERIES_1 + (k - 1)];
+        cui_draw_rect(ui, (cui_rect){ gx - 5, y0 + 1, 3, y1 - y0 - 2 }, CUI_CORNERS(1.5f), c);
+    }
     cui_push_clip(ui, code);
     cui__tok *toks = NULL;
     int tok_cap = 0;
@@ -505,7 +518,8 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         int nn = stop - ls;
         if (nn + 1 > tok_cap) { tok_cap = nn + 1; toks = cui__frame_alloc(ui, sizeof *toks * (size_t)tok_cap); }
         bool was_block = block;
-        int nt = cui__tokenize(&p->lang, p->json, s + ls, nn, &block, toks, tok_cap);
+        int nt = p->spans ? cui__span_tokens(p->spans, p->nspans, s + ls, als, nn, toks, tok_cap)
+                          : cui__tokenize(&p->lang, p->json, s + ls, nn, &block, toks, tok_cap);
         int pos = ls, col = 0;
         for (int t = 0; t < nt; t++) {
             int a = ls + toks[t].start, b = a + toks[t].len;
@@ -1127,6 +1141,22 @@ static void cui__edf_build_lines(cui__edf *f, const cui__lang *L, bool json, boo
     p->ro = E->ro;
     p->empty = E->len == 0;
     p->placeholder = f->o->placeholder;
+    if (f->o->line_mark_count > 0) {
+        p->lmarks = cui__frame_alloc(ui, sizeof(cui_line_mark) * (size_t)f->o->line_mark_count);
+        memcpy((void *)p->lmarks, f->o->line_marks, sizeof(cui_line_mark) * (size_t)f->o->line_mark_count);
+        p->nlmarks = f->o->line_mark_count;
+    }
+    if (f->o->span_count > 0 && f->o->spans) {   /* only those that reach the lines in view */
+        const cui_syntax_span *sp = f->o->spans;
+        int n = f->o->span_count, lo = 0, hi = n;
+        while (lo < hi) { int mid = (lo + hi) / 2; if (sp[mid].start + sp[mid].len <= a) lo = mid + 1; else hi = mid; }
+        int end = lo;
+        while (end < n && sp[end].start < b) end++;
+        if (end > lo) {
+            cui_syntax_span *copy = cui__frame_alloc(ui, sizeof *copy * (size_t)(end - lo));
+            if (copy) { memcpy(copy, sp + lo, sizeof *copy * (size_t)(end - lo)); p->spans = copy; p->nspans = end - lo; }
+        }
+    }
     p->size = f->size; p->lh = lh; p->cw = cw; p->gutter = f->gutter;
     p->view_h = f->known ? f->br.h : 0;
     p->sy = st->sy; p->max_sy = f->max_sy;

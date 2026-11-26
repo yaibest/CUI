@@ -414,11 +414,40 @@ bool cui_app_file_dialog(cui_app *app, const cui_file_dialog_opts *opts, char *o
 
 bool cui_app_open_url(const char *url) { return url && *url && cui__plat_open_url(url); }
 
+#define CUI__CLIP_IMAGE_MAX ((size_t)20 << 20)   /* the default ceiling for a clipboard picture */
+
+unsigned char *cui_app_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) {
+    app = cui__app_or_current(app);
+    if (len) *len = 0;
+    if (!app || !len) return NULL;
+    return cui__plat_clipboard_image(app, max_bytes ? max_bytes : CUI__CLIP_IMAGE_MAX, len);
+}
+
+char *cui_app_clipboard_files(cui_app *app) {
+    app = cui__app_or_current(app);
+    return app ? cui__plat_clipboard_files(app) : NULL;
+}
+
 void cui_app_maximize(cui_app *app) {
     app = cui__app_or_current(app);
     /* a fixed-size window has no maximized state: on Win32 its borders are gone, and other
      * backends would still grow it */
     if (app && !app->desc.fixed_size) cui__plat_maximize(app);
+}
+
+void cui_app_drag_window(cui_app *app) {
+    app = cui__app_or_current(app);
+    if (app && app->desc.custom_titlebar) cui__plat_drag_window(app);
+}
+
+void cui_app_titlebar_double_click(cui_app *app) {
+    app = cui__app_or_current(app);
+    if (app && app->desc.custom_titlebar) cui__plat_titlebar_double_click(app);
+}
+
+float cui_app_titlebar_buttons_end(cui_app *app) {
+    app = cui__app_or_current(app);
+    return app && app->desc.custom_titlebar ? cui__plat_titlebar_buttons_end(app) : 0;
 }
 
 void cui_app_minimize(cui_app *app) { app = cui__app_or_current(app); if (app) cui__plat_minimize(app); }

@@ -54,6 +54,60 @@ static const char *const ty_sql[] = { "integer", "int", "smallint", "bigint", "t
                                       "time", "timestamp", "timestamptz", "interval", "uuid", "json", "jsonb", "blob", "bytea",
                                       "serial", "bigserial", "money", "xml", "array", "map", "struct", NULL };
 static const char *const const_sql[] = { "null", "true", "false", NULL };
+static const char *const kw_java[] = { "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return",
+                                       "class", "interface", "enum", "record", "extends", "implements", "new", "this", "super", "public",
+                                       "private", "protected", "static", "final", "abstract", "synchronized", "volatile", "transient",
+                                       "native", "package", "import", "try", "catch", "finally", "throw", "throws", "instanceof", "var",
+                                       "yield", "sealed", "permits", "assert", NULL };
+static const char *const ty_java[] = { "void", "boolean", "byte", "char", "short", "int", "long", "float", "double", "String", "Object",
+                                       "Integer", "Long", "List", "Map", "Set", "Optional", NULL };
+static const char *const kw_kt[] = { "fun", "val", "var", "if", "else", "when", "for", "while", "do", "return", "class", "interface",
+                                     "object", "data", "sealed", "enum", "open", "override", "abstract", "private", "public",
+                                     "internal", "protected", "companion", "import", "package", "try", "catch", "finally", "throw",
+                                     "is", "as", "in", "suspend", "inline", "lateinit", "this", "super", "typealias", "break", "continue", NULL };
+static const char *const ty_kt[] = { "Int", "Long", "Short", "Byte", "Float", "Double", "Boolean", "Char", "String", "Unit", "Any",
+                                     "Nothing", "List", "Map", "Set", "Array", NULL };
+static const char *const kw_swift[] = { "func", "let", "var", "if", "else", "guard", "switch", "case", "default", "for", "while",
+                                        "repeat", "return", "class", "struct", "enum", "protocol", "extension", "import", "init",
+                                        "deinit", "self", "Self", "super", "public", "private", "fileprivate", "internal", "open",
+                                        "static", "final", "override", "mutating", "throws", "throw", "try", "catch", "do", "async",
+                                        "await", "actor", "in", "where", "as", "is", "some", "any", "defer", "break", "continue", NULL };
+static const char *const ty_swift[] = { "Int", "Double", "Float", "Bool", "String", "Character", "Array", "Dictionary", "Set",
+                                        "Optional", "Void", "Any", NULL };
+static const char *const kw_cs[] = { "if", "else", "for", "foreach", "while", "do", "switch", "case", "default", "break", "continue",
+                                     "return", "class", "struct", "interface", "enum", "record", "namespace", "using", "new", "this",
+                                     "base", "public", "private", "protected", "internal", "static", "readonly", "const", "virtual",
+                                     "override", "abstract", "sealed", "async", "await", "try", "catch", "finally", "throw", "var",
+                                     "is", "as", "in", "out", "ref", "get", "set", "yield", NULL };
+static const char *const ty_cs[] = { "void", "bool", "byte", "char", "short", "int", "long", "float", "double", "decimal", "string",
+                                     "object", "Task", "List", "Dictionary", NULL };
+static const char *const kw_rb[] = { "def", "end", "if", "elsif", "else", "unless", "while", "until", "for", "in", "do", "case",
+                                     "when", "return", "class", "module", "self", "super", "yield", "begin", "rescue", "ensure",
+                                     "raise", "require", "require_relative", "attr_accessor", "attr_reader", "and", "or", "not",
+                                     "then", "lambda", "proc", "next", "break", NULL };
+static const char *const kw_php[] = { "if", "else", "elseif", "for", "foreach", "while", "do", "switch", "case", "default", "break",
+                                      "continue", "return", "function", "fn", "class", "interface", "trait", "extends", "implements",
+                                      "new", "public", "private", "protected", "static", "abstract", "final", "namespace", "use",
+                                      "try", "catch", "finally", "throw", "echo", "match", "as", "instanceof", "require", "include", NULL };
+static const char *const kw_lua[] = { "function", "local", "if", "then", "elseif", "else", "end", "for", "in", "do", "while",
+                                      "repeat", "until", "return", "break", "and", "or", "not", "goto", NULL };
+static const char *const kw_zig[] = { "fn", "const", "var", "pub", "if", "else", "switch", "for", "while", "return", "break",
+                                      "continue", "defer", "errdefer", "try", "catch", "orelse", "struct", "enum", "union", "error",
+                                      "comptime", "inline", "export", "extern", "test", "usingnamespace", "async", "await", NULL };
+static const char *const ty_zig[] = { "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64", "bool",
+                                      "void", "anytype", "type", "noreturn", NULL };
+static const char *const kw_dart[] = { "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return",
+                                       "class", "extends", "implements", "with", "mixin", "enum", "new", "this", "super", "final",
+                                       "const", "var", "late", "required", "static", "async", "await", "import", "export", "try",
+                                       "catch", "finally", "throw", "is", "as", "in", NULL };
+static const char *const ty_dart[] = { "void", "int", "double", "num", "bool", "String", "List", "Map", "Set", "Future", "Stream",
+                                       "dynamic", "Object", NULL };
+static const char *const kw_scala[] = { "def", "val", "var", "if", "else", "match", "case", "for", "while", "do", "yield", "return",
+                                        "class", "object", "trait", "extends", "with", "new", "this", "super", "import", "package",
+                                        "private", "protected", "override", "sealed", "implicit", "given", "using", "try", "catch",
+                                        "finally", "throw", "lazy", "type", NULL };
+static const char *const kw_css[] = { "important", "media", "import", "keyframes", "supports", "font-face", NULL };
+static const char *const const_yaml[] = { "true", "false", "null", "yes", "no", "on", "off", NULL };
 static const char *const none[] = { NULL };
 
 cui__lang cui__lang_for(const char *lang) {
@@ -74,6 +128,30 @@ cui__lang cui__lang_for(const char *lang) {
     } else if (!strcmp(lang, "sql")) {
         l.kw = kw_sql; l.types = ty_sql; l.consts = const_sql; l.line_comment = "--"; l.block_comments = true;
         l.no_caps_types = true; l.fold_case = true;
+    } else if (!strcmp(lang, "java")) {
+        l.kw = kw_java; l.types = ty_java; l.line_comment = "//"; l.block_comments = true;
+    } else if (!strcmp(lang, "kotlin") || !strcmp(lang, "kt")) {
+        l.kw = kw_kt; l.types = ty_kt; l.line_comment = "//"; l.block_comments = true;
+    } else if (!strcmp(lang, "swift")) {
+        l.kw = kw_swift; l.types = ty_swift; l.line_comment = "//"; l.block_comments = true;
+    } else if (!strcmp(lang, "csharp") || !strcmp(lang, "cs") || !strcmp(lang, "c#")) {
+        l.kw = kw_cs; l.types = ty_cs; l.line_comment = "//"; l.block_comments = true; l.hash_preproc = true;
+    } else if (!strcmp(lang, "ruby") || !strcmp(lang, "rb")) {
+        l.kw = kw_rb; l.line_comment = "#";
+    } else if (!strcmp(lang, "php")) {
+        l.kw = kw_php; l.line_comment = "//"; l.block_comments = true;
+    } else if (!strcmp(lang, "lua")) {
+        l.kw = kw_lua; l.line_comment = "--";
+    } else if (!strcmp(lang, "zig")) {
+        l.kw = kw_zig; l.types = ty_zig; l.line_comment = "//";
+    } else if (!strcmp(lang, "dart")) {
+        l.kw = kw_dart; l.types = ty_dart; l.line_comment = "//"; l.block_comments = true;
+    } else if (!strcmp(lang, "scala")) {
+        l.kw = kw_scala; l.line_comment = "//"; l.block_comments = true;
+    } else if (!strcmp(lang, "css") || !strcmp(lang, "scss")) {
+        l.kw = kw_css; l.block_comments = true; l.no_caps_types = true;
+    } else if (!strcmp(lang, "yaml") || !strcmp(lang, "yml") || !strcmp(lang, "toml") || !strcmp(lang, "ini")) {
+        l.consts = const_yaml; l.line_comment = "#"; l.no_caps_types = true; l.fold_case = true;
     } else if (!strcmp(lang, "text") || !strcmp(lang, "plain")) {
         l.plain = true;
     }
@@ -180,6 +258,55 @@ void cui__syntax_colors(cui_ctx *ui, cui_color *c) {
     c[TK_PREPROC] = dark ? cui_oklch(0.76f, 0.12f, 350, 1) : cui_oklch(0.52f, 0.18f, 355, 1);
     c[TK_PUNCT] = CUI_C(ui, TEXT_SECONDARY);
     c[TK_CONST] = dark ? cui_oklch(0.80f, 0.13f, 60, 1) : cui_oklch(0.58f, 0.16f, 50, 1);
+    for (int i = 0; i < TK_COUNT; i++)
+        if (ui->theme.syntax[i].a) c[i] = ui->theme.syntax[i];   /* the app's own (cui_theme.syntax) */
+}
+
+typedef char cui__syntax_kind_check[(int)CUI_SYNTAX_COUNT == TK_COUNT && (int)CUI_SYNTAX_CONSTANT == TK_CONST ? 1 : -1];
+
+/* appends [a, b) as kind, its leading runs of spaces or of tabs as plain tokens; false when out is full */
+static bool cui__span_piece(const char *line, int a, int b, int kind, cui__tok *out, int *nt, int cap) {
+    while (a < b && (line[a] == ' ' || line[a] == '\t')) {
+        int e = a;
+        while (e < b && line[e] == line[a]) e++;
+        if (*nt >= cap) return false;
+        out[(*nt)++] = (cui__tok){ a, e - a, TK_TEXT };
+        a = e;
+    }
+    if (a < b) {
+        if (*nt >= cap) return false;
+        out[(*nt)++] = (cui__tok){ a, b - a, (uint8_t)kind };
+    }
+    return true;
+}
+
+int cui__span_tokens(const cui_syntax_span *spans, int count, const char *line, int at, int n, cui__tok *out, int cap) {
+    if (n <= 0 || cap <= 0) return 0;
+    /* the first span that ends past at */
+    int lo = 0, hi = count;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (spans[mid].start + spans[mid].len <= at) lo = mid + 1; else hi = mid;
+    }
+    int nt = 0, pos = 0;   /* pos: covered so far, relative to the line */
+    bool room = true;
+    for (int k = lo; k < count && pos < n && room; k++) {
+        int a = spans[k].start - at, b = a + spans[k].len;
+        if (a >= n) break;
+        if (a < pos) a = pos;   /* overlaps the previous one or starts before the line */
+        if (b > n) b = n;
+        if (b <= a) continue;
+        int kind = spans[k].kind >= 0 && (int)spans[k].kind < TK_COUNT ? (int)spans[k].kind : TK_TEXT;
+        /* keep one slot for the rest of the line */
+        room = cui__span_piece(line, pos, a, TK_TEXT, out, &nt, cap - 1) && cui__span_piece(line, a, b, kind, out, &nt, cap - 1);
+        if (room) pos = b;
+    }
+    if (pos < n && nt < cap) {
+        /* the rest as plain text: a tab run first if it starts with one, so a code block widens it */
+        int t = nt;
+        if (!cui__span_piece(line, pos, n, TK_TEXT, out, &nt, cap)) { nt = t; out[nt++] = (cui__tok){ pos, n - pos, TK_TEXT }; }
+    }
+    return nt;
 }
 
 /* the highlighter by language name, for other components (the diff viewer) */
@@ -212,6 +339,8 @@ float cui__draw_code_line(cui_ctx *ui, const char *lang, const char *s, int n, b
 typedef struct {
     const char *code;
     int len;
+    const cui_syntax_span *spans;
+    int nspans;
     cui__lang lang;
     bool json;
     bool line_numbers;
@@ -240,7 +369,8 @@ static void cui__paint_code(cui_ctx *ui, cui_node *n, void *data) {
             float w = cui__text_width(ui, CUI_FONT_MONO, p->size, ln, -1, true);
             cui__draw_text_line(ui, CUI_FONT_MONO, p->size, r.x + p->pad + p->gutter - 16 - w, ty, p->gutter_c, ln, -1, true);
         }
-        int nt = cui__tokenize(&p->lang, p->json, p->code + i, e - i, &block, toks, 256);
+        int nt = p->nspans ? cui__span_tokens(p->spans, p->nspans, p->code + i, i, e - i, toks, 256)
+                           : cui__tokenize(&p->lang, p->json, p->code + i, e - i, &block, toks, 256);
         float x = x0;
         for (int k = 0; k < nt; k++) {
             const char *s = p->code + i + toks[k].start;
@@ -344,6 +474,10 @@ static void cui__code_block_ex_body(cui_ctx *ui, const char *id_str, const char 
     cui__code_paint *p = cui__frame_alloc(ui, sizeof *p);
     p->code = cui__frame_strdup(ui, code, len);
     p->len = len;
+    if (o->spans && o->span_count > 0) {   /* painted after this call returns */
+        cui_syntax_span *sp = cui__frame_alloc(ui, sizeof *sp * (size_t)o->span_count);
+        if (sp) { memcpy(sp, o->spans, sizeof *sp * (size_t)o->span_count); p->spans = sp; p->nspans = o->span_count; }
+    }
     p->json = o->lang && !strcmp(o->lang, "json");
     p->lang = cui__lang_for(p->json ? NULL : o->lang);
     p->line_numbers = o->line_numbers;

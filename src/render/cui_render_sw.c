@@ -773,3 +773,29 @@ void cui_sw_render(cui_sw_renderer *r, const cui_draw_data *dd, void *pixels, in
 bool cui_write_png(const char *path, const void *rgba, int width, int height, int stride) {
     return stbi_write_png(path, width, height, 4, rgba, stride) != 0;
 }
+
+/* PNG bytes in memory, for a backend handing a picture on (Win32's clipboard bitmaps) */
+typedef struct { unsigned char *p; size_t n, cap; bool failed; } cui__png_mem;
+
+static void cui__png_mem_put(void *ctx, void *data, int size) {
+    cui__png_mem *m = ctx;
+    if (m->failed || size <= 0) return;
+    if (m->n + (size_t)size > m->cap) {
+        size_t cap = m->cap ? m->cap * 2 : 65536;
+        while (cap < m->n + (size_t)size) cap *= 2;
+        unsigned char *p = realloc(m->p, cap);
+        if (!p) { m->failed = true; return; }
+        m->p = p;
+        m->cap = cap;
+    }
+    memcpy(m->p + m->n, data, (size_t)size);
+    m->n += (size_t)size;
+}
+
+unsigned char *cui__png_encode(const void *rgba, int w, int h, int stride, size_t *len) {
+    cui__png_mem m = { 0 };
+    *len = 0;
+    if (w <= 0 || h <= 0 || !stbi_write_png_to_func(cui__png_mem_put, &m, w, h, 4, rgba, stride) || m.failed) { free(m.p); return NULL; }
+    *len = m.n;
+    return m.p;
+}

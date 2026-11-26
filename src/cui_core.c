@@ -635,9 +635,31 @@ const char *cui_dropped_file(cui_ctx *ui, int index) {
 }
 bool cui_file_drag_active(cui_ctx *ui) { return ui->drag_hover; }
 
+void cui_input_preedit(cui_ctx *ui, const char *utf8, int caret) {
+    int n = utf8 ? (int)strlen(utf8) : 0;
+    if (n >= (int)sizeof(ui->preedit.text)) n = (int)sizeof(ui->preedit.text) - 1;
+    while (n > 0 && ((unsigned char)utf8[n] & 0xC0) == 0x80) n--;   /* whole code points only */
+    if (n) memcpy(ui->preedit.text, utf8, (size_t)n);
+    ui->preedit.text[n] = 0;
+    ui->preedit.len = n;
+    ui->preedit.caret = caret < 0 || caret > n ? n : caret;
+    cui__poke(ui);
+}
+
+const char *cui_preedit_text(cui_ctx *ui, int *caret) {
+    if (caret) *caret = ui->preedit.caret;
+    return ui->preedit.text;
+}
+
+void cui_set_text_input_rect(cui_ctx *ui, cui_rect caret) {
+    if (ui->platform.set_text_input_rect) ui->platform.set_text_input_rect(ui->platform.user, caret);
+}
+
 void cui_input_text(cui_ctx *ui, const char *utf8) {
     if (!utf8) return;
     const cui_input_event event = { .kind = CUI_INPUT_TEXT, .text = utf8 };
+    ui->preedit.len = 0;   /* committed: the composition is over */
+    ui->preedit.text[0] = 0;
     if (cui__input_handled(ui, &event)) return;
     int n = (int)strlen(utf8);
     if (ui->text_in_len + n >= (int)sizeof(ui->text_in)) return;
@@ -654,7 +676,9 @@ void cui_input_text(cui_ctx *ui, const char *utf8) {
 void cui_input_focus(cui_ctx *ui, bool focused) {
     const cui_input_event event = { .kind = CUI_INPUT_FOCUS, .focused = focused };
     if (cui__input_handled(ui, &event)) return;
+    bool was = ui->window_focused;
     ui->window_focused = focused;
+    if (!focused && was) cui__close_popups_on_blur(ui);   /* another window or app took the keyboard: menus and popovers go */
     if (!focused) {
         memset(ui->kdown, 0, sizeof ui->kdown);
         memset(ui->component_input.blocked_keys, 0, sizeof ui->component_input.blocked_keys);
@@ -819,6 +843,7 @@ bool cui_key_action_down(cui_ctx *ui, cui_key key) {
     return cui_key_down(ui, key) && !ui->component_input.blocked_keys[key];
 }
 cui_id cui_focused_id(cui_ctx *ui) { return ui->focus; }
+cui_id cui_hovered_id(cui_ctx *ui) { return ui->active == 0 || ui->active == ui->hot ? ui->hot : 0; }
 void cui_dispatch_input(cui_ctx *ui, const cui_input_event *event, cui_input_route_fn route, void *user) {
     ui->component_input.repeated = false;
     if (event->kind == CUI_INPUT_FOCUS) {
@@ -990,6 +1015,7 @@ void cui_begin_frame(cui_ctx *ui, float dt) {
 
     cui__trim_buffers(ui);   /* before anything of this frame is in them */
     ui->building.screen_pointer = NULL;   /* saved positions belong to the previous frame */
+    ui->building.overlays = NULL;         /* in frame memory, reset below */
     cui__frame_arena_reset(ui);
 
     /* swap hit lists and focus order */

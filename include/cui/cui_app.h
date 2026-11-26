@@ -88,6 +88,15 @@ typedef struct cui_app_desc {
      * not maximized. Copied when the window is created.
      * Default: none, the system picks the place. */
     const cui_window_placement *placement;
+    /* The app draws its own title bar. macOS: the content reaches the window's
+     * top edge under a transparent title bar with no title; the window buttons
+     * stay, centered vertically in the top titlebar_height points with the
+     * close button's left edge at titlebar_buttons_left (0 for either: where
+     * AppKit puts them). The app starts window drags from its bar with
+     * cui_app_drag_window. Other platforms: ignored for now (the system title
+     * bar stays). Default: off. */
+    bool custom_titlebar;
+    float titlebar_height, titlebar_buttons_left;
 } cui_app_desc;
 
 CUI_API cui_app *cui_app_create(const cui_app_desc *desc);
@@ -115,6 +124,16 @@ CUI_API cui_vec2 cui_app_size(cui_app *app);
  * fine right after cui_app_create. Nothing happens for a fixed-size window or where the window
  * manager does not support it (an X11 window manager without EWMH). */
 CUI_API void cui_app_maximize(cui_app *app);
+/* For a custom_titlebar window. On a left press in the app's own title bar:
+ * the window follows the mouse until the button is released (macOS; no-op
+ * elsewhere). On a double click there: the system's title bar action, zoom or
+ * minimize as the user chose (macOS: "Double-click a window's title bar to"). */
+CUI_API void cui_app_drag_window(cui_app *app);
+CUI_API void cui_app_titlebar_double_click(cui_app *app);
+/* Right edge of the window buttons in logical points from the window's left
+ * edge, for laying the bar out beside them; 0 when they do not show over the
+ * content (no custom title bar, full screen, other platforms). */
+CUI_API float cui_app_titlebar_buttons_end(cui_app *app);
 /* Minimizes the window to the taskbar or the dock. Nothing happens where the window manager
  * does not support it. */
 CUI_API void cui_app_minimize(cui_app *app);
@@ -162,6 +181,16 @@ CUI_API bool cui_app_file_dialog(cui_app *app, const cui_file_dialog_opts *opts,
 
 /* Opens a URL or file with the system's default handler. */
 CUI_API bool cui_app_open_url(const char *url);
+/* The clipboard's picture as PNG bytes (a screenshot, an image copied from a browser or an editor),
+ * in memory the caller frees, its length in *len; NULL when there is none, when it is larger than
+ * max_bytes (0: 20 MB), when the clipboard holds files (see cui_app_clipboard_files: a file manager
+ * puts their icons there too), or on a backend that cannot read pictures (SDL2, GLFW). macOS reads
+ * PNG or TIFF, Windows the "PNG" format or a bitmap (CF_DIB), X11 image/png. */
+CUI_API unsigned char *cui_app_clipboard_image(cui_app *app, size_t max_bytes, size_t *len);
+/* The files on the clipboard (copied in a file manager) as UTF-8 paths, each ended by '\n', in
+ * memory the caller frees; NULL when there are none. macOS reads file URLs, Windows CF_HDROP,
+ * X11 text/uri-list (file:// ones). */
+CUI_API char *cui_app_clipboard_files(cui_app *app);
 
 /* Renders the entire current UI into an RGBA buffer (any backend).
  * The buffer can be empty or reused. Returns false when it is too small. */

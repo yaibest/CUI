@@ -1149,14 +1149,14 @@ void cui_image_ex(cui_ctx *ui, cui_texture tex, const cui_image_opts *o) {
     n->paint_data = p;
 }
 
-typedef struct { cui_paint_fn fn; void *user; bool disabled; } cui__canvas_paint;
+typedef struct { cui_paint_fn fn; void *user; bool disabled, unclipped; } cui__canvas_paint;
 static void cui__paint_canvas(cui_ctx *ui, cui_node *n, void *data) {
     cui__canvas_paint *p = data;
-    cui_push_clip(ui, n->rect);
+    if (!p->unclipped) cui_push_clip(ui, n->rect);
     if (p->disabled) ui->disabled_depth++;   /* the paint callback sees the scope it was built in */
     p->fn(ui, n->rect, p->user);
     if (p->disabled) ui->disabled_depth--;
-    cui_pop_clip(ui);
+    if (!p->unclipped) cui_pop_clip(ui);
 }
 
 cui_canvas_result cui_canvas(cui_ctx *ui, const char *id_str, cui_size w, cui_size h, cui_paint_fn paint, const void *user, size_t user_size) {
@@ -1186,6 +1186,7 @@ cui_canvas_result cui_canvas_ex(cui_ctx *ui, const char *id_str, cui_size w, cui
         cui__canvas_paint *p = cui__frame_alloc(ui, sizeof *p);
         p->fn = paint;
         p->disabled = cui_is_disabled(ui);
+        p->unclipped = opts && opts->unclipped;
         if (user && user_size) { p->user = cui__frame_alloc(ui, user_size); memcpy(p->user, user, user_size); }
         else p->user = (void *)user;
         ui->nodes[i].paint = cui__paint_canvas;
@@ -1207,6 +1208,7 @@ int cui__scroll_begin_ex(cui_ctx *ui, cui_id id, const cui_box *box, bool horizo
     cui_rect pr = cui__prev_rect(ui, id);
     float max_y = CUI_MAX(0, st->content_h - st->view_h);
     float max_x = CUI_MAX(0, st->content_w - st->view_w);
+    float ty_before = st->ty;
     if (ui->scroll_target == id && (ui->scroll_dy != 0 || ui->scroll_dx != 0)) {
         float line = 44;
         float dy = ui->scroll_dy, dx = ui->scroll_dx;
@@ -1243,6 +1245,7 @@ int cui__scroll_begin_ex(cui_ctx *ui, cui_id id, const cui_box *box, bool horizo
         }
     }
     if (!ui->mdown[0]) st->drag_y = false;
+    st->user_dy = st->ty - ty_before;   /* before the clamp: a wheel turn against the end still counts */
     st->ty = cui__clampf(st->ty, 0, max_y);
     st->tx = cui__clampf(st->tx, 0, max_x);
     cui__tween(ui, &st->y, st->ty, 0.14f);
@@ -1374,6 +1377,35 @@ void cui_scroll_end(cui_ctx *ui) { cui__scroll_end_ex(ui); }
 void cui_scroll_to(cui_ctx *ui, const char *scroll_id, float y) {
     cui_scroll_state *st = cui_state(ui, cui_make_id(ui, scroll_id), sizeof *st);
     st->ty = y < 0 ? 0 : y;
+}
+
+void cui_scroll_jump(cui_ctx *ui, const char *scroll_id, float y) {
+    cui_scroll_state *st = cui_state(ui, cui_make_id(ui, scroll_id), sizeof *st);
+    st->ty = st->y = cui__clampf(y, 0, CUI_MAX(0, st->content_h - st->view_h));   /* the last layout's end (the next one clamps again) */
+}
+
+void cui_scroll_stick_end(cui_ctx *ui) {
+    for (int i = cui__current(ui); i >= 0; i = ui->nodes[i].parent)
+        if (ui->nodes[i].flags & CUI_NF_SCROLL_Y) {
+            cui_scroll_state *st = cui_state(ui, ui->nodes[i].id, sizeof *st);
+            st->end_want = true;
+            return;
+        }
+}
+
+void cui_scroll_anchor(cui_ctx *ui, cui_id anchor) {
+    for (int i = cui__current(ui); i >= 0; i = ui->nodes[i].parent)
+        if (ui->nodes[i].flags & CUI_NF_SCROLL_Y) {
+            cui_scroll_state *st = cui_state(ui, ui->nodes[i].id, sizeof *st);
+            st->anchor_want = anchor;
+            return;
+        }
+}
+
+cui_scroll_info cui_scroll_get(cui_ctx *ui, const char *scroll_id) {
+    cui_scroll_state *st = cui_state(ui, cui_make_id(ui, scroll_id), sizeof *st);
+    cui_scroll_info r = { st->x, st->y, st->content_w, st->content_h, st->view_w, st->view_h, st->user_dy };
+    return r;
 }
 
 /* ------------------------------------------------------------------------ */

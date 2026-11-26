@@ -61,6 +61,9 @@ double cui__plat_now(void);
 int cui__plat_system_dark(void);                      /* -1 unknown, 0 light, 1 dark */
 bool cui__plat_file_dialog(cui_app *app, const cui_file_dialog_opts *o, char *out, size_t cap);
 bool cui__plat_open_url(const char *url);
+unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len);   /* NULL none */
+char *cui__plat_clipboard_files(cui_app *app);                                           /* "path\n"..., NULL none */
+unsigned char *cui__png_encode(const void *rgba, int w, int h, int stride, size_t *len);  /* cui_render_sw.c */
 
 /* Shared helpers for backends. */
 void cui__app_render(cui_app *app);                   /* end frame (if open), render, present */
@@ -68,6 +71,9 @@ void cui__app_live_frame(cui_app *app);               /* run one frame from insi
 void cui__app_set_clipboard_cache(cui_app *app, const char *utf8);
 
 void cui__plat_maximize(cui_app *app);
+void cui__plat_drag_window(cui_app *app);           /* custom_titlebar: move the window with the pressed mouse */
+void cui__plat_titlebar_double_click(cui_app *app);
+float cui__plat_titlebar_buttons_end(cui_app *app); /* 0 when the window buttons are not over the content */
 void cui__plat_minimize(cui_app *app);
 void cui__plat_restore(cui_app *app);
 cui_window_state cui__plat_window_state(cui_app *app);

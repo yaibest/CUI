@@ -20,6 +20,8 @@ typedef struct {
     float line_h;
     int line_count;
     cui_text_layout_line *lines;
+    const char *preedit;          /* the input method's composition, drawn at the caret; NULL when none */
+    int preedit_len, preedit_caret;
 } cui__edit_paint;
 
 static int cui__edit_mask(char *out, int cap, int len_cp) {
@@ -46,6 +48,20 @@ static float cui__x_at(cui_ctx *ui, const cui__edit_paint *p, const char *line, 
     }
     (void)line_len;
     return cui__text_width(ui, p->font, p->size, line, off, false);
+}
+
+/* One line with the composition inserted at `at` (a byte offset in line):
+ * the text before it, the composition underlined, the rest after it, and the
+ * caret inside the composition. */
+static void cui__paint_preedit_line(cui_ctx *ui, const cui__edit_paint *p, float x, float y, float fh, const char *line, int len, int at) {
+    float a = cui__text_width(ui, p->font, p->size, line, at, false);
+    float w = cui__text_width(ui, p->font, p->size, p->preedit, p->preedit_len, false);
+    cui__draw_text_line(ui, p->font, p->size, x, y, p->text, line, at, false);
+    cui__draw_text_line(ui, p->font, p->size, x + a, y, p->text, p->preedit, p->preedit_len, false);
+    cui_draw_rect(ui, (cui_rect){ x + a, y + fh - 1.5f, w, 1.0f }, CUI_CORNERS(0), p->text);
+    cui__draw_text_line(ui, p->font, p->size, x + a + w, y, p->text, line + at, len - at, false);
+    float cx = x + a + cui__text_width(ui, p->font, p->size, p->preedit, p->preedit_caret, false);
+    cui_draw_rect(ui, (cui_rect){ roundf(cx * ui->scale) / ui->scale - 0.5f, y, 1.5f, fh }, CUI_CORNERS(0.75f), p->caret);
 }
 
 static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
@@ -82,6 +98,12 @@ static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
             mask = cui__frame_alloc(ui, (size_t)p->len * 3 + 4);
             shown_len = cui__edit_mask(mask, p->len * 3 + 4, cui__cp_count(p->buf, p->len));
             shown = mask;
+        }
+        if (p->preedit) {
+            cui__paint_preedit_line(ui, p, x, y, fh, p->buf, p->len, p->cursor);
+            cui_pop_clip(ui);
+            ui->text_unshaped = unshaped;
+            return;
         }
         if (p->focused && s1 > s0) {
             float a = cui__x_at(ui, p, p->buf, p->len, s0), b = cui__x_at(ui, p, p->buf, p->len, s1);
@@ -122,8 +144,10 @@ static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
                     cui_draw_rect(ui, sr, CUI_CORNERS(2), p->selection);
                 }
             }
+            bool caret_line = p->cursor >= L->start && p->cursor <= L->end && (k == p->line_count - 1 || p->cursor < p->lines[k + 1].start || p->lines[k + 1].start > L->end);
+            if (p->preedit && caret_line) { cui__paint_preedit_line(ui, p, r.x, ty, fh, line, ll, p->cursor - L->start); continue; }
             cui__draw_text_line(ui, p->font, p->size, r.x, ty, p->text, line, ll, false);
-            if (p->focused && s0 == s1) {
+            if (p->focused && s0 == s1 && !p->preedit) {
                 bool here = p->cursor >= L->start && (p->cursor < L->end || (p->cursor == L->end && (k == p->line_count - 1 || p->lines[k + 1].start > L->end)));
                 if (k + 1 < p->line_count && p->cursor == p->lines[k + 1].start && p->cursor == L->end) here = false;
                 if (here) {
@@ -618,8 +642,13 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
         e->init = true;
         e->preferred_x = -1;
         cui__state_set_dtor(ui, id, cui__edit_dtor);
-        if (o->autofocus) ui->focus = id;
     }
+    /* autofocus takes the keyboard when the field appears (the first time, or again after a frame
+     * without it: a popover opened anew) and when it turns on for a field already there */
+    bool back = e->built_frame + 1 < ui->frame;
+    if (o->autofocus && (!e->autofocus_was || back)) ui->focus = id;
+    e->autofocus_was = o->autofocus;
+    e->built_frame = ui->frame;
     cui_id area_id = id ^ 0xED17u;
     if (ui->tf_select_all == id && ui->focus == id) {
         e->anchor = 0;
@@ -664,7 +693,7 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
 
     int len = (int)strlen(buf);
     bool has_error = o->error && *o->error;
-    float h = multiline ? (o->height > 0 ? o->height : 96) : cui__control_height(ui, o->size);
+    float h = multiline ? (o->height > 0 ? o->height : 96) : style == CUI__FIELD_BARE && o->height > 0 ? o->height : cui__control_height(ui, o->size);
 
     int outer = -1;
     if (style == CUI__FIELD_BOXED && (o->label || o->hint || o->error)) {
@@ -731,6 +760,11 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
     p->multiline = multiline;
     p->scroll_x = e->scroll_x; p->scroll_y = e->scroll_y;
     p->caret_phase = ui->time - ui->caret_time;
+    if (p->focused && ui->preedit.len && !password) {
+        p->preedit = cui__frame_strdup(ui, ui->preedit.text, ui->preedit.len);
+        p->preedit_len = ui->preedit.len;
+        p->preedit_caret = ui->preedit.caret;
+    }
     p->font = font; p->size = size;
     p->placeholder = o->placeholder;
     p->text = CUI_C(ui, FOREGROUND);
@@ -805,11 +839,11 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
 }
 
 int cui_input_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_input_opts *o) {
-    return cui__text_field(ui, cui_make_id(ui, id), buf, cap, o, false, CUI__FIELD_BOXED, NULL);
+    return cui__text_field(ui, cui_make_id(ui, id), buf, cap, o, false, o && o->bare ? CUI__FIELD_BARE : CUI__FIELD_BOXED, NULL);
 }
 
 int cui_textarea_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_input_opts *o) {
-    return cui__text_field(ui, cui_make_id(ui, id), buf, cap, o, true, CUI__FIELD_BOXED, NULL);
+    return cui__text_field(ui, cui_make_id(ui, id), buf, cap, o, true, o && o->bare ? CUI__FIELD_BARE : CUI__FIELD_BOXED, NULL);
 }
 
 int cui_search_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_input_opts *o) {

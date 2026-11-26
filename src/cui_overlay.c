@@ -44,6 +44,15 @@ void cui__close_all_popups(cui_ctx *ui) {
     for (int i = 0; i < ui->popup_count; i++) ui->popups[i].open = false;
 }
 
+void cui__close_popups_on_blur(cui_ctx *ui) {
+    for (int i = 0; i < ui->popup_count; i++) if (!ui->popups[i].keep_open) ui->popups[i].open = false;
+}
+
+void cui_popover_keep_open(cui_ctx *ui, const char *id, bool keep) {
+    cui_popup *p = cui__popup_get(ui, cui_make_id(ui, id), true);
+    if (p) p->keep_open = keep;
+}
+
 static bool cui__popup_is_topmost(cui_ctx *ui, cui_popup *me) {
     for (int i = 0; i < ui->popup_count; i++) {
         cui_popup *p = &ui->popups[i];
@@ -72,11 +81,12 @@ bool cui_popover_is_open(cui_ctx *ui, const char *id) {
     return p && p->open;
 }
 
-static void cui__panel_style(cui_ctx *ui, cui_node *n, float pad) {
-    n->bg = CUI_C(ui, SURFACE_RAISED);
+static void cui__panel_style(cui_ctx *ui, cui_node *n, float pad, bool menu) {
+    const cui_menu_look *ml = &ui->theme.menu;
+    n->bg = menu && ml->bg.a ? ml->bg : CUI_C(ui, SURFACE_RAISED);
     n->border = 1;
     n->border_color = ui->mode == CUI_THEME_DARK ? CUI_C(ui, BORDER) : cui_alpha(cui__rgba(0, 0, 0, 255), 0.07f);
-    n->radius = CUI_CORNERS(ui->theme.radius_panel);
+    n->radius = CUI_CORNERS(menu && ml->radius > 0 ? ml->radius : ui->theme.radius_panel);
     n->elevation = CUI_ELEVATION_FLOATING;
     n->elevation_alpha = 1;
     n->pad[0] = n->pad[1] = n->pad[2] = n->pad[3] = pad;
@@ -92,12 +102,15 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
         if (top && cui_key_pressed(ui, CUI_KEY_ESCAPE)) { p->open = false; ui->kpressed[CUI_KEY_ESCAPE] = 0; }
         if (ui->mpressed[0] || ui->mpressed[1]) {
             bool inside = ui->hot_layer == id || cui__layer_is_open_popup_after(ui, ui->hot_layer, p);
-            bool on_anchor = anchor && ui->hot == anchor;
+            /* a press on a dropdown's own button toggles it there; a context menu's anchor is the whole part
+             * right-clicked (an editor, a list), and a press anywhere on it is outside the menu */
+            bool on_anchor = anchor && ui->hot == anchor && !p->at_mouse;
             if (!inside && !on_anchor && ui->frame > p->opened_frame) p->open = false;
         }
     }
     float target = p->open ? 1.0f : 0.0f;
-    if (p->open) cui__spring(ui, &p->s, target, CUI__SPRING_ENTER);
+    if (menu && ui->theme.menu.instant) { p->s.x = target; p->s.v = 0; }   /* a system menu's answer: no motion */
+    else if (p->open) cui__spring(ui, &p->s, target, CUI__SPRING_ENTER);
     else cui__spring(ui, &p->s, target, CUI__SPRING_EXIT);
     if (!p->open && p->s.x <= 0.01f) { p->s.x = 0; p->s.v = 0; return false; }
     float t = cui__clampf(p->s.x, 0, 1);
@@ -113,12 +126,13 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
         root = cui__float_begin(ui, id, z, anchor, placement, 6);
     }
     cui_node *n = &ui->nodes[root];
-    cui__panel_style(ui, n, pad);
+    if (menu && ui->theme.menu.pad > 0) pad = ui->theme.menu.pad;
+    cui__panel_style(ui, n, pad, menu);
     n->gap = gap;
-    n->flags |= CUI_NF_HIT_OPAQUE;
+    n->flags |= CUI_NF_HIT_OPAQUE | CUI_NF_CLIP;   /* what does not fit stays inside the card */
     if (width > 0) n->w = CUI_PX(width);
-    else if (anchor && cui__has_prev_rect(ui, anchor)) n->min_w = cui__prev_rect(ui, anchor).w;
-    n->min_w = CUI_MAX(n->min_w, menu ? 180.0f : 0.0f);
+    else if (anchor && !p->at_mouse && cui__has_prev_rect(ui, anchor)) n->min_w = cui__prev_rect(ui, anchor).w;   /* at the pointer (a context menu): as wide as its items */
+    n->min_w = CUI_MAX(n->min_w, menu ? (ui->theme.menu.min_w > 0 ? ui->theme.menu.min_w : 180.0f) : 0.0f);
     n->max_h = 420;
     n->opacity = t;
     n->scale = CUI__ENTER_SCALE + (1.0f - CUI__ENTER_SCALE) * t;
@@ -134,8 +148,11 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     cui_push_id_int(ui, (int)id);
     if (menu) {
         cui__menu_nav *nav = cui_state(ui, id ^ 0x4E4156u, sizeof *nav);
+        if (p->open && p->opened_frame == ui->frame && !p->at_mouse && !nav->keyboard) nav->highlight = -1;   /* opened: nothing highlighted yet */
         nav->prev_item_count = nav->item_count;
         nav->item_count = 0;
+        nav->prev_checks = nav->checks;   /* a check column only in a menu that has a tick (last frame's items) */
+        nav->checks = false;
         if (p->open && cui__popup_is_topmost(ui, p) && nav->prev_item_count > 0) {
             if (cui_key_pressed(ui, CUI_KEY_DOWN)) { nav->highlight = (nav->highlight + 1) % nav->prev_item_count; nav->keyboard = true; }
             if (cui_key_pressed(ui, CUI_KEY_UP)) { nav->highlight = nav->highlight <= 0 ? nav->prev_item_count - 1 : nav->highlight - 1; nav->keyboard = true; }
@@ -152,6 +169,17 @@ void cui__popup_end(cui_ctx *ui) {
     cui__float_end(ui);
 }
 
+/* The rectangle a popover is placed by, kept as the last-frame rectangle of an id of its own. */
+void cui_popover_anchor(cui_ctx *ui, const char *id, cui_rect r) {
+    cui_id pid = cui_make_id(ui, id);
+    cui_popup *p = cui__popup_get(ui, pid, true);
+    if (!p) return;
+    cui_id at = pid ^ 0xA9C401u;
+    cui__state_entry(ui, at)->rect = r;
+    p->anchor = at;
+    p->fixed_anchor = true;
+}
+
 bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *o) {
     cui_popover_opts d;
     memset(&d, 0, sizeof d);
@@ -160,10 +188,18 @@ bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *o) {
     if (!cui__popup_get(ui, pid, false)) return false;
     cui_popup *p = cui__popup_get(ui, pid, false);
     cui_id anchor = p->anchor ? p->anchor : ui->last_id;
-    if (p->open && p->opened_frame == ui->frame) anchor = ui->last_id;
-    if (!p->anchor || p->opened_frame + 1 >= ui->frame) p->anchor = ui->last_id;
+    if (!p->fixed_anchor) {
+        if (p->open && p->opened_frame == ui->frame) anchor = ui->last_id;
+        if (!p->anchor || p->opened_frame + 1 >= ui->frame) p->anchor = ui->last_id;
+    }
     anchor = p->anchor;
-    return cui__popup_begin(ui, pid, anchor, o->placement, o->width, o->pad > 0 ? o->pad : 16, o->gap > 0 ? o->gap : 10, false);
+    bool shown = o->menu ? cui__popup_begin(ui, pid, anchor, o->placement, o->width, o->pad > 0 ? o->pad : 6, o->gap, true)
+                         : cui__popup_begin(ui, pid, anchor, o->placement, o->width, o->pad > 0 ? o->pad : 16, o->gap > 0 ? o->gap : 10, false);
+    if (shown && o->max_height > 0) {   /* the panel opened by cui__popup_begin is the current node */
+        cui_node *n = &ui->nodes[cui__current(ui)];
+        n->max_h = o->max_height;
+    }
+    return shown;
 }
 
 void cui_popover_end(cui_ctx *ui) { cui__popup_end(ui); }
@@ -199,6 +235,9 @@ bool cui_menu_begin(cui_ctx *ui, const char *label, const cui_menu_opts *o) {
     if (clicked && p && !(p->open && key_activate)) {   /* Enter on an open menu picks the item */
         cui__popup_set(ui, pid, !p->open);
         p->at_mouse = false;
+        cui__menu_nav *nav = cui_state(ui, pid ^ 0x4E4156u, sizeof *nav);
+        nav->highlight = key_activate ? 0 : -1;   /* opened by a click: nothing highlighted until the pointer or a key picks */
+        nav->keyboard = key_activate;
     }
     if (p && !p->open && ui->focus == anchor && ui->focus_visible && cui_key_pressed(ui, CUI_KEY_DOWN)) cui__popup_set(ui, pid, true);
     return cui__popup_begin(ui, pid, anchor, o->placement, o->width, 6, 0, true);
@@ -214,6 +253,9 @@ bool cui_context_menu_begin(cui_ctx *ui, const char *id) {
         cui__popup_set(ui, pid, true);
         cui_popup *p = cui__popup_get(ui, pid, false);
         if (p) { p->at_mouse = true; p->mouse.x = ui->mx; p->mouse.y = ui->my; }
+        cui__menu_nav *nav = cui_state(ui, pid ^ 0x4E4156u, sizeof *nav);
+        nav->highlight = -1;   /* nothing highlighted until the pointer or a key picks */
+        nav->keyboard = false;
     }
     if (!cui__popup_get(ui, pid, false)) return false;
     return cui__popup_begin(ui, pid, anchor, CUI_PLACE_BOTTOM_START, 0, 6, 0, true);
@@ -231,6 +273,7 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     int index = b ? b->item_index++ : 0;
     cui__menu_nav *nav = b ? cui_state(ui, b->id ^ 0x4E4156u, sizeof *nav) : NULL;
     if (nav) nav->item_count++;
+    if (nav && o->checked) nav->checks = true;
     cui_id id = cui_make_id(ui, label);
     bool disabled = o->disabled || cui_is_disabled(ui);
     cui_push_disabled(ui, o->disabled);
@@ -238,34 +281,43 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     cui_pop_disabled(ui);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index && !disabled;
+    const cui_menu_look *ml = &ui->theme.menu;
     cui__item_state *st = cui_state(ui, id, sizeof *st);
-    cui__tween(ui, &st->hover, hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
+    if (ml->instant) st->hover = hl ? 1.0f : 0.0f;
+    else cui__tween(ui, &st->hover, hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
+    float row_h = ml->row_h > 0 ? ml->row_h : 32.0f, item_pad = ml->item_pad > 0 ? ml->item_pad : 10.0f;
     int i = cui__node_new(ui, id);
     cui_node *n = &ui->nodes[i];
     n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 10;
-    n->h = CUI_PX(32);
-    n->pad[1] = 10; n->pad[3] = 10;
+    n->h = CUI_PX(row_h);
+    n->pad[1] = item_pad; n->pad[3] = item_pad;
     n->w = CUI_FILL;
     n->self_align = CUI_ALIGN_STRETCH;
-    n->radius = CUI_CORNERS(CUI_MAX(6.0f, ui->theme.radius_panel - 6.0f));
-    cui_color hover_bg = o->danger ? cui_alpha(CUI_C(ui, DANGER), 0.1f) : CUI_C(ui, ACTIVE);
+    n->radius = CUI_CORNERS(ml->item_radius > 0 ? ml->item_radius : CUI_MAX(6.0f, ui->theme.radius_panel - 6.0f));
+    cui_color hover_bg = o->danger ? cui_alpha(CUI_C(ui, DANGER), 0.1f) : ml->highlight.a ? ml->highlight : CUI_C(ui, ACTIVE);
     n->bg = cui_alpha(hover_bg, st->hover);
+    bool on_band = st->hover > 0.5f && ml->highlight_fg.a && !o->danger;   /* the highlight's own ink */
     n->opacity = disabled ? CUI__DISABLED : 1.0f;
     cui__mark_interactive(ui, i, 0);
     if (r.hovered && !disabled) cui__set_cursor(ui, CUI_CURSOR_HAND);
     cui__open(ui, i);
-    cui_color fg = o->danger ? CUI_C(ui, DANGER) : CUI_C(ui, FOREGROUND);
-    if (o->icon) cui__icon_node(ui, o->icon, 16, o->danger ? fg : CUI_C(ui, TEXT_SECONDARY));
-    float ts = o->text_size > 0 ? o->text_size : ui->theme.text_body;
-    if (o->text_size > 0) ui->nodes[i].h = CUI_PX(CUI_MAX(32.0f, roundf(cui__fs(ui, ts)) + 20));
+    cui_color fg = o->danger ? CUI_C(ui, DANGER) : on_band ? ml->highlight_fg : CUI_C(ui, FOREGROUND);
+    if (ml->check_left && (!nav || nav->prev_checks || nav->checks)) {   /* the check column: the tick, or room for one (menus with a tick) */
+        if (o->checked) cui__icon_node(ui, CUI_ICON_CHECK, 14, on_band ? fg : CUI_C(ui, FOREGROUND));
+        else cui__leaf(ui, 0, CUI_PX(14), CUI_PX(14));
+        ui->nodes[i].gap = 8;
+    }
+    if (o->icon) cui__icon_node(ui, o->icon, 16, o->danger || on_band ? fg : CUI_C(ui, TEXT_SECONDARY));
+    float ts = o->text_size > 0 ? o->text_size : ml->text_size > 0 ? ml->text_size : ui->theme.text_body;
+    if (o->text_size > 0) ui->nodes[i].h = CUI_PX(CUI_MAX(row_h, roundf(cui__fs(ui, ts)) + 20));
     int t = cui__text_node(ui, label, cui__display_len(label), o->font, cui__fs(ui, ts), fg, false);
     ui->nodes[t].line_height = 1.3f;
     ui->nodes[t].w = CUI_FILL;
     if (o->shortcut) {
-        int s = cui__text_node(ui, o->shortcut, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_MUTED), false);
+        int s = cui__text_node(ui, o->shortcut, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), on_band ? cui_alpha(fg, 0.8f) : CUI_C(ui, TEXT_MUTED), false);
         ui->nodes[s].line_height = 1.3f;
     }
-    if (o->checked) cui__icon_node(ui, CUI_ICON_CHECK, 16, CUI_C(ui, FOREGROUND));
+    if (o->checked && !ml->check_left) cui__icon_node(ui, CUI_ICON_CHECK, 16, on_band ? fg : CUI_C(ui, FOREGROUND));
     cui__close(ui);
     bool chosen = !disabled && (r.clicked || (hl && cui_key_pressed(ui, CUI_KEY_ENTER)));
     if (chosen) {
@@ -276,9 +328,12 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
 }
 
 void cui_menu_separator(cui_ctx *ui) {
+    const cui_menu_look *ml = &ui->theme.menu;
     int box = cui__node_new(ui, 0);
-    ui->nodes[box].pad[0] = ui->nodes[box].pad[2] = 4;
-    ui->nodes[box].pad[1] = ui->nodes[box].pad[3] = 4;
+    float v = ml->separator_h > 1 ? floorf((ml->separator_h - 1) / 2) : 4, side = ml->item_pad > 0 ? ml->item_pad : 4;
+    ui->nodes[box].pad[0] = v;
+    ui->nodes[box].pad[2] = ml->separator_h > 1 ? ml->separator_h - 1 - v : 4;
+    ui->nodes[box].pad[1] = ui->nodes[box].pad[3] = side;
     cui__open(ui, box);
     int l = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
     ui->nodes[l].bg = CUI_C(ui, BORDER);
@@ -495,6 +550,16 @@ void cui__tooltip_passive(cui_ctx *ui, cui_id anchor, const char *text) {
     }
 }
 
+void cui_tooltip_rect(cui_ctx *ui, const char *text, cui_rect r) {
+    if (!text || r.w <= 0 || r.h <= 0) return;
+    if (!(ui->mx >= r.x && ui->mx < r.x + r.w && ui->my >= r.y && ui->my < r.y + r.h)) return;
+    cui_id id = cui_make_id(ui, text) ^ 0x7091A7u;   /* an anchor of its own: the rectangle, as a part's would be */
+    cui_state_entry *e = cui__state_entry(ui, id);
+    e->rect = r;
+    e->has_rect = true;
+    cui__tooltip_passive(ui, id, text);
+}
+
 static void cui__tooltip_render(cui_ctx *ui) {
     cui__tooltip_state *tt = cui__tooltip_get(ui);
     bool show = tt->visible && (tt->passive || ui->hot == tt->anchor);
@@ -671,7 +736,7 @@ static void cui__dialog_grip(cui_ctx *ui, cui__modal_state *st, cui_id id, cui_i
 
 
 static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *open, const char *description, float width,
-                             bool persistent, bool close_button, int kind, cui_side side, int grip) {
+                             bool persistent, bool close_button, int kind, cui_side side, int grip, const cui_modal_opts *bare) {
     cui__modal_state *st = cui_state(ui, id, sizeof *st);
     bool is_open = open && *open;
     if (is_open && !st->was_open) {
@@ -708,10 +773,10 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
     cui_node *rn = &ui->nodes[root];
     rn->id = scrim_id;
     ui->current_layer = id;
-    rn->bg = cui_alpha(CUI_C(ui, SCRIM), t);
+    rn->bg = cui_alpha(kind == 2 && bare->scrim.a > 0 ? bare->scrim : CUI_C(ui, SCRIM), t);
     rn->flags |= CUI_NF_BLOCKER | CUI_NF_INTERACTIVE;
     rn->dir = CUI_STACK;
-    if (kind == 0) { rn->align = CUI_ALIGN_CENTER; rn->justify = CUI_JUSTIFY_CENTER; }
+    if (kind != 1) { rn->align = CUI_ALIGN_CENTER; rn->justify = CUI_JUSTIFY_CENTER; }
     else {
         rn->pad[0] = rn->pad[1] = rn->pad[2] = rn->pad[3] = 8;
         rn->align = side == CUI_SIDE_LEFT ? CUI_ALIGN_START : CUI_ALIGN_END;
@@ -729,7 +794,21 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
     pn->pad[0] = pn->pad[1] = pn->pad[2] = pn->pad[3] = 24;
     pn->gap = 16;
     pn->flags |= CUI_NF_HIT_OPAQUE;
-    if (kind == 0) {
+    if (kind == 2) {   /* bare: the app's own card; `width` and the bare look come from cui__bare */
+        float m = bare->margin > 0 ? bare->margin : 32;
+        float bw = bare->width > 0 ? bare->width : 720, bh = bare->height > 0 ? bare->height : 520;
+        pn->w = CUI_PX(CUI_MAX(0, CUI_MIN(bw, ui->vw - 2 * m)));
+        pn->h = CUI_PX(CUI_MAX(0, CUI_MIN(bh, ui->vh - 2 * m)));
+        pn->pad[0] = pn->pad[1] = pn->pad[2] = pn->pad[3] = 0;
+        pn->gap = 0;
+        pn->flags |= CUI_NF_CLIP;
+        if (bare->radius > 0) pn->radius = CUI_CORNERS(bare->radius);
+        if (bare->bg.a > 0) pn->bg = bare->bg;
+        if (bare->border_color.a > 0) pn->border_color = bare->border_color;
+        pn->opacity = t;
+        pn->scale = CUI__ENTER_SCALE + (1.0f - CUI__ENTER_SCALE) * t;
+        pn->ty = (1 - t) * 10;
+    } else if (kind == 0) {
         pn->w = CUI_PX(st->w > 0 ? st->w : CUI_MIN(width, ui->vw - 32));
         pn->max_h = ui->vh - 48;
         if (st->h > 0) { pn->h = CUI_PX(st->h); pn->flags |= CUI_NF_CLIP; }
@@ -756,6 +835,7 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
     if (!is_open) cui_push_disabled(ui, true);
     if (ui->dialog_depth < 8) ui->dialog_stack[ui->dialog_depth++] = id;
     cui_push_id_int(ui, (int)id);
+    if (kind == 2) return true;   /* bare: no header */
     /* header */
     int head = cui__node_new(ui, (kind == 0 && (grip & CUI__GRIP_DRAG)) ? id ^ 0xD2A6u : 0);
     if (kind == 0 && (grip & CUI__GRIP_DRAG)) cui__mark_interactive(ui, head, 0);
@@ -810,7 +890,7 @@ bool cui_dialog_begin(cui_ctx *ui, const char *title, bool *open, const cui_dial
     if (!o) o = &d;
     cui_id id = cui_make_id(ui, title) ^ 0xD1A106u;
     return cui__modal_begin(ui, id, title, open, o->description, o->width > 0 ? o->width : 440, o->persistent, !o->no_close_button, 0, CUI_SIDE_RIGHT,
-                             (o->draggable ? CUI__GRIP_DRAG : 0) | (o->resizable ? CUI__GRIP_RESIZE : 0));
+                             (o->draggable ? CUI__GRIP_DRAG : 0) | (o->resizable ? CUI__GRIP_RESIZE : 0), NULL);
 }
 
 void cui_dialog_end(cui_ctx *ui) { cui__modal_end(ui, 0); }
@@ -838,10 +918,20 @@ bool cui_sheet_begin(cui_ctx *ui, const char *title, bool *open, const cui_sheet
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
     cui_id id = cui_make_id(ui, title) ^ 0x5EE7u;
-    return cui__modal_begin(ui, id, title, open, o->description, o->size > 0 ? o->size : 400, false, true, 1, o->side, 0);
+    return cui__modal_begin(ui, id, title, open, o->description, o->size > 0 ? o->size : 400, false, true, 1, o->side, 0, NULL);
 }
 
 void cui_sheet_end(cui_ctx *ui) { cui__modal_end(ui, 1); }
+
+bool cui_modal_begin(cui_ctx *ui, const char *id_text, bool *open, const cui_modal_opts *o) {
+    cui_modal_opts d;
+    memset(&d, 0, sizeof d);
+    if (!o) o = &d;
+    cui_id id = cui_make_id(ui, id_text) ^ 0xBA4Eu;
+    return cui__modal_begin(ui, id, id_text, open, NULL, 0, o->persistent, false, 2, CUI_SIDE_RIGHT, 0, o);
+}
+
+void cui_modal_end(cui_ctx *ui) { cui__modal_end(ui, 2); }
 
 /* ------------------------------------------------------------------------ */
 /* Toasts                                                                   */

@@ -607,6 +607,24 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
     }
 }
 
+int cui__markdown_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap) {
+    if (n->paint != md_paint_inline) return 0;
+    const md_paint *p = n->paint_data;
+    int k = 0;
+    for (int i = 0; i < p->n && k < cap; i++) {
+        const md_seg *sg = &p->seg[i];
+        cui__text_run *r = &out[k++];
+        r->r = (cui_rect){ n->rect.x + sg->x, n->rect.y + (float)sg->line * p->f.lh, sg->w, p->f.lh };
+        r->s = sg->p;
+        r->len = sg->len;
+        r->font = md_font_of(&p->f, sg->style);
+        r->size = md_size_of(&p->f, sg->style);
+        r->pad_left = sg->lead ? p->f.pad : 0;
+        r->node = node_index;
+    }
+    return k;
+}
+
 typedef struct { int kind; int depth; cui_color c; const char *num; md_font f; } md_mark_paint;   /* kind 0 bullet, 1 number */
 
 static void md_paint_marker(cui_ctx *ui, cui_node *n, void *data) {
@@ -659,6 +677,10 @@ typedef struct {
     cui_color fg, fg2, link_c, code_bg, marker_c, rule_c, rail_c;
     int link_seq, code_seq, table_seq;
     cui_markdown_result *res;
+    cui_code_spans_fn code_spans;
+    void *code_spans_user;
+    cui_code_block_fn code_block;
+    void *code_block_user;
 } md_ctx;
 
 typedef struct { float w; int depth; bool tight; cui_color fg; } md_box;
@@ -823,10 +845,16 @@ static float md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang
     char *lg = cui__frame_alloc(ui, 24);
     if (lang.len > 0 && lang.len < 24) md_lower(lg, lang.s, lang.len);
     else memcpy(lg, "text", 5);
+    if (c->code_block) {   /* the app builds it */
+        c->code_block(ui, c->code_block_user, lg, buf, o, c->code_seq++);
+        return c->fit ? widest + 42 : 0;
+    }
     cui_code_opts co;
     memset(&co, 0, sizeof co);
     co.lang = lg;
     co.size = c->body;
+    if (c->code_spans) co.spans = c->code_spans(c->code_spans_user, lg, buf, o, &co.span_count);
+    if (!co.spans) co.span_count = 0;
     cui_code_block_ex(ui, cui__frame_printf(ui, "code%d", c->code_seq++), buf, &co);
     return c->fit ? widest + 42 : 0;
 }
@@ -1319,6 +1347,8 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     memset(&c, 0, sizeof c);
     c.ui = ui; c.id = id; c.src = text; c.len = len; c.res = &res;
     c.streaming = o->streaming; c.compact = o->compact; c.fit = o->fit_content;
+    c.code_spans = o->code_spans; c.code_spans_user = o->code_spans_user;
+    c.code_block = o->code_block; c.code_block_user = o->code_block_user;
     c.body = o->size > 0 ? o->size : ui->theme.text_body;
     c.u = c.body / 13.0f;
     c.content_end = len;

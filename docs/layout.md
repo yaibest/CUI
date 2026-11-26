@@ -27,6 +27,7 @@ Every container accepts the same options (`cui_box` struct):
 | `elevation` | `CUI_ELEVATION_RESTING`, `RAISED`, `FLOATING` shadows from the theme |
 | `scroll_x`, `scroll_y`, `clip` | Scrolling and clipping |
 | `opacity` | 0 to 1 |
+| `scale` | Drawn scaled about the center (1 when 0), its hit areas with it; the layout keeps the box's size. With `opacity`, a card that grows in as it appears |
 | `id` | A stable name, needed for scroll state and for `cui_get_rect` |
 
 ## Reading direction
@@ -238,7 +239,7 @@ cui_scroll(ui, .id = "messages", .gap = 8) {
 }
 ```
 
-A scroll area fills the remaining height of its parent by default, scrolls smoothly with the wheel or trackpad, and shows a thin scrollbar while scrolling or when hovered near the edge. The thumb can be dragged. Set `.horizontal = true` to scroll both ways. A vertical-only area leaves horizontal wheel input available to its children. Jump with `cui_scroll_to(ui, "messages", 0)`.
+A scroll area fills the remaining height of its parent by default, scrolls smoothly with the wheel or trackpad, and shows a thin scrollbar while scrolling or when hovered near the edge. The thumb can be dragged. Set `.horizontal = true` to scroll both ways. A vertical-only area leaves horizontal wheel input available to its children. Jump with `cui_scroll_to(ui, "messages", 0)`. `cui_scroll_get(ui, "messages")` reads where it is: the offset and the content and view sizes from the latest layout, which a long list uses to build only the rows in view.
 
 Over a wheel picker or ruler, vertical wheel input changes its value while it has room to move in that direction. At its limit the surrounding scroll area can receive the wheel.
 
@@ -252,6 +253,22 @@ cui_virtual_list(ui, "rows", 100000, 36, CUI_FILL, &first, &last) {
     for (int i = first; i < last; i++) row(ui, i);   /* each row exactly 36 points tall */
 }
 ```
+
+Rows of different heights that are known only once built (a conversation) stand in for each other with an estimate until then, and measuring one would move everything below it. A scroll anchor keeps the view still: inside the scroll area, name the first row in view, and in a layout where it is the same row as in the previous one, the offset moves by however far that row moved in the content, before anything is drawn.
+
+```c
+cui_scroll(ui, .id = "chat") {
+    for (int i = first; i <= last; i++) {
+        cui_push_id_int(ui, rows[i].id);
+        cui_id id = cui_make_id(ui, "row");
+        if (i == first_in_view) cui_scroll_anchor(ui, id);
+        cui_column(ui, .id = "row", .width = CUI_FILL) { row(ui, i); }
+        cui_pop_id(ui);
+    }
+}
+```
+
+`cui_scroll_stick_end(ui)`, called inside instead, puts the offset at the end of the content of that same layout, for a list that follows what comes in. `cui_scroll_jump` is `cui_scroll_to` without the animation. `cui_scroll_get(...).user_dy` is how far the wheel or the scroll bar moved the area in its latest frame (negative upward), and not what the app or an anchor did: stop following the end when it is below 0.
 
 ## Split views
 

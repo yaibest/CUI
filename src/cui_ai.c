@@ -929,20 +929,23 @@ static void cui__composer_editor(cui_ctx *ui, const cui__cmp_ids *ids, cui__cmp_
     memset(&bo, 0, sizeof bo);
     bo.variant = CUI_BUTTON_OUTLINE; bo.size = CUI_SIZE_SM; bo.tooltip = "Attach files";
     if (cui_icon_button_ex(ui, CUI_ICON_PLUS, &bo)) *result |= CUI_COMPOSER_ATTACH;
-    ui->nodes[ui->last_node].radius = CUI_CORNERS(ui->theme.radius_surface - 10);   /* concentric with the composer (pad 10) */
+    float inner = (o->radius > 0 ? o->radius : ui->theme.radius_surface) - 10;   /* concentric with the composer (pad 10) */
+    ui->nodes[ui->last_node].radius = CUI_CORNERS(inner < 4 ? 4 : inner);
     if (o->models && o->model_count > 0) {
         cui_model_picker_opts mo;
         memset(&mo, 0, sizeof mo);
         mo.ghost = true;
         if (cui_model_picker_ex(ui, "model", o->models, o->model_count, o->model, &mo)) *result |= CUI_COMPOSER_MODEL;
     }
+    if (o->tools) o->tools(ui, o->tools_user);
     cui_spacer(ui);
     if (o->mic) {
         cui_button_opts mo;
         memset(&mo, 0, sizeof mo);
         mo.variant = CUI_BUTTON_GHOST; mo.size = CUI_SIZE_SM; mo.tooltip = "Record a voice message";
         if (cui__icon_button_id(ui, ids->mic, CUI_ICON_MIC, &mo)) *result |= CUI_COMPOSER_RECORD;
-        ui->nodes[ui->last_node].radius = CUI_CORNERS(ui->theme.radius_surface - 10);
+        float mic_r = (o->radius > 0 ? o->radius : ui->theme.radius_surface) - 10;
+        ui->nodes[ui->last_node].radius = CUI_CORNERS(mic_r < 4 ? 4 : mic_r);
     }
     bool can = o->busy || !empty;
     if (cui__composer_send(ui, st, ids->sid, can, o->busy)) *result |= o->busy ? CUI_COMPOSER_STOP : CUI_COMPOSER_SEND;
@@ -996,12 +999,14 @@ int cui_chat_composer_ex(cui_ctx *ui, const char *id_str, char *buf, size_t cap,
     if (recording && !st->was_recording && (ui->focus == ids.mic || ui->focus == ids.fid)) ui->focus = ids.sid;
     if (!recording && st->was_recording && (ui->focus == ids.cancel || ui->focus == ids.sid)) ui->focus = o->mic ? ids.mic : ids.fid;
     st->was_recording = recording;
+    if (o->focus && !recording) ui->focus = ids.fid;
     if (recording && (ui->focus == ids.cancel || ui->focus == ids.sid) && cui_key_pressed(ui, CUI_KEY_ESCAPE)) {
         ui->kpressed[CUI_KEY_ESCAPE] = 0;
         result |= CUI_COMPOSER_CANCEL;
     }
     bool empty = true;
     for (const char *c = buf; *c; c++) if (*c != ' ' && *c != '\n' && *c != '\t') { empty = false; break; }
+    if (ui->focus == ids.fid && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_V)) result |= CUI_COMPOSER_PASTE;   /* the key is not taken */
     /* Enter sends; Shift+Enter is a new line */
     if (ui->focus == ids.fid && cui_key_pressed(ui, CUI_KEY_ENTER) && !(ui->mods & (CUI_MOD_SHIFT | CUI_MOD_CTRL | CUI_MOD_SUPER))) {
         ui->kpressed[CUI_KEY_ENTER] = 0;
@@ -1012,11 +1017,12 @@ int cui_chat_composer_ex(cui_ctx *ui, const char *id_str, char *buf, size_t cap,
     cui_node *bn = &ui->nodes[box];
     bn->w = o->width.kind ? o->width : CUI_FILL; bn->gap = 4;
     bn->pad[0] = 10; bn->pad[1] = bn->pad[3] = 10; bn->pad[2] = 10;
-    bn->radius = CUI_CORNERS(ui->theme.radius_surface);
-    bn->bg = ui->mode == CUI_THEME_DARK ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, FOREGROUND), 0.04f) : CUI_C(ui, SURFACE);
+    bn->radius = CUI_CORNERS(o->radius > 0 ? o->radius : ui->theme.radius_surface);
+    bn->bg = o->bg.a ? o->bg : ui->mode == CUI_THEME_DARK ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, FOREGROUND), 0.04f) : CUI_C(ui, SURFACE);
     bn->border = 1;
-    bn->border_color = cui_mix(CUI_C(ui, BORDER), CUI_C(ui, BORDER_STRONG), st->focus);
-    bn->elevation = CUI_ELEVATION_RAISED; bn->elevation_alpha = 0.6f + 0.4f * st->focus;
+    bn->border_color = o->border_color.a ? cui_mix(o->border_color, CUI_C(ui, BORDER_STRONG), st->focus * 0.5f)
+                                         : cui_mix(CUI_C(ui, BORDER), CUI_C(ui, BORDER_STRONG), st->focus);
+    if (!o->flat) { bn->elevation = CUI_ELEVATION_RAISED; bn->elevation_alpha = 0.6f + 0.4f * st->focus; }
     cui__open(ui, box);
     cui_push_id(ui, id_str);
     if (o->attachment_count > 0 && o->attachments) cui__composer_attachments(ui, o, &result);

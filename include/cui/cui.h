@@ -234,6 +234,7 @@ typedef enum cui_key {
     CUI_KEY_S, CUI_KEY_T, CUI_KEY_U, CUI_KEY_V, CUI_KEY_W, CUI_KEY_X, CUI_KEY_Y, CUI_KEY_Z,
     CUI_KEY_0, CUI_KEY_1, CUI_KEY_2, CUI_KEY_3, CUI_KEY_4, CUI_KEY_5, CUI_KEY_6, CUI_KEY_7, CUI_KEY_8, CUI_KEY_9,
     CUI_KEY_MINUS, CUI_KEY_EQUAL, CUI_KEY_COMMA, CUI_KEY_PERIOD, CUI_KEY_SLASH,
+    CUI_KEY_LEFT_BRACKET, CUI_KEY_RIGHT_BRACKET, CUI_KEY_BACKSLASH,
     CUI_KEY_F1, CUI_KEY_F2, CUI_KEY_F3, CUI_KEY_F4, CUI_KEY_F5, CUI_KEY_F6,
     CUI_KEY_F7, CUI_KEY_F8, CUI_KEY_F9, CUI_KEY_F10, CUI_KEY_F11, CUI_KEY_F12,
     CUI_KEY_COUNT
@@ -311,6 +312,18 @@ CUI_API void cui_input_mouse_leave(cui_ctx *ui);
 CUI_API void cui_input_scroll(cui_ctx *ui, float dx, float dy);  /* in lines; +dy scrolls up */
 CUI_API void cui_input_key(cui_ctx *ui, cui_key key, bool down, int mods);
 CUI_API void cui_input_text(cui_ctx *ui, const char *utf8);
+/* The text an input method is composing and has not committed yet (pinyin,
+ * kana...), with the caret's byte offset inside it. Text fields draw it at
+ * their caret, underlined, until cui_input_text commits it; NULL or "" ends
+ * the composition. The built-in Cocoa, Win32 and SDL2 backends call it. */
+CUI_API void cui_input_preedit(cui_ctx *ui, const char *utf8, int caret);
+/* For a component of your own that takes text (a canvas with component_input):
+ * the input method's text being composed, "" when none, with the composing
+ * caret's byte offset in *caret; and where your caret is, in logical points,
+ * so the input method puts its candidate window there. Call the second every
+ * frame you have the keyboard. */
+CUI_API const char *cui_preedit_text(cui_ctx *ui, int *caret);
+CUI_API void cui_set_text_input_rect(cui_ctx *ui, cui_rect caret);
 CUI_API void cui_input_focus(cui_ctx *ui, bool window_focused);
 /* Files dragged from the OS: hover while a drag is over the window (where the
  * platform reports it), then the drop itself. Paths are UTF-8 and copied. */
@@ -364,6 +377,27 @@ CUI_API bool cui_wants_mouse(cui_ctx *ui);
 
 typedef struct cui_shadow { float y, blur, spread; float alpha; } cui_shadow;
 
+/* How menus look: context menus, cui_menu, and the lists of selects and pickers that use
+ * menu items. Every field at 0 (or a color with alpha 0) keeps CUI's look, so an app sets
+ * only what it changes, in its theme builder (cui_set_theme_builder). */
+typedef struct cui_menu_look {
+    float row_h;            /* an item's height (32) */
+    float pad;              /* between the card's edge and the items (6) */
+    float min_w;            /* the card's least width (180) */
+    float text_size;        /* the items' text (text_body); shortcuts stay text_sm */
+    float item_pad;         /* the text's inset from an item's ends (10) */
+    float item_radius;      /* the highlight's corners (radius_panel - 6, at least 6) */
+    float separator_h;      /* a separator's row, its line centered and inset like the text (9 = 4 + 1 + 4) */
+    float radius;           /* the card's corners (radius_panel) */
+    cui_color bg;           /* the card (SURFACE_RAISED) */
+    cui_color highlight;    /* under the highlighted item (ACTIVE) */
+    cui_color highlight_fg; /* its text, icon and shortcut (FOREGROUND; the shortcut at 80%) */
+    bool instant;           /* opens and closes at once, the highlight moves at once: no fade, scale
+                             * or slide, as system menus answer a click */
+    bool check_left;        /* a check column at every item's left (its tick there when checked), as desktop
+                             * menus have, instead of the tick at the right end */
+} cui_menu_look;
+
 typedef struct cui_theme {
     cui_color colors[CUI_TOKEN_COUNT];
     cui_color tone_sky, tone_teal, tone_green, tone_amber, tone_rose, tone_orchid, tone_violet;
@@ -378,6 +412,13 @@ typedef struct cui_theme {
 
     cui_shadow shadow_resting[2], shadow_raised[2], shadow_floating[2];
 
+    /* The app's syntax colors by cui_syntax_kind (CUI_SYNTAX_TEXT..CUI_SYNTAX_CONSTANT,
+     * 10 of them); one with alpha 0 keeps CUI's. Used by the code block, the code
+     * editor, the diff viewer and markdown code. Default: all 0. */
+    cui_color syntax[10];
+
+    cui_menu_look menu;     /* menus; all 0: CUI's look */
+
     float motion;           /* 1 = normal, 0 = reduced motion (no travel), >1 slow motion */
     float font_scale;       /* user text scale multiplier (default 1) */
 } cui_theme;
@@ -390,6 +431,12 @@ CUI_API cui_accent cui_get_accent(cui_ctx *ui);
  * changes through cui_set_theme/cui_set_accent animate smoothly. */
 CUI_API cui_theme *cui_theme_get(cui_ctx *ui);
 CUI_API void cui_set_reduced_motion(cui_ctx *ui, bool reduced);
+/* An app's own theme: build runs after CUI fills a theme for a mode and
+ * accent (at start, on cui_set_theme and cui_set_accent) and may change any
+ * field, so the app's colors and sizes animate in with the switch like CUI's
+ * own. Takes effect at once; NULL goes back to CUI's themes. */
+typedef void (*cui_theme_builder)(cui_theme *theme, cui_theme_mode mode, cui_accent accent, void *user);
+CUI_API void cui_set_theme_builder(cui_ctx *ui, cui_theme_builder build, void *user);
 CUI_API cui_color cui_color_of(cui_ctx *ui, cui_color c);   /* resolves tokens */
 
 /* Text the components show, for another language. CUI keeps the pointer (the
@@ -438,10 +485,23 @@ enum {
  * Returns a font id, or -1 on failure. */
 CUI_API cui_font cui_font_load_memory(cui_ctx *ui, const void *data, size_t size, bool copy);
 CUI_API cui_font cui_font_load_file(cui_ctx *ui, const char *path);
+/* One face of a font collection (.ttc); face 0 is what cui_font_load_memory loads. */
+CUI_API cui_font cui_font_load_memory_face(cui_ctx *ui, const void *data, size_t size, bool copy, int face);
 /* Replace one of the built-in roles (e.g. use your brand font as CUI_FONT_BODY). */
 CUI_API void cui_font_set_role(cui_ctx *ui, cui_font role, cui_font font);
+/* On, this font's text is laid out by the glyphs' advances alone: no pair
+ * kerning and no optical tracking (the per-size spacing CUI tunes for its own
+ * fonts), as some editors draw their interface text. Off by default. Set it
+ * before the font draws: measured widths are not redone. */
+CUI_API void cui_font_set_plain_advances(cui_ctx *ui, cui_font font, bool on);
 /* Glyphs missing from `font` are looked up in `fallback` (e.g. CJK, emoji). */
 CUI_API void cui_font_add_fallback(cui_ctx *ui, cui_font font, cui_font fallback);
+/* Characters that no loaded font has, each reported once, oldest first; returns
+ * how many were written to out. Between frames an app can ask the system for a
+ * font that has them and load it; text drawn from the next frame uses it. A new
+ * one asks for a frame. Controls, joiners, variation selectors and private use
+ * characters are never reported. */
+CUI_API int cui_missing_glyphs(cui_ctx *ui, uint32_t *out, int max);
 
 typedef struct cui_text_metrics { float width, height, ascent, descent, line_height; } cui_text_metrics;
 /* CUI_TEXT_SHAPING optionally shapes static RTL lines; see docs/integration.md.
@@ -494,6 +554,7 @@ typedef struct cui_box {
     bool scroll_x, scroll_y;   /* make the box a scroll area (clips content) */
     bool clip;                 /* clip children to the box */
     float opacity;             /* 0 means 1 (fully opaque) */
+    float scale;               /* 0 means 1; drawn (and hit tested) scaled about its center, as a card that grows in; the layout keeps its size */
     cui_direction direction;   /* inherited by default; mirrors horizontal layout and padding */
 } cui_box;
 
@@ -538,6 +599,25 @@ typedef struct cui_scroll_opts {
 CUI_API void cui_scroll_begin(cui_ctx *ui, const cui_scroll_opts *opts);
 CUI_API void cui_scroll_end(cui_ctx *ui);
 CUI_API void cui_scroll_to(cui_ctx *ui, const char *scroll_id, float y);
+/* as cui_scroll_to, without the animation: there in the next layout */
+CUI_API void cui_scroll_jump(cui_ctx *ui, const char *scroll_id, float y);
+/* Where a scroll area is, from its latest layout: the offset (points scrolled
+ * from the top and left), the size of its content and of the visible part.
+ * For virtualized lists that build only the rows in view. Call it from the
+ * same id scope as the cui_scroll it names. */
+/* user_dy: how far the person moved it (wheel, scroll bar) in its latest frame, negative upward; not what
+ * cui_scroll_to, cui_scroll_jump or an anchor did */
+typedef struct cui_scroll_info { float x, y, content_w, content_h, view_w, view_h, user_dy; } cui_scroll_info;
+CUI_API cui_scroll_info cui_scroll_get(cui_ctx *ui, const char *scroll_id);
+/* Scroll anchoring, for lists whose rows get their real height only when they are built: called
+ * inside a scroll area, names a node in it (the id a box with .id returns) that stays where it is
+ * on screen when what is above it in the content grows or shrinks. In the layout that has the
+ * anchor in the same place as the anchor of the previous one, the offset moves by however far the
+ * anchor moved in the content, so nothing jumps for a frame. Call it each frame; 0 none. */
+CUI_API void cui_scroll_anchor(cui_ctx *ui, cui_id anchor);
+/* Called inside a scroll area: its offset is the end of the content of this very layout (a chat that
+ * follows what comes in), however the content grew or shrank. Instead of an anchor; call it each frame. */
+CUI_API void cui_scroll_stick_end(cui_ctx *ui);
 
 /* Resizable split view: two panes with a draggable divider. `ratio` is the
  * size of the first pane in 0..1. Call cui_split_next between the panes. */
@@ -692,6 +772,9 @@ typedef struct cui_input_opts {
     float height;              /* textarea: height in points; negative fills the space */
     const char *prefix;        /* muted text before the value, e.g. "$" or "https://" */
     const char *suffix;        /* muted text after the value, e.g. "USD" or "kg" */
+    bool bare;                 /* the text, placeholder, caret and selection alone: no box, border, padding,
+                                * focus ring, label, hint or error, for a field inside a box of the app's own
+                                * (a search bar with toggles in it); `height` sets a single line's too */
 } cui_input_opts;
 
 /* Single line text field. Returns CUI_CHANGED / CUI_SUBMITTED (Enter) flags. */
@@ -780,8 +863,24 @@ typedef enum cui_placement {
 
 /* Popover anchored to the previous component. Toggle it with
  * cui_popover_toggle / cui_popover_open. */
-typedef struct cui_popover_opts { int _; cui_placement placement; float width; float pad; float gap; } cui_popover_opts;
+typedef struct cui_popover_opts {
+    int _;
+    cui_placement placement;
+    float width;
+    float pad;
+    float gap;
+    bool menu;                 /* a menu: the menu look (cui_theme.menu) and its keys, for menu items opened by the app's own button */
+    float max_height;          /* points; 0: 420. Never taller than the room on its side of the anchor */
+} cui_popover_opts;
 CUI_API bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *opts);
+/* Place popover `id` by a rectangle (window coordinates) instead of the part before it: for a
+ * part painted inside a canvas, such as one item of a status bar. Call it every frame, before
+ * cui_popover_begin; the placement then goes around the rectangle as it would around a part. */
+CUI_API void cui_popover_anchor(cui_ctx *ui, const char *id, cui_rect r);
+/* Menus and popovers close when a press lands outside them and when the window loses focus. A
+ * popover that should stay open while the user is in another window (a picker they copy from):
+ * cui_popover_keep_open(ui, id, true). */
+CUI_API void cui_popover_keep_open(cui_ctx *ui, const char *id, bool keep);
 CUI_API void cui_popover_end(cui_ctx *ui);
 
 /* Guided tour: a spotlight on one control at a time, with a card beside it
@@ -850,6 +949,10 @@ CUI_API void cui_menu_label(cui_ctx *ui, const char *text);
 /* Tooltip for the previous component. The first hover waits for the delay,
  * measured in elapsed time even when the app sleeps between frames. */
 CUI_API void cui_tooltip(cui_ctx *ui, const char *text);
+/* A tooltip for a rectangle (window coordinates) instead of the part before it: something painted
+ * inside a canvas, such as one button of a status bar. Call it every frame; it shows while the
+ * pointer rests in the rectangle, placed around it like any tooltip. */
+CUI_API void cui_tooltip_rect(cui_ctx *ui, const char *text, cui_rect r);
 
 /* ------------------------------------------------------------------------ */
 /* Dialogs, sheets, toasts, alerts                                          */
@@ -876,6 +979,22 @@ typedef enum cui_side { CUI_SIDE_RIGHT = 0, CUI_SIDE_LEFT, CUI_SIDE_BOTTOM, CUI_
 typedef struct cui_sheet_opts { int _; cui_side side; float size; const char *description; } cui_sheet_opts;
 CUI_API bool cui_sheet_begin(cui_ctx *ui, const char *title, bool *open, const cui_sheet_opts *opts);
 CUI_API void cui_sheet_end(cui_ctx *ui);
+/* A bare modal: the dimmed window and a panel of a fixed size with nothing of its own inside (no
+ * title, close button or padding), for an app that lays out its own card (a settings window). It
+ * opens and closes like a dialog (Esc, a click outside unless `persistent`, the keyboard kept in
+ * it); the panel is width x height, smaller when the window is (`margin` kept around it), and
+ * clips its content. Colors and corners 0 (alpha 0) keep the dialog's. */
+typedef struct cui_modal_opts {
+    int _;
+    float width, height;       /* default 720 x 520 */
+    float margin;              /* kept free around it in a small window; default 32 */
+    float radius;              /* default the theme's surface radius */
+    cui_color bg, border_color;
+    cui_color scrim;           /* what dims the window; alpha 0: the theme's scrim */
+    bool persistent;           /* clicking outside or Esc does not close */
+} cui_modal_opts;
+CUI_API bool cui_modal_begin(cui_ctx *ui, const char *id, bool *open, const cui_modal_opts *opts);
+CUI_API void cui_modal_end(cui_ctx *ui);
 
 typedef enum cui_tone {
     CUI_TONE_NEUTRAL = 0, CUI_TONE_INFO, CUI_TONE_SUCCESS, CUI_TONE_WARNING, CUI_TONE_DANGER,
@@ -1659,6 +1778,18 @@ CUI_API bool cui_file_picker_ex(cui_ctx *ui, const char *id, bool *open, char *o
 /* Code                                                                     */
 /* ------------------------------------------------------------------------ */
 
+/* Syntax spans: colors the app computed itself, with a real parser such as
+ * tree-sitter, for the code block, the code editor and the diff viewer, used
+ * in place of their built-in highlighter. Spans are byte ranges of the text
+ * the component shows, sorted by start and not overlapping; bytes outside
+ * every span are plain text, and spans past the end of the text are ignored. */
+typedef enum cui_syntax_kind {
+    CUI_SYNTAX_TEXT, CUI_SYNTAX_KEYWORD, CUI_SYNTAX_TYPE, CUI_SYNTAX_STRING, CUI_SYNTAX_NUMBER,
+    CUI_SYNTAX_COMMENT, CUI_SYNTAX_FUNCTION, CUI_SYNTAX_PREPROC, CUI_SYNTAX_PUNCT, CUI_SYNTAX_CONSTANT,
+    CUI_SYNTAX_COUNT
+} cui_syntax_kind;
+typedef struct cui_syntax_span { int start, len; cui_syntax_kind kind; } cui_syntax_span;
+
 /* Code block with syntax highlighting (lang: "c", "cpp", "js", "ts",
  * "python", "rust", "go", "json", "shell", "sql", or "text" for none), line numbers, a title bar and a
  * copy button. Long lines scroll sideways. */
@@ -1671,6 +1802,8 @@ typedef struct cui_code_opts {
     float max_height;          /* scrolls beyond this, default none */
     float size;                /* font size, default 13 */
     bool no_header;            /* no title bar, even with a lang */
+    const cui_syntax_span *spans;   /* the app's own syntax colors for code, in place of lang's (lang still names it in the title bar) */
+    int span_count;
 } cui_code_opts;
 CUI_API void cui_code_block_ex(cui_ctx *ui, const char *id, const char *code, const cui_code_opts *opts);
 
@@ -1718,6 +1851,14 @@ CUI_API bool cui_json_view_ex(cui_ctx *ui, const char *id, const char *json, con
  * selectable (CUI text has no selection yet); code blocks have a copy button.
  * Parsing allocates only from the frame arena (about 16 bytes a line and a
  * few dozen per inline marker), so a long reply re-parses every frame. */
+/* The app's syntax colors for a fenced code block (see cui_syntax_span): lang is
+ * the fence's language in lower case ("text" with none), code its text. Return
+ * spans valid until the frame ends, or NULL for the built-in colors. */
+typedef const cui_syntax_span *(*cui_code_spans_fn)(void *user, const char *lang, const char *code, int len, int *count);
+/* An app's own fenced code block: builds it in place of cui_code_block (lang lower case, "text"
+ * when the fence names none; code is frame memory; index counts the blocks of the text from 0). */
+typedef void (*cui_code_block_fn)(cui_ctx *ui, void *user, const char *lang, const char *code, int len, int index);
+
 typedef struct cui_markdown_opts {
     int _;
     cui_size width;            /* default fill */
@@ -1727,6 +1868,10 @@ typedef struct cui_markdown_opts {
     cui_color color;           /* body text color, default foreground; links then take it too, underlined */
     bool streaming;            /* text is still arriving */
     bool compact;              /* smaller headings and tighter spacing, for chat bubbles */
+    cui_code_spans_fn code_spans;   /* syntax colors for fenced code blocks, asked for each block every frame */
+    void *code_spans_user;
+    cui_code_block_fn code_block;   /* builds each fenced code block itself, in place of cui_code_block (code_spans is not asked then) */
+    void *code_block_user;
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
     const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL; frame memory */
@@ -1742,7 +1887,28 @@ CUI_API cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id, const c
 CUI_API bool cui_markdown_apply_task(char *text, const cui_markdown_result *result);
 #ifndef __cplusplus
 #define cui_markdown(ui, id, text, ...) cui_markdown_ex((ui), (id), (text), CUI__OPTS(cui_markdown_opts, __VA_ARGS__))
+#define cui_selectable(ui, id, ...) CUI__SCOPE(cui_selectable_begin((ui), (id), CUI__OPTS(cui_selectable_opts, __VA_ARGS__)), cui_selectable_end(ui))
 #endif
+
+/* ---- Selectable text ----
+ * A box whose text can be selected with the pointer and copied: plain text
+ * and markdown inside it, across paragraphs and components. Drag selects,
+ * a double click selects a word and a triple click a paragraph; Cmd/Ctrl+C
+ * copies (unless a text field has the keyboard), Esc or a click elsewhere
+ * clears it. Links and buttons inside keep their clicks.
+ *
+ *     cui_selectable(ui, "answer") { cui_markdown(ui, "md", reply); }
+ *
+ * Code blocks and text fields keep their own selection. */
+typedef struct cui_selectable_opts {
+    int _;
+    cui_size width, height;    /* default fill and fit */
+    float gap;                 /* between children, as a column */
+} cui_selectable_opts;
+CUI_API void cui_selectable_begin(cui_ctx *ui, const char *id, const cui_selectable_opts *opts);
+CUI_API void cui_selectable_end(cui_ctx *ui);
+/* The selected text (frame memory), or NULL when nothing is selected. */
+CUI_API const char *cui_selectable_text(cui_ctx *ui, const char *id);
 
 /* ---- Code editor ---- */
 
@@ -1773,9 +1939,12 @@ CUI_API bool cui_markdown_apply_task(char *text, const cui_markdown_result *resu
  * line. Read only keeps selection, copy and find. */
 /* a highlighted range of bytes: color 0 is the accent, 1 to 6 the series colors */
 typedef struct cui_text_mark { int start, end; int color; } cui_text_mark;
+/* a bar in the code editor's gutter beside lines first..last (0 based); color as cui_text_mark */
+typedef struct cui_line_mark { int first, last; int color; } cui_line_mark;
 typedef struct cui_code_editor_opts {
     int _;
-    const char *lang;          /* as cui_code_block: "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql"; "text" for none */
+    const char *lang;          /* as cui_code_block: "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "java", "kotlin",
+                                * "swift", "csharp", "ruby", "php", "lua", "zig", "dart", "scala", "css", "yaml", "toml"; "text" for none */
     cui_size width;            /* default fill */
     float height;              /* default 320; negative fills the space */
     float size;                /* font size, default 13 */
@@ -1787,6 +1956,11 @@ typedef struct cui_code_editor_opts {
     const char *placeholder;   /* shown while the text is empty */
     const cui_text_mark *marks;   /* ranges to highlight (search results, regex matches), sorted by start */
     int mark_count;            /* number of `marks` */
+    const cui_line_mark *line_marks;   /* bars in the gutter beside lines (changed lines, comments), any order */
+    int line_mark_count;       /* number of `line_marks` */
+    const cui_syntax_span *spans;   /* the app's own syntax colors for the text, in place of lang's; they describe the text as it was
+                                     * when computed, so recompute them when result.changed (or use them with read_only) */
+    int span_count;
 } cui_code_editor_opts;
 typedef struct cui_code_editor_result {
     bool changed;              /* the text changed this frame */
@@ -1857,6 +2031,8 @@ typedef struct cui_diff_opts {
     cui_size width;             /* default fill */
     float height;               /* default: the rows, up to 420; negative fills the space */
     float size;                 /* font size, default 12 */
+    const cui_syntax_span *old_spans, *new_spans;   /* the app's own syntax colors for each text, in place of language's */
+    int old_span_count, new_span_count;
 } cui_diff_opts;
 typedef struct cui_diff_result {
     int added, removed;         /* lines */
@@ -2502,7 +2678,9 @@ CUI_API bool cui_model_picker_ex(cui_ctx *ui, const char *id, const cui_model *m
  * It records nothing itself: you open the microphone, push its levels and
  * clear `recording` when the take is sent or thrown away. */
 enum { CUI_COMPOSER_SEND = 1, CUI_COMPOSER_STOP = 2, CUI_COMPOSER_ATTACH = 4, CUI_COMPOSER_REMOVE = 8, CUI_COMPOSER_MODEL = 16,
-       CUI_COMPOSER_RECORD = 32, CUI_COMPOSER_CANCEL = 64, CUI_COMPOSER_VOICE = 128 };
+       CUI_COMPOSER_RECORD = 32, CUI_COMPOSER_CANCEL = 64, CUI_COMPOSER_VOICE = 128,
+       CUI_COMPOSER_PASTE = 256   /* paste pressed in the text this frame (the text on the clipboard goes in as always):
+                                   * the app may look for a picture or files there (cui_app_clipboard_image) */ };
 typedef struct cui_composer_opts {
     int _;
     const char *placeholder;
@@ -2520,6 +2698,13 @@ typedef struct cui_composer_opts {
     const float *levels;       /* the microphone's levels while recording (0..1, newest last), drawn as a scrolling voice waveform */
     int level_count;           /* number of `levels` */
     float record_seconds;      /* how long the take is so far, shown beside the recording dot */
+    cui_color bg;              /* the box's color; unset: the theme's surface */
+    cui_color border_color;    /* its border's; unset: the theme's border, stronger with the focus */
+    float radius;              /* its corners; 0: the theme's radius_surface */
+    bool flat;                 /* no shadow */
+    void (*tools)(cui_ctx *ui, void *user);   /* the app's own controls, built in the bottom row after attach (and the model picker) */
+    void *tools_user;
+    bool focus;                /* the text takes the keyboard this frame (a "reply" button elsewhere); not while recording */
 } cui_composer_opts;
 CUI_API int cui_chat_composer_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_composer_opts *opts);
 
@@ -5052,6 +5237,9 @@ CUI_API void cui_draw_polygon(cui_ctx *ui, const cui_vec2 *points, int count, cu
 CUI_API void cui_draw_circle(cui_ctx *ui, cui_vec2 center, float radius, cui_color color);
 CUI_API void cui_draw_arc(cui_ctx *ui, cui_vec2 center, float radius, float a0, float a1, float thickness, cui_color color);
 CUI_API void cui_draw_text(cui_ctx *ui, cui_font font, float size, cui_vec2 pos, cui_color color, const char *text, int len);
+/* Text slanted around its baseline, a synthesized italic: each point moves right by shear times its
+ * height above the baseline (0.2 is about 11 degrees). Widths are those of cui_measure_text. */
+CUI_API void cui_draw_text_slanted(cui_ctx *ui, cui_font font, float size, cui_vec2 pos, cui_color color, const char *text, int len, float shear);
 CUI_API void cui_draw_icon(cui_ctx *ui, const char *icon, cui_rect r, float size, cui_color color);
 CUI_API void cui_draw_image(cui_ctx *ui, cui_texture tex, cui_rect r, cui_rect uv, cui_corners radius, cui_color tint);
 CUI_API void cui_push_clip(cui_ctx *ui, cui_rect r);
@@ -5067,10 +5255,17 @@ CUI_API void cui_pop_clip(cui_ctx *ui);
 typedef void (*cui_paint_fn)(cui_ctx *ui, cui_rect rect, void *user);
 typedef struct cui_canvas_result { cui_rect rect; bool hovered, pressed, clicked; cui_vec2 mouse; } cui_canvas_result;
 CUI_API cui_canvas_result cui_canvas(cui_ctx *ui, const char *id, cui_size width, cui_size height, cui_paint_fn paint, const void *user, size_t user_size);
+/* Paint over the whole page once it is drawn, under its floating layers (menus, popovers,
+ * tooltips), with the window's rectangle: a part that shows past its own box for a moment,
+ * such as a row's full text over its neighbours while it is hovered. It takes no input: the
+ * pointer still reaches what is under it. `user` is copied as for cui_canvas. */
+CUI_API void cui_paint_overlay(cui_ctx *ui, cui_paint_fn paint, const void *user, size_t user_size);
 /* A zeroed options struct gives the same behavior as cui_canvas. */
 typedef struct cui_canvas_opts {
     bool focusable;       /* Tab stop; with keyboard focus Enter or Space clicks it */
     bool component_input; /* requires focusable; the host routes keys instead of button activation */
+    bool unclipped;       /* paint may reach past the canvas's own box (still inside its ancestors' clips):
+                           * a guide line through the gap between rows; input stays on the box */
 } cui_canvas_opts;
 CUI_API cui_canvas_result cui_canvas_ex(cui_ctx *ui, const char *id, cui_size width, cui_size height, cui_paint_fn paint, const void *user, size_t user_size, const cui_canvas_opts *opts);
 /* Request focus for a submitted canvas with component_input enabled. The last
@@ -5084,6 +5279,11 @@ CUI_API void cui_request_component_focus(cui_ctx *ui, cui_id id);
 CUI_API bool cui_component_has_input(cui_ctx *ui, cui_id id);
 /* Current owner, including built-ins. Ownership alone does not imply eligibility. */
 CUI_API cui_id cui_focused_id(cui_ctx *ui);
+/* The interactive part under the pointer this frame (from the previous frame's layout,
+ * clipped, under any overlay), 0 when none or while another part holds the mouse. Known
+ * before anything is built, so a canvas can paint its hover in the frame it is submitted:
+ * cui_hovered_id(ui) == cui_make_id(ui, "row") before cui_canvas(ui, "row", ...). */
+CUI_API cui_id cui_hovered_id(cui_ctx *ui);
 CUI_API bool cui_window_focused(cui_ctx *ui);
 
 /* Whether `id` has keyboard focus with its ring showing; for a painter. */
@@ -5216,6 +5416,7 @@ CUI_API const cui_draw_data *cui_get_draw_data(cui_ctx *ui);
 #define cui_menu_item(ui, label, ...)       cui_menu_item_ex((ui), (label), CUI__OPTS(cui_menu_item_opts, __VA_ARGS__))
 #define cui_dialog(ui, title, open, ...)    CUI__SCOPE_IF(cui_dialog_begin((ui), (title), (open), CUI__OPTS(cui_dialog_opts, __VA_ARGS__)), cui_dialog_end(ui))
 #define cui_dialog_footer(ui)               CUI__SCOPE(cui_dialog_footer_begin(ui), cui_dialog_footer_end(ui))
+#define cui_modal(ui, id, open, ...)        CUI__SCOPE_IF(cui_modal_begin((ui), (id), (open), CUI__OPTS(cui_modal_opts, __VA_ARGS__)), cui_modal_end(ui))
 #define cui_sheet(ui, title, open, ...)     CUI__SCOPE_IF(cui_sheet_begin((ui), (title), (open), CUI__OPTS(cui_sheet_opts, __VA_ARGS__)), cui_sheet_end(ui))
 #define cui_toast(ui, title, ...)           cui_toast_ex((ui), (title), CUI__OPTS(cui_toast_opts, __VA_ARGS__))
 #define cui_alert(ui, title, ...)           cui_alert_ex((ui), (title), CUI__OPTS(cui_alert_opts, __VA_ARGS__))

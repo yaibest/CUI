@@ -115,6 +115,7 @@ struct cui_font_data {
     float ascent, descent, line_gap;   /* em units (fractions of the font size) */
     float cap_height;
     bool is_icon;
+    bool plain;                        /* cui_font_set_plain_advances: no kerning, no optical tracking */
     int fallbacks[4];
     int fallback_count;
     int gi_ascii[128];
@@ -168,14 +169,18 @@ static void cui__font_prepare(cui_font_data *fd) {
 }
 
 cui_font cui_font_load_memory(cui_ctx *ui, const void *data, size_t size, bool copy) {
-    if (!data || size < 12) return -1;
+    return cui_font_load_memory_face(ui, data, size, copy, 0);
+}
+
+cui_font cui_font_load_memory_face(cui_ctx *ui, const void *data, size_t size, bool copy, int face) {
+    if (!data || size < 12 || face < 0) return -1;
     unsigned char *bytes = (unsigned char *)data;
     if (copy) {
         bytes = cui__alloc(ui, size);
         memcpy(bytes, data, size);
     }
     stbtt_fontinfo info;
-    int off = stbtt_GetFontOffsetForIndex(bytes, 0);
+    int off = stbtt_GetFontOffsetForIndex(bytes, face);
     if (off < 0 || !stbtt_InitFont(&info, bytes, off)) {
         if (copy) cui__free(ui, bytes);
         return -1;
@@ -212,6 +217,11 @@ cui_font cui_font_load_file(cui_ctx *ui, const char *path) {
     if (id < 0) { cui__free(ui, buf); return -1; }
     ui->fonts[id - CUI__USER_FONT_BASE].owned = true;
     return id;
+}
+
+void cui_font_set_plain_advances(cui_ctx *ui, cui_font font, bool on) {
+    cui_font_data *fd = ui ? cui__fd(ui, cui__resolve_font(ui, font)) : NULL;
+    if (fd) fd->plain = on;
 }
 
 void cui_font_set_role(cui_ctx *ui, cui_font role, cui_font font) {
@@ -279,6 +289,8 @@ void cui__fonts_shutdown(cui_ctx *ui) {
         cui__free(ui, ui->fonts[i].kern_ascii);
     }
     cui__free(ui, ui->fonts);
+    cui__free(ui, ui->missing_glyphs.seen);
+    cui__free(ui, ui->missing_glyphs.queue);
     cui__free(ui, ui->glyphs);
     cui__free(ui, ui->atlas);
     if (ui->atlas_tex && ui->renderer.texture_destroy) ui->renderer.texture_destroy(ui->renderer.user, ui->atlas_tex);
@@ -310,6 +322,65 @@ static int cui__glyph_index(cui_font_data *fd, uint32_t cp) {
     return stbtt_FindGlyphIndex(&fd->info, (int)cp);
 }
 
+/* ---- characters no font has (cui_missing_glyphs) ---- */
+
+#define CUI__MISSING_MAX 4096   /* characters remembered; past it nothing more is reported */
+
+/* worth asking the system about: not controls, joiners, variation selectors,
+ * private use (icons) or surrogates */
+static bool cui__missing_worth(uint32_t cp) {
+    if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) return false;
+    if ((cp >= 0x200b && cp <= 0x200f) || (cp >= 0x2028 && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x206f)) return false;
+    if ((cp >= 0xd800 && cp <= 0xdfff) || (cp >= 0xe000 && cp <= 0xf8ff) || (cp >= 0xfe00 && cp <= 0xfe0f)) return false;
+    if (cp == 0xfeff || cp == 0xfffc || cp == 0xfffd || cp > 0x10ffff || (cp >= 0xe0000 && cp <= 0xe0fff)) return false;
+    return cp < 0xf0000;   /* planes 15 and 16 are private use */
+}
+
+/* adds cp to the set; false when it was there already or the set is full */
+static bool cui__missing_insert(cui_ctx *ui, uint32_t cp) {
+    struct cui__missing_glyphs *m = &ui->missing_glyphs;
+    if (m->seen_count >= CUI__MISSING_MAX) return false;
+    if ((m->seen_count + 1) * 2 > m->seen_cap) {   /* grow: keep it at most half full */
+        int cap = m->seen_cap ? m->seen_cap * 2 : 256;
+        uint32_t *s = cui__alloc(ui, (size_t)cap * sizeof *s);
+        if (!s) return false;
+        memset(s, 0, (size_t)cap * sizeof *s);
+        for (int i = 0; i < m->seen_cap; i++) {
+            if (!m->seen[i]) continue;
+            uint32_t h = (m->seen[i] * 2654435761u) & (uint32_t)(cap - 1);
+            while (s[h]) h = (h + 1) & (uint32_t)(cap - 1);
+            s[h] = m->seen[i];
+        }
+        cui__free(ui, m->seen);
+        m->seen = s;
+        m->seen_cap = cap;
+    }
+    uint32_t key = cp + 1, h = (key * 2654435761u) & (uint32_t)(m->seen_cap - 1);
+    while (m->seen[h]) {
+        if (m->seen[h] == key) return false;
+        h = (h + 1) & (uint32_t)(m->seen_cap - 1);
+    }
+    m->seen[h] = key;
+    m->seen_count++;
+    return true;
+}
+
+static void cui__missing_note(cui_ctx *ui, uint32_t cp) {
+    if (!cui__missing_worth(cp) || !cui__missing_insert(ui, cp)) return;
+    CUI__GROW(ui, ui->missing_glyphs.queue, ui->missing_glyphs.queue_count, ui->missing_glyphs.queue_cap, 1);
+    ui->missing_glyphs.queue[ui->missing_glyphs.queue_count++] = cp;
+    cui__wakeup_after(ui, 0);   /* a frame soon, so the app can load a font for it */
+}
+
+int cui_missing_glyphs(cui_ctx *ui, uint32_t *out, int max) {
+    int n = CUI_MIN(max, ui->missing_glyphs.queue_count);
+    if (n <= 0) return 0;
+    memcpy(out, ui->missing_glyphs.queue, (size_t)n * sizeof *out);
+    ui->missing_glyphs.queue_count -= n;
+    memmove(ui->missing_glyphs.queue, ui->missing_glyphs.queue + n, (size_t)ui->missing_glyphs.queue_count * sizeof *out);
+    return n;
+}
+
 static void cui__find_glyph(cui_ctx *ui, cui_font font, uint32_t cp, cui_font *out_font, int *out_gi) {
     cui_font_data *fd = cui__fd(ui, font);
     if (!fd) { *out_font = -1; *out_gi = 0; return; }
@@ -330,6 +401,7 @@ static void cui__find_glyph(cui_ctx *ui, cui_font font, uint32_t cp, cui_font *o
         int g2 = cui__glyph_index(&ui->fonts[i], cp);
         if (g2) { *out_font = i; *out_gi = g2; return; }
     }
+    cui__missing_note(ui, cp);
     *out_font = font;
     *out_gi = 0;
 }
@@ -348,7 +420,7 @@ static float cui__advance_em(cui_font_data *fd, int gi, uint32_t cp) {
 }
 
 static float cui__kern_em(cui_ctx *ui, cui_font_data *fd, uint32_t a, uint32_t b, int ga, int gb) {
-    if (fd->is_icon) return 0;
+    if (fd->is_icon || fd->plain) return 0;
     if (a >= 32 && a < 127 && b >= 32 && b < 127) {
         if (!fd->kern_ascii) {
             fd->kern_ascii = cui__alloc(ui, sizeof(float) * 95 * 95);
@@ -418,7 +490,7 @@ static bool cui__iter_next(cui__glyph_iter *it) {
         adv = ta;
     }
     /* optical tracking: a touch looser when small, tighter as text grows */
-    if (!fd->is_icon) { adv += it->track; it->center_off += it->track * 0.5f; }
+    if (!fd->is_icon && !fd->plain) { adv += it->track; it->center_off += it->track * 0.5f; }
     it->cp = cp; it->gi = gi; it->gfont = gf; it->gsize = gs;
     it->gx = it->x;
     it->adv = adv;
@@ -1152,6 +1224,14 @@ void cui__draw_text_ellipsis(cui_ctx *ui, cui_font font, float size, float x, fl
 
 void cui_draw_text(cui_ctx *ui, cui_font font, float size, cui_vec2 pos, cui_color color, const char *text, int len) {
     cui__draw_text_line(ui, font, size, pos.x, pos.y, color, text, len, false);
+}
+
+void cui_draw_text_slanted(cui_ctx *ui, cui_font font, float size, cui_vec2 pos, cui_color color, const char *text, int len, float shear) {
+    int v0 = ui->dl.vtx_count;
+    cui__draw_text_line(ui, font, size, pos.x, pos.y, color, text, len, false);
+    cui_xform x = ui->dl.xform_stack[ui->dl.xform_depth - 1];
+    float by = (pos.y + cui__font_ascent(ui, font, size)) * ui->scale * x.scale + x.oy;
+    for (int v = v0; v < ui->dl.vtx_count; v++) ui->dl.vtx[v].x += shear * (by - ui->dl.vtx[v].y);
 }
 
 void cui_draw_icon(cui_ctx *ui, const char *icon, cui_rect r, float size, cui_color color) {

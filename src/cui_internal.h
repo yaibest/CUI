@@ -360,6 +360,11 @@ typedef struct cui_scroll_state {
     float drag_grab;
     bool hover_bar;
     cui_color fade;             /* edge fade color, alpha 0 for none */
+    float user_dy;              /* what the wheel or the scroll bar moved the target by, the latest frame */
+    cui_id anchor_want;         /* cui_scroll_anchor this frame, 0 none */
+    bool end_want;              /* cui_scroll_stick_end this frame */
+    cui_id anchor;              /* the anchor of the latest layout, and where it was in the content */
+    float anchor_y;
 } cui_scroll_state;
 
 int cui__node_new(cui_ctx *ui, cui_id id);
@@ -460,6 +465,8 @@ typedef struct cui_popup {
     cui_rect anchor_rect;
     bool open;
     bool at_mouse;
+    bool fixed_anchor;         /* cui_popover_anchor: placed by a rectangle, not the part before it */
+    bool keep_open;            /* cui_popover_keep_open: stays open when the window loses focus */
     cui_vec2 mouse;
     uint64_t opened_frame;
     int z;                     /* stacking order: later opens are on top */
@@ -591,12 +598,14 @@ struct cui_ctx {
     uint8_t kpressed[CUI_KEY_COUNT];
     int mods;
     char text_in[256]; int text_in_len;
+    struct { char text[256]; int len, caret; } preedit;   /* the input method's text being composed (cui_input_preedit) */
     bool window_focused;
     bool input_this_frame;
 
     /* theme */
     cui_theme theme;
     cui_theme target_theme;
+    struct { cui_theme_builder build; void *user; } theme_builder;   /* cui_set_theme_builder */
     cui_theme_mode mode;
     cui_accent accent;
     bool reduced_motion;
@@ -615,6 +624,10 @@ struct cui_ctx {
     bool text_unshaped;             /* editing keeps logical glyph positions */
     cui_font_data *fonts; int font_count, font_cap;
     cui_font roles[5];
+    struct cui__missing_glyphs {  /* characters no font has, for cui_missing_glyphs */
+        uint32_t *seen; int seen_count, seen_cap;    /* every one reported: a hash set of cp + 1 */
+        uint32_t *queue; int queue_count, queue_cap; /* not yet taken */
+    } missing_glyphs;
     cui_glyph *glyphs; int glyph_count, glyph_cap;
     int glyph_buckets[4096];
     uint64_t atlas_check_frame;   /* when the atlas last looked at shrinking */
@@ -685,6 +698,7 @@ struct cui_ctx {
         void *reasoning;
         void *veil;                /* veils nest: each keeps the one around it */
         struct cui__skel_group *skeleton;   /* skeleton groups nest: each keeps the one around it */
+        struct cui__overlay *overlays;      /* cui_paint_overlay this frame, in order (frame memory) */
     } building;
     cui__text_fx_fn text_fx;       /* set while a node with a text effect paints */
     void *text_fx_data;
@@ -729,11 +743,12 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
 void cui__popup_end(cui_ctx *ui);
 void cui__popup_set(cui_ctx *ui, cui_id id, bool open);
 void cui__close_all_popups(cui_ctx *ui);
+void cui__close_popups_on_blur(cui_ctx *ui);   /* the window lost focus: every popup not kept open closes */
 bool cui__keys_covered(cui_ctx *ui);   /* an open popup sits above the layer being built, so the keys are its (cui_chrome.c) */
 void cui__color_picker_open(cui_ctx *ui, cui_id id, cui_color value);   /* opens cui_color_picker's popover from code */
 /* a dashed rounded rectangle, the dashes continuing round the corners (cui_pickers.c: the dropzone, gantt plans) */
 void cui__draw_dashed_rrect(cui_ctx *ui, cui_rect r, float rad, cui_color c, float th, float dash, float gap);
-typedef struct { int highlight; int item_count; int prev_item_count; bool keyboard; } cui__menu_nav;
+typedef struct { int highlight; int item_count; int prev_item_count; bool keyboard; bool checks, prev_checks; } cui__menu_nav;
 typedef struct { cui_color bg, bg_hover, bg_press, fg, border, border_hover; } cui__btn_colors;
 cui__btn_colors cui__button_colors(cui_ctx *ui, cui_button_variant v, bool selected);
 bool cui__icon_button_id(cui_ctx *ui, cui_id id, const char *icon, const cui_button_opts *o);
@@ -800,6 +815,22 @@ void cui__paint_sheen(cui_ctx *ui, cui_node *n, void *data);   /* data: float st
 cui_color cui__legible(cui_color fg, cui_color bg, float ratio);
 cui_color cui__shade(cui_color c, float L, float chroma_mul);
 
+/* ---- selectable text (cui_selectable.c) ----
+ * A piece of laid-out text: where it was drawn (layout coordinates), its bytes
+ * and font. Components that draw their own text report runs so a selectable
+ * scope can select across them. */
+typedef struct cui__text_run {
+    cui_rect r;
+    const char *s;
+    int len;
+    cui_font font;
+    float size;
+    float pad_left;       /* inline code: the text starts after its tint's padding */
+    int node;             /* the node it belongs to, for selecting a whole paragraph */
+} cui__text_run;
+/* the runs of a markdown inline block (cui_markdown.c); 0 when n is not one */
+int cui__markdown_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap);
+
 /* ---- text editing primitives (cui_textedit.c), shared with the code editor ---- */
 #define CUI__UNDO_MAX 48
 typedef struct cui_edit_state {
@@ -817,6 +848,8 @@ typedef struct cui_edit_state {
     bool had_focus;
     bool init;
     bool show_password;
+    bool autofocus_was;        /* `autofocus` when last built: turning on takes the keyboard */
+    uint64_t built_frame;      /* the frame it was last built in: built again after a gap, it is back */
 } cui_edit_state;
 void cui__edit_attach(cui_ctx *ui, cui_id id, cui_edit_state *e);   /* once per state: the history is freed with it */
 /* Snapshot before an edit. kind: 1 insert, 2 delete, 3 other; edits of the
@@ -843,6 +876,10 @@ cui__lang cui__lang_for(const char *lang);
 int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, bool *in_block, cui__tok *out, int cap);
 /* The same, by language name as the code block takes it ("c", "py", "json"...). */
 int cui__tokenize_lang(const char *lang, const char *s, int n, bool *in_block, cui__tok *out, int cap);
+/* Tokens for the n bytes of line (which starts at byte `at` of the text) from the app's syntax spans (sorted),
+ * relative to the line and covering every byte. Leading spaces and tabs of a
+ * piece become their own plain token, as the built-in tokenizer makes them. */
+int cui__span_tokens(const cui_syntax_span *spans, int count, const char *line, int at, int n, cui__tok *out, int cap);
 void cui__syntax_colors(cui_ctx *ui, cui_color *c);   /* CUI__TK_COUNT colors, by token kind */
 /* One line of code in the mono font at (x, y), highlighted when lang is set, stopping past
  * max_x; *in_block carries a block comment to the next line. Returns the x after it. */

@@ -263,6 +263,9 @@ static cui_key cui__sdl_key(SDL_Keycode k) {
     case SDLK_COMMA: return CUI_KEY_COMMA;
     case SDLK_PERIOD: return CUI_KEY_PERIOD;
     case SDLK_SLASH: return CUI_KEY_SLASH;
+    case SDLK_LEFTBRACKET: return CUI_KEY_LEFT_BRACKET;
+    case SDLK_RIGHTBRACKET: return CUI_KEY_RIGHT_BRACKET;
+    case SDLK_BACKSLASH: return CUI_KEY_BACKSLASH;
     default: return CUI_KEY_NONE;
     }
 }
@@ -308,6 +311,13 @@ static void cui__sdl_event(cui_app *app, SDL_Event *e) {
         break;
     }
     case SDL_TEXTINPUT: cui_input_text(ui, e->text.text); break;
+    case SDL_TEXTEDITING: {   /* the composition; start is in code points */
+        const char *t = e->edit.text;
+        int at = 0;
+        for (int cp = 0; t[at] && cp < e->edit.start; cp++) { at++; while (((unsigned char)t[at] & 0xC0) == 0x80) at++; }
+        cui_input_preedit(ui, t, at);
+        break;
+    }
     case SDL_DROPFILE: {
         /* SDL reports no position for drops: use the pointer */
         int mx = 0, my = 0;
@@ -398,3 +408,10 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     bool maximized = (flags & SDL_WINDOW_MAXIMIZED) || ((flags & SDL_WINDOW_MINIMIZED) && s->was_maximized);
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }
+
+/* custom_titlebar is macOS only for now: the system title bar stays */
+void cui__plat_drag_window(cui_app *app) { (void)app; }
+void cui__plat_titlebar_double_click(cui_app *app) { (void)app; }
+float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
+unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) { (void)app; (void)max_bytes; *len = 0; return NULL; }
+char *cui__plat_clipboard_files(cui_app *app) { (void)app; return NULL; }

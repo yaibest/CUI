@@ -970,7 +970,8 @@ static void cui__paint_diff_head(cui_ctx *ui, cui_node *n, void *data) {
 
 /* Display copy of a line for one side of a row: tabs to 4 column stops,
  * control characters to spaces, the marks moved along. */
-static void cui__diff_side_fill(cui_ctx *ui, const cui__diff *D, int side, int line, const char *lang, cui__diff_side *out) {
+static void cui__diff_side_fill(cui_ctx *ui, const cui__diff *D, int side, int line, const char *lang,
+                                const cui_syntax_span *spans, int nspans, cui__diff_side *out) {
     const cui__dline *l = &D->lines[side][line];
     const char *src = D->text[side] + l->off;
     int n = (int)l->len;
@@ -1013,8 +1014,18 @@ static void cui__diff_side_fill(cui_ctx *ui, const cui__diff *D, int side, int l
     }
     /* line ending tags */
     if (l->mark & CUI__DL_EOL_TAG) out->tag = l->eol == 2 ? "CRLF" : l->eol == 1 ? "LF" : "No newline at end of file";
-    /* syntax */
-    if (lang && o > 0) {
+    /* syntax: the app's spans, in the source line's bytes, moved along like the marks */
+    if (spans && n > 0) {
+        cui__tok tk[256];
+        int nt = cui__span_tokens(spans, nspans, src, (int)l->off, n, tk, 256);
+        cui__tok *keep = cui__frame_alloc(ui, sizeof *keep * (size_t)(nt > 0 ? nt : 1));
+        for (int k = 0; k < nt; k++) {
+            int a = tk[k].start, b = tk[k].start + tk[k].len;
+            keep[k] = (cui__tok){ map[a], map[b] - map[a], tk[k].kind };
+        }
+        out->toks = keep;
+        out->ntok = nt;
+    } else if (lang && o > 0) {
         bool block = D->inblock[side] && D->inblock[side][line];
         cui__tok tk[256];
         int nt = cui__tokenize_lang(lang, dst, o, &block, tk, 256);
@@ -1090,6 +1101,8 @@ typedef struct {
     cui__diff_cache *c;
     cui__diff *D;
     const char *lang;                   /* for highlighting, or NULL */
+    const cui_syntax_span *spans[2];    /* the app's syntax colors for each side, or NULL */
+    int nspans[2];
     float size, row_h, cw, gutter;      /* text size, row height, column width, line number width */
     cui_rect prev; bool known;          /* the view, last frame (known: it has one) */
     bool split, nofold;
@@ -1260,7 +1273,7 @@ static cui__diff_common *cui__dvf_common(cui__dvf *f, cui_color bg, bool dark) {
     cui__diff_common *cm = cui__frame_alloc(ui, sizeof *cm);
     memset(cm, 0, sizeof *cm);
     cm->size = f->size; cm->row_h = f->row_h; cm->cw = f->cw; cm->gutter = f->gutter;
-    cm->split = f->split; cm->syntax = f->lang != NULL;
+    cm->split = f->split; cm->syntax = f->lang != NULL || f->spans[0] || f->spans[1];
     cui_color fg = CUI_C(ui, FOREGROUND), danger = CUI_C(ui, DANGER), success = CUI_C(ui, SUCCESS);
     cm->fg = fg;
     cm->muted = CUI_C(ui, TEXT_MUTED);
@@ -1312,15 +1325,15 @@ static void cui__dvf_build_row(cui__dvf *f, cui__diff_common *cm, int i) {
     p->hover = i == f->hover_row ? s->hover : 0;
     if (r->kind != CUI_DIFF_ROW_FOLD) {
         if (f->split) {
-            if (r->a >= 0) cui__diff_side_fill(ui, f->D, 0, r->a, f->lang, &p->side[0]);
-            if (r->b >= 0) cui__diff_side_fill(ui, f->D, 1, r->b, f->lang, &p->side[1]);
+            if (r->a >= 0) cui__diff_side_fill(ui, f->D, 0, r->a, f->lang, f->spans[0], f->nspans[0], &p->side[0]);
+            if (r->b >= 0) cui__diff_side_fill(ui, f->D, 1, r->b, f->lang, f->spans[1], f->nspans[1], &p->side[1]);
             p->side[0].tone = r->a < 0 ? 3 : r->kind == CUI_DIFF_ROW_SAME ? 0 : 1;
             p->side[1].tone = r->b < 0 ? 3 : r->kind == CUI_DIFF_ROW_SAME ? 0 : 2;
             for (int t = 0; t < 2; t++)
                 if (p->side[t].len > 0) s->max_w = CUI_MAX(s->max_w, (double)cui__text_width(ui, CUI_FONT_MONO, f->size, p->side[t].text, p->side[t].len, true));
         } else {
             int sd = r->a >= 0 ? 0 : 1;
-            cui__diff_side_fill(ui, f->D, sd, sd ? r->b : r->a, f->lang, &p->side[0]);
+            cui__diff_side_fill(ui, f->D, sd, sd ? r->b : r->a, f->lang, f->spans[sd], f->nspans[sd], &p->side[0]);
             p->side[0].num = r->a >= 0 ? r->a + 1 : 0;
             p->side[1].num = r->b >= 0 ? r->b + 1 : 0;
             p->side[0].tone = r->kind == CUI_DIFF_ROW_REMOVED ? 1 : r->kind == CUI_DIFF_ROW_ADDED ? 2 : 0;
@@ -1415,6 +1428,8 @@ static cui_diff_result cui__diff_view_ex_body(cui_ctx *ui, const char *id_str, c
     cui__dvf_rediff(&f, old_text, new_text);
     f.lang = o->language && o->language[0] ? o->language : NULL;
     if (f.lang) cui__diff_lang(ui, D, f.lang);
+    if (o->old_spans && o->old_span_count > 0) { f.spans[0] = o->old_spans; f.nspans[0] = o->old_span_count; }
+    if (o->new_spans && o->new_span_count > 0) { f.spans[1] = o->new_spans; f.nspans[1] = o->new_span_count; }
 
     /* geometry */
     f.size = cui__fs(ui, o->size > 0 ? o->size : 12);

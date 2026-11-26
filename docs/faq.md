@@ -32,7 +32,7 @@ Those keep a tree of widgets, and they are far more mature. They have screen rea
 - **Screen readers.** There is no accessibility tree. Blind users cannot use a CUI app.
 - **All of the keyboard.** Most components work from the keyboard and each page lists the keys. Some still need a pointer, such as the rating and the reorderable list; the [README](../README.md#limitations) lists them.
 - **Complex scripts everywhere.** Arabic-script shaping and bidirectional text are an optional, experimental build option for static text, and editing such text is not supported. CJK needs a fallback font that you add.
-- **Inline input-method composition.** The text being composed shows in the system's window, not in the field.
+- **Inline input-method composition with GLFW.** With the other backends the text being composed shows in the field; GLFW has no API for it, so there it shows in the input method's window. On X11 it shows in the field when the input method supports on-the-spot composition (`XIMPreeditCallbacks`), and in its own window at the caret when it does not.
 - **Native Wayland, Android and iOS.** On Wayland use the SDL2 or GLFW backend, or XWayland. There is no platform layer for phones.
 
 ## Is it ready for real use?
