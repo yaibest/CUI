@@ -884,14 +884,16 @@ static void cui__composer_attachments(cui_ctx *ui, const cui_composer_opts *o, i
 }
 
 /* the round send button; it turns into stop while busy */
-static bool cui__composer_send(cui_ctx *ui, cui__cmp_state *st, cui_id sid, bool can, bool busy) {
+static bool cui__composer_send(cui_ctx *ui, cui__cmp_state *st, cui_id sid, bool can, bool busy, const cui_composer_opts *o) {
     cui_interact sr = cui__interact(ui, sid, CUI_IF_FOCUSABLE);
     bool hit = (sr.clicked || sr.keyboard_activate) && can;
     if (st->send.x <= 0) st->send.x = 1;
     cui__spring(ui, &st->send, sr.pressed ? 0.88f : 1.0f, CUI_SPRING_SNAPPY);
     int sb = cui__node_new(ui, sid);
     cui_node *sn = &ui->nodes[sb];
-    sn->w = CUI_PX(32); sn->h = CUI_PX(32); sn->radius = CUI_CORNERS(ui->theme.radius_surface - 10);
+    float size = o->button_size > 0 ? o->button_size : 32;
+    sn->w = CUI_PX(size); sn->h = CUI_PX(size);
+    sn->radius = CUI_CORNERS(o->round_buttons ? size / 2 : ui->theme.radius_surface - 10);
     sn->dir = CUI_STACK; sn->align = CUI_ALIGN_CENTER; sn->justify = CUI_JUSTIFY_CENTER;
     cui_color on_bg = cui__emphasis(ui);
     cui_color on_fg = ui->accent == CUI_ACCENT_NEUTRAL ? CUI_C(ui, BACKGROUND) : CUI_C(ui, ACCENT_FOREGROUND);
@@ -905,7 +907,7 @@ static bool cui__composer_send(cui_ctx *ui, cui__cmp_state *st, cui_id sid, bool
         int sq = cui__leaf(ui, 0, CUI_PX(10), CUI_PX(10));
         ui->nodes[sq].radius = CUI_CORNERS(2.5f);
         ui->nodes[sq].bg = on_fg;
-    } else cui__icon_node(ui, CUI_ICON_ARROW_UP, 16, can ? on_fg : CUI_C(ui, TEXT_MUTED));
+    } else cui__icon_node(ui, CUI_ICON_ARROW_UP, size < 30 ? 14 : 16, can ? on_fg : CUI_C(ui, TEXT_MUTED));
     cui__close(ui);
     cui__focus_ring(ui, sb, sr.focus_visible ? 1.0f : 0.0f);
     ui->last_id = sid;
@@ -930,7 +932,8 @@ static void cui__composer_editor(cui_ctx *ui, const cui__cmp_ids *ids, cui__cmp_
     bo.variant = CUI_BUTTON_OUTLINE; bo.size = CUI_SIZE_SM; bo.tooltip = "Attach files";
     if (cui_icon_button_ex(ui, CUI_ICON_PLUS, &bo)) *result |= CUI_COMPOSER_ATTACH;
     float inner = (o->radius > 0 ? o->radius : ui->theme.radius_surface) - 10;   /* concentric with the composer (pad 10) */
-    ui->nodes[ui->last_node].radius = CUI_CORNERS(inner < 4 ? 4 : inner);
+    if (o->button_size > 0) { ui->nodes[ui->last_node].w = CUI_PX(o->button_size); ui->nodes[ui->last_node].h = CUI_PX(o->button_size); }
+    ui->nodes[ui->last_node].radius = CUI_CORNERS(o->round_buttons ? (o->button_size > 0 ? o->button_size : 28) / 2 : inner < 4 ? 4 : inner);
     if (o->models && o->model_count > 0) {
         cui_model_picker_opts mo;
         memset(&mo, 0, sizeof mo);
@@ -948,7 +951,7 @@ static void cui__composer_editor(cui_ctx *ui, const cui__cmp_ids *ids, cui__cmp_
         ui->nodes[ui->last_node].radius = CUI_CORNERS(mic_r < 4 ? 4 : mic_r);
     }
     bool can = o->busy || !empty;
-    if (cui__composer_send(ui, st, ids->sid, can, o->busy)) *result |= o->busy ? CUI_COMPOSER_STOP : CUI_COMPOSER_SEND;
+    if (cui__composer_send(ui, st, ids->sid, can, o->busy, o)) *result |= o->busy ? CUI_COMPOSER_STOP : CUI_COMPOSER_SEND;
     cui__close(ui);
 }
 
@@ -980,7 +983,7 @@ static void cui__composer_recorder(cui_ctx *ui, const cui__cmp_ids *ids, cui__cm
     cui_voice_wave_opts wo;
     memset(&wo, 0, sizeof wo);
     cui_voice_wave_ex(ui, "levels", o->levels, o->level_count, &wo);
-    if (cui__composer_send(ui, st, ids->sid, true, false)) *result |= CUI_COMPOSER_VOICE;
+    if (cui__composer_send(ui, st, ids->sid, true, false, o)) *result |= CUI_COMPOSER_VOICE;
     cui__close(ui);
 }
 

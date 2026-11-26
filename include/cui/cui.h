@@ -2705,6 +2705,8 @@ typedef struct cui_composer_opts {
     void (*tools)(cui_ctx *ui, void *user);   /* the app's own controls, built in the bottom row after attach (and the model picker) */
     void *tools_user;
     bool focus;                /* the text takes the keyboard this frame (a "reply" button elsewhere); not while recording */
+    float button_size;         /* the attach and send buttons' size (0: the attach button small, send 32) */
+    bool round_buttons;        /* both buttons circles (else their corners follow the composer's) */
 } cui_composer_opts;
 CUI_API int cui_chat_composer_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_composer_opts *opts);
 
