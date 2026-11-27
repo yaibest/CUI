@@ -8003,6 +8003,37 @@ static void test_selectable_code_table(void) {
     cui_destroy(ui);
 }
 
+/* cui_markdown_opts.image: a paragraph that is one picture is the app's; pictures inside text are not */
+typedef struct { int calls; char src[4][32], alt[4][32]; } md_image_ctx;
+static bool md_test_image(cui_ctx *ui, void *user, const char *src, int slen, const char *alt, int alen, float max_w) {
+    md_image_ctx *c = user;
+    if (c->calls < 4) { snprintf(c->src[c->calls], 32, "%.*s", slen, src); snprintf(c->alt[c->calls], 32, "%.*s", alen, alt); }
+    c->calls++;
+    if (slen == 6 && !memcmp(src, "no.png", 6)) return false;   /* declined: the alt text as before */
+    cui_box(ui, .width = CUI_PX(max_w < 100 ? max_w : 100), .height = CUI_PX(40)) {}
+    return true;
+}
+static void build_md_images(cui_ctx *ui, void *u) {
+    md_image_ctx *c = u;
+    cui_column(ui, .pad = 20, .width = CUI_PX(400)) {
+        cui_markdown(ui, "doc", "![A cat](cat.png)\n\nText with ![inline](in.png) inside.\n\n![T](<t t.png> \"Title\")\n\n[![Badge](b.svg)](https://x.example)\n\n![Declined](no.png)\n",
+                     .image = md_test_image, .image_user = c);
+    }
+}
+static void test_markdown_images(void) {
+    printf("markdown: pictures alone in their paragraph go to the app\n");
+    cui_ctx *ui = new_ctx();
+    md_image_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_md_images, &c, 1);
+    CHECK(c.calls == 4);
+    CHECK(!strcmp(c.src[0], "cat.png") && !strcmp(c.alt[0], "A cat"));
+    CHECK(!strcmp(c.src[1], "t t.png") && !strcmp(c.alt[1], "T"));
+    CHECK(!strcmp(c.src[2], "b.svg") && !strcmp(c.alt[2], "Badge"));
+    CHECK(!strcmp(c.src[3], "no.png"));
+    cui_destroy(ui);
+}
+
 /* cui_markdown_blocks: the top-level blocks' first bytes and places from the latest layout */
 typedef struct { const char *text; int n; cui_markdown_block b[8]; } md_blocks_ctx;
 static void build_md_blocks(cui_ctx *ui, void *u) {
@@ -10641,6 +10672,7 @@ int main(void) {
     test_hex_view();
     test_markdown();
     test_markdown_blocks();
+    test_markdown_images();
     test_selectable_code_table();
     test_code_editor();
     test_code_editor_indented_text();

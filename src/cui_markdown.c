@@ -705,7 +705,47 @@ typedef struct {
     void *code_spans_user;
     cui_code_block_fn code_block;
     void *code_block_user;
+    cui_md_image_fn image;
+    void *image_user;
 } md_ctx;
+
+/* a paragraph that is one image: "![alt](src)", "![alt](<src> "title")", or that in a link
+ * "[![alt](src)](href)"; spaces around. The alt text's and the source's bytes */
+static bool md_lone_image(md_line l, const char **src, int *slen, const char **alt, int *alen) {
+    const char *s = l.s, *e = l.s + l.len;
+    while (s < e && (*s == ' ' || *s == '\t')) s++;
+    while (e > s && (e[-1] == ' ' || e[-1] == '\t')) e--;
+    bool linked = e - s > 3 && s[0] == '[' && s[1] == '!' && s[2] == '[';
+    if (linked) s++;
+    if (e - s < 5 || s[0] != '!' || s[1] != '[') return false;
+    const char *a = s + 2, *p = a;
+    int depth = 0;
+    for (; p < e; p++) {   /* the alt text's closing bracket, nested ones counted */
+        if (*p == '\\' && p + 1 < e) { p++; continue; }
+        if (*p == '[') depth++;
+        else if (*p == ']') { if (!depth) break; depth--; }
+    }
+    if (p + 1 >= e || p[1] != '(') return false;
+    *alt = a;
+    *alen = (int)(p - a);
+    const char *u = p + 2;
+    while (u < e && *u == ' ') u++;
+    const char *ue;
+    if (u < e && *u == '<') { u++; ue = u; while (ue < e && *ue != '>') ue++; if (ue >= e) return false; }
+    else { ue = u; int par = 0; while (ue < e && *ue != ' ' && (*ue != ')' || par)) { if (*ue == '(') par++; else if (*ue == ')') par--; ue++; } }
+    *src = u;
+    *slen = (int)(ue - u);
+    const char *q = ue < e && *ue == '>' ? ue + 1 : ue;
+    int par = 0;
+    while (q < e && (*q != ')' || par)) { if (*q == '"') { q++; while (q < e && *q != '"') q++; } else if (*q == '(') par++; else if (*q == ')') par--; if (q < e) q++; }   /* the title */
+    if (q >= e) return false;
+    q++;   /* past the image's ")" */
+    if (linked) {   /* "](href)" and nothing after */
+        if (q + 1 >= e || q[0] != ']' || q[1] != '(' || e[-1] != ')') return false;
+        return *slen > 0;
+    }
+    return q == e && *slen > 0;
+}
 
 typedef struct { float w; int depth; bool tight; cui_color fg; } md_box;
 
@@ -1341,8 +1381,13 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
                 prev = BK_HEADING;
                 i = j + 1;
             } else {
+                const char *src, *alt;
+                int slen, alen;
                 md_space(c, md_gap_before(c, b, prev, BK_PARA, 0));
-                w = md_paragraph(c, b, L + i, j - i);
+                if (!(c->image && j - i == 1 && md_lone_image(L[i], &src, &slen, &alt, &alen) &&
+                      c->image(ui, c->image_user, src, slen, alt, alen, b->w)))   /* the app's picture, else its alt text */
+                    w = md_paragraph(c, b, L + i, j - i);
+                else w = b->w;
                 prev = BK_PARA;
                 i = j;
             }
@@ -1374,6 +1419,7 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     c.streaming = o->streaming; c.compact = o->compact; c.fit = o->fit_content;
     c.code_spans = o->code_spans; c.code_spans_user = o->code_spans_user;
     c.code_block = o->code_block; c.code_block_user = o->code_block_user;
+    c.image = o->image; c.image_user = o->image_user;
     c.body = o->size > 0 ? o->size : ui->theme.text_body;
     c.u = c.body / 13.0f;
     c.content_end = len;

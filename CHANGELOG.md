@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_markdown_opts.image`: an app draws a picture that stands alone in its paragraph (`![alt](src)`, with a title or a link around it) in place of its alt text, or declines it and the alt text shows as before. Pictures inside a line of text keep their alt text. See [Markdown view](docs/components-more.md#markdown-view).
 - `cui_markdown_blocks(ui, id, out, cap)`: where a markdown view's top-level blocks were laid out, each one's first byte in the text with its top and height, for a source and its preview scrolled together. Recorded only for views it is asked about. See [Markdown view](docs/components-more.md#markdown-view).
 - `cui_composer_opts.attachment_images`: a thumbnail for an attachment's chip in place of its file icon (a pasted picture).
 - `CUI_COMPOSER_FOCUSED`: the chat composer says when its text has the keyboard, for the app's own keys there.

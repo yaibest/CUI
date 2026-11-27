@@ -1859,6 +1859,10 @@ typedef const cui_syntax_span *(*cui_code_spans_fn)(void *user, const char *lang
 /* An app's own fenced code block: builds it in place of cui_code_block (lang lower case, "text"
  * when the fence names none; code is frame memory; index counts the blocks of the text from 0). */
 typedef void (*cui_code_block_fn)(cui_ctx *ui, void *user, const char *lang, const char *code, int len, int index);
+/* An app's own picture: a paragraph that is only an image (![alt](src), a title or a link around it
+ * allowed) is built by the app in place of its alt text, at most max_w wide. src and alt are frame
+ * memory, not NUL ended. Return false to draw the alt text as before (a source the app does not show). */
+typedef bool (*cui_md_image_fn)(cui_ctx *ui, void *user, const char *src, int src_len, const char *alt, int alt_len, float max_w);
 
 typedef struct cui_markdown_opts {
     int _;
@@ -1873,6 +1877,8 @@ typedef struct cui_markdown_opts {
     void *code_spans_user;
     cui_code_block_fn code_block;   /* builds each fenced code block itself, in place of cui_code_block (code_spans is not asked then) */
     void *code_block_user;
+    cui_md_image_fn image;          /* builds each picture that stands alone in its paragraph (images inside text keep their alt text) */
+    void *image_user;
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
     const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL; frame memory */

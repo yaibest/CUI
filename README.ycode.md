@@ -60,3 +60,4 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | macOS: the cursor set again when the pointer comes back into the view (fix) | the editor's I-beam and arrows right after leaving the window |
 | `cui_markdown_blocks` (where the top-level blocks were laid out, with their first bytes) | the split view's source and preview scrolled together |
 | `cui_selectable` takes in code blocks and tables (tab-separated) (fix) | the Markdown preview copies code and tables |
+| `cui_markdown_opts.image` (a paragraph that is one picture is the app's) | the Markdown preview shows the pictures beside the file |
