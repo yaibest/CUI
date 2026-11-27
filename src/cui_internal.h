@@ -467,6 +467,7 @@ typedef struct cui_popup {
     bool at_mouse;
     bool fixed_anchor;         /* cui_popover_anchor: placed by a rectangle, not the part before it */
     bool keep_open;            /* cui_popover_keep_open: stays open when the window loses focus */
+    bool motion;               /* cui_popover_opts.motion: a menu with motion although the menu look is instant */
     cui_vec2 mouse;
     uint64_t opened_frame;
     int z;                     /* stacking order: later opens are on top */

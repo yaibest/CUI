@@ -109,7 +109,7 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
         }
     }
     float target = p->open ? 1.0f : 0.0f;
-    if (menu && ui->theme.menu.instant) { p->s.x = target; p->s.v = 0; }   /* a system menu's answer: no motion */
+    if (menu && ui->theme.menu.instant && !p->motion) { p->s.x = target; p->s.v = 0; }   /* a system menu's answer: no motion */
     else if (p->open) cui__spring(ui, &p->s, target, CUI__SPRING_ENTER);
     else cui__spring(ui, &p->s, target, CUI__SPRING_EXIT);
     if (!p->open && p->s.x <= 0.01f) { p->s.x = 0; p->s.v = 0; return false; }
@@ -193,6 +193,7 @@ bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *o) {
         if (!p->anchor || p->opened_frame + 1 >= ui->frame) p->anchor = ui->last_id;
     }
     anchor = p->anchor;
+    p->motion = o->motion;
     bool shown = o->menu ? cui__popup_begin(ui, pid, anchor, o->placement, o->width, o->pad > 0 ? o->pad : 6, o->gap, true)
                          : cui__popup_begin(ui, pid, anchor, o->placement, o->width, o->pad > 0 ? o->pad : 16, o->gap > 0 ? o->gap : 10, false);
     if (shown && o->max_height > 0) {   /* the panel opened by cui__popup_begin is the current node */

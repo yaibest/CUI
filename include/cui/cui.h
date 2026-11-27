@@ -871,6 +871,7 @@ typedef struct cui_popover_opts {
     float gap;
     bool menu;                 /* a menu: the menu look (cui_theme.menu) and its keys, for menu items opened by the app's own button */
     float max_height;          /* points; 0: 420. Never taller than the room on its side of the anchor */
+    bool motion;               /* a menu that opens and closes with motion although the menu look is instant (cui_menu_look.instant) */
 } cui_popover_opts;
 CUI_API bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *opts);
 /* Place popover `id` by a rectangle (window coordinates) instead of the part before it: for a
