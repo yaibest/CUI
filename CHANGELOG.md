@@ -95,6 +95,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Changed
 
+- `cui_code_block_fn` (`cui_markdown_opts.code_block`) returns a bool: false leaves that block to the built-in `cui_code_block`, so an app can draw the blocks of one language (a diagram) and keep the rest as they are.
 - Debug builds (no `NDEBUG`) report on stderr, once per id, two interactive parts that share an id in one frame, with both rectangles: they share hover, press and click, so one click is taken by both (a "hide" and a "show" button built one after the other at the same place undo each other).
 - The rows of `cui_multi_select` (check items) and the model picker's items use the menu look's highlight (`cui_menu_look.highlight`) like plain menu items, so every kind of item in a menu lights the same way. See [Theming](docs/theming.md#menus).
 - `cui_app_desc.hidden` on macOS: the app also stays out of the Dock and the app switcher (an accessory app), so test runs never show up or take the focus. Frames still render and screenshots work.

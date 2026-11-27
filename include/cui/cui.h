@@ -1857,8 +1857,10 @@ CUI_API bool cui_json_view_ex(cui_ctx *ui, const char *id, const char *json, con
  * spans valid until the frame ends, or NULL for the built-in colors. */
 typedef const cui_syntax_span *(*cui_code_spans_fn)(void *user, const char *lang, const char *code, int len, int *count);
 /* An app's own fenced code block: builds it in place of cui_code_block (lang lower case, "text"
- * when the fence names none; code is frame memory; index counts the blocks of the text from 0). */
-typedef void (*cui_code_block_fn)(cui_ctx *ui, void *user, const char *lang, const char *code, int len, int index);
+ * when the fence names none; code is frame memory; index counts the blocks of the text from 0).
+ * Returns true when it built one; false leaves the block to cui_code_block (a diagram's language
+ * the app draws, other blocks as they are). */
+typedef bool (*cui_code_block_fn)(cui_ctx *ui, void *user, const char *lang, const char *code, int len, int index);
 /* An app's own picture: a paragraph that is only an image (![alt](src), a title or a link around it
  * allowed) is built by the app in place of its alt text, at most max_w wide. src and alt are frame
  * memory, not NUL ended. Return false to draw the alt text as before (a source the app does not show). */

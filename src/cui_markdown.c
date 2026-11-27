@@ -909,8 +909,8 @@ static float md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang
     char *lg = cui__frame_alloc(ui, 24);
     if (lang.len > 0 && lang.len < 24) md_lower(lg, lang.s, lang.len);
     else memcpy(lg, "text", 5);
-    if (c->code_block) {   /* the app builds it */
-        c->code_block(ui, c->code_block_user, lg, buf, o, c->code_seq++);
+    if (c->code_block && c->code_block(ui, c->code_block_user, lg, buf, o, c->code_seq)) {   /* the app built it */
+        c->code_seq++;
         return c->fit ? widest + 42 : 0;
     }
     cui_code_opts co;
