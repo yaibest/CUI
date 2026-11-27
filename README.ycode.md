@@ -56,3 +56,5 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | moving down a menu no longer leaves the item it left lit beside the new one (fix) | menus follow the pointer as the thread list does |
 | `cui_multi_select`'s rows and the model picker's items use `cui_menu_look.highlight` | every item of a menu lit alike, with the lists' hover tint |
 | debug builds report two interactive parts sharing an id in one frame | the sidebar's hide and show buttons, one id, took one click twice |
+| a modifier let go before the frame still counts for the key pressed with it (fix) | ⌘, and the other shortcuts no longer go missing once frames are slow |
+| macOS: the cursor set again when the pointer comes back into the view (fix) | the editor's I-beam and arrows right after leaving the window |

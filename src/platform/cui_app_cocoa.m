@@ -101,6 +101,19 @@ static cui_key cui__mac_key(NSEvent *e) {
 @property (nonatomic, strong) NSEvent *lastDown;   /* the last left press, for cui_app_drag_window */
 @end
 
+/* the system cursor for a cui_cursor */
+static NSCursor *cui__mac_cursor(cui_cursor c) {
+    switch (c) {
+    case CUI_CURSOR_HAND: return [NSCursor pointingHandCursor];
+    case CUI_CURSOR_TEXT: return [NSCursor IBeamCursor];
+    case CUI_CURSOR_RESIZE_EW: return [NSCursor resizeLeftRightCursor];
+    case CUI_CURSOR_RESIZE_NS: return [NSCursor resizeUpDownCursor];
+    case CUI_CURSOR_MOVE: return [NSCursor openHandCursor];
+    case CUI_CURSOR_NOT_ALLOWED: return [NSCursor operationNotAllowedCursor];
+    default: return [NSCursor arrowCursor];
+    }
+}
+
 @implementation CUIView
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
@@ -151,7 +164,12 @@ static cui_key cui__mac_key(NSEvent *e) {
 - (void)mouseDragged:(NSEvent *)e { [self mouseAt:e]; }
 - (void)rightMouseDragged:(NSEvent *)e { [self mouseAt:e]; }
 - (void)otherMouseDragged:(NSEvent *)e { [self mouseAt:e]; }
-- (void)mouseEntered:(NSEvent *)e { [self mouseAt:e]; }
+- (void)mouseEntered:(NSEvent *)e {
+    /* outside the view AppKit may have shown another cursor (a window edge's, the window buttons'):
+     * the one remembered is no longer on screen, so the next frame's is set even if it is the same */
+    ((__bridge CUIPlat *)self.app->plat).cursor = CUI_CURSOR_COUNT;
+    [self mouseAt:e];
+}
 - (void)mouseExited:(NSEvent *)e { (void)e; if (!cui_mouse_down(self.app->ui, CUI_MOUSE_LEFT)) cui_input_mouse_leave(self.app->ui); }
 - (void)mouseDown:(NSEvent *)e { self.lastDown = e; [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, true); }
 - (void)mouseUp:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, false); }
@@ -166,7 +184,12 @@ static cui_key cui__mac_key(NSEvent *e) {
     cui_input_scroll(self.app->ui, dx, dy);
 }
 
-- (void)cursorUpdate:(NSEvent *)e { (void)e; }
+/* AppKit asks for the cursor when the pointer comes in (and would show the arrow): the app's */
+- (void)cursorUpdate:(NSEvent *)e {
+    (void)e;
+    cui_cursor c = ((__bridge CUIPlat *)self.app->plat).cursor;
+    [cui__mac_cursor(c < CUI_CURSOR_COUNT ? c : CUI_CURSOR_ARROW) set];
+}
 
 - (void)keyDown:(NSEvent *)e {
     cui_key k = cui__mac_key(e);
@@ -333,17 +356,7 @@ static void cui__mac_set_cursor(void *user, cui_cursor c) {
     CUIPlat *p = cui__p(app);
     if (p.cursor == c) return;
     p.cursor = c;
-    NSCursor *cur = [NSCursor arrowCursor];
-    switch (c) {
-    case CUI_CURSOR_HAND: cur = [NSCursor pointingHandCursor]; break;
-    case CUI_CURSOR_TEXT: cur = [NSCursor IBeamCursor]; break;
-    case CUI_CURSOR_RESIZE_EW: cur = [NSCursor resizeLeftRightCursor]; break;
-    case CUI_CURSOR_RESIZE_NS: cur = [NSCursor resizeUpDownCursor]; break;
-    case CUI_CURSOR_MOVE: cur = [NSCursor openHandCursor]; break;
-    case CUI_CURSOR_NOT_ALLOWED: cur = [NSCursor operationNotAllowedCursor]; break;
-    default: break;
-    }
-    [cur set];
+    [cui__mac_cursor(c) set];
 }
 
 static void cui__mac_set_clip(void *user, const char *utf8) {

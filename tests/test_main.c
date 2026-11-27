@@ -3808,6 +3808,41 @@ static void build_menu(cui_ctx *ui, void *u) {
     }
 }
 
+/* A quick Cmd+key: Cmd down, the key, Cmd up (and the key up), all before the next frame is
+ * built (a slow frame). The frame still sees the key with Cmd; the release counts after it. */
+typedef struct { int hits; } shortcut_ctx;
+static void build_shortcut(cui_ctx *ui, void *u) {
+    shortcut_ctx *c = u;
+    if (cui_shortcut(ui, CUI_MOD_SUPER, CUI_KEY_COMMA)) c->hits++;
+    cui_column(ui, .pad = 20) { cui_text(ui, "keys"); }
+}
+static void test_shortcut_quick_release(void) {
+    printf("input: a shortcut whose modifier is let go before the frame still counts\n");
+    cui_ctx *ui = new_ctx();
+    shortcut_ctx c = { 0 };
+    run(ui, build_shortcut, &c, 2);
+    for (int with_up = 0; with_up < 2; with_up++) {
+        c.hits = 0;
+        cui_input_key(ui, CUI_KEY_NONE, false, CUI_MOD_SUPER);
+        cui_input_key(ui, CUI_KEY_COMMA, true, CUI_MOD_SUPER);
+        if (with_up) cui_input_key(ui, CUI_KEY_COMMA, false, CUI_MOD_SUPER);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        run(ui, build_shortcut, &c, 1);
+        CHECK(c.hits == 1);
+        run(ui, build_shortcut, &c, 1);
+        CHECK(c.hits == 1 && cui_key_mods(ui) == 0);   /* Cmd let go from the next frame on */
+    }
+    /* Cmd let go before the key: no shortcut */
+    c.hits = 0;
+    cui_input_key(ui, CUI_KEY_NONE, false, CUI_MOD_SUPER);
+    cui_input_key(ui, CUI_KEY_NONE, false, 0);
+    cui_input_key(ui, CUI_KEY_COMMA, true, 0);
+    cui_input_key(ui, CUI_KEY_COMMA, false, 0);
+    run(ui, build_shortcut, &c, 2);
+    CHECK(c.hits == 0);
+    cui_destroy(ui);
+}
+
 /* Moving the pointer down a menu: the item left goes dark in the same frame the item entered lights,
  * also in an instant menu (no tween asks for another frame, so a stale highlight stays until the
  * pointer moves again). The item built before the hovered one used to keep the highlight a frame. */
@@ -10602,6 +10637,7 @@ int main(void) {
     test_dialog_resize_footer_and_window();
     test_menu();
     test_menu_pointer_moves();
+    test_shortcut_quick_release();
     test_focus_trap();
     test_modal_popup_focus_trap();
     test_tag_limit_batch();

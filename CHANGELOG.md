@@ -112,6 +112,8 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- A quick shortcut is no longer lost on a slow frame: when the modifier was let go before the frame was built (Cmd down, the key, Cmd up, all in one batch of events), `cui_shortcut` and every check of a key with its modifiers saw none. A modifier change that comes after a key went down now counts from the next frame, so the frame sees the modifiers the key was pressed with.
+- macOS: the cursor is right again after the pointer comes back into the window. AppKit shows its own cursors outside the view (a window edge's, the window buttons') while CUI still remembered the last one it set, and skipped setting the same one again; the view now sets it again when the pointer comes in (`cursorUpdate:`) and forgets the remembered one.
 - Menus: moving the pointer down to the next item no longer leaves the item it left lit for a frame beside the new one. With an instant menu look (`cui_menu_look.instant`) nothing asked for another frame, so both stayed lit until the pointer moved again; the highlight now jumps to the item under the pointer in the frame it gets there, as it already did moving up.
 - macOS, `custom_titlebar`: a press on the app's own buttons in the title bar's band that moves a little no longer drags the window (or unzooms a zoomed one); only the parts the app drags with `cui_app_drag_window` move it.
 - macOS, `custom_titlebar`: two quick clicks on the app's own buttons in the title bar's band (or a double click on one) no longer zoom or unzoom the window as a double click on the title bar would; the app's empty parts still do, through `cui_app_titlebar_double_click`.

@@ -578,7 +578,18 @@ void cui_input_scroll(cui_ctx *ui, float dx, float dy) {
 static bool cui__key_state(cui_ctx *ui, const cui_input_event *event) {
     bool valid = event->key > 0 && event->key < CUI_KEY_COUNT;
     bool repeat = valid && event->down && ui->kdown[event->key];
-    ui->mods = event->mods;
+    /* Modifiers alone (no key) after a key went down this frame: the frame sees the modifiers the
+     * key was pressed with, the change applies when it ends. The press, the key and the release
+     * of a quick Cmd+key can all arrive before a slow frame is built; with the release applied,
+     * cui_shortcut and every "key with Cmd" check saw no Cmd and the shortcut was lost. */
+    if (!valid) {
+        if (ui->late_mods.key_down) { ui->late_mods.waiting = true; ui->late_mods.mods = event->mods; }
+        else ui->mods = event->mods;
+    } else if (event->down) {   /* a key with its own modifiers */
+        ui->mods = event->mods;
+        ui->late_mods.waiting = false;
+        ui->late_mods.key_down = true;
+    } else if (!ui->late_mods.waiting) ui->mods = event->mods;   /* a key let go; one held back stays so */
     if (valid) {
         ui->kdown[event->key] = event->down;
         if (!event->down) ui->component_input.blocked_keys[event->key] = false;
@@ -686,6 +697,7 @@ void cui_input_focus(cui_ctx *ui, bool focused) {
         if (ui->mdown[CUI_MOUSE_LEFT]) { ui->release_x = ui->mx; ui->release_y = ui->my; }
         for (int i = 0; i < 3; i++) { if (ui->mdown[i]) ui->mreleased[i] = true; ui->mdown[i] = false; }
         ui->mods = 0;
+        ui->late_mods.key_down = ui->late_mods.waiting = false;
     }
     cui__poke(ui);
 }
@@ -1122,6 +1134,8 @@ void cui_end_frame(cui_ctx *ui) {
     for (int i = 0; i < 3; i++) { ui->mpressed[i] = false; ui->mreleased[i] = false; }
     ui->scroll_dx = ui->scroll_dy = 0;
     memset(ui->kpressed, 0, sizeof ui->kpressed);
+    if (ui->late_mods.waiting) { ui->mods = ui->late_mods.mods; cui__poke(ui); }   /* the change held back for this frame's keys */
+    ui->late_mods.key_down = ui->late_mods.waiting = false;
     ui->wanted_frame = cui_needs_redraw(ui);
     ui->text_in_len = 0;
     ui->text_in[0] = 0;

@@ -598,6 +598,9 @@ struct cui_ctx {
     bool kdown[CUI_KEY_COUNT];
     uint8_t kpressed[CUI_KEY_COUNT];
     int mods;
+    /* a modifier change that comes after a key went down in the same frame counts from the next
+     * frame: Cmd let go before a slow frame is built still makes Cmd+key (cui_core.c cui__key_state) */
+    struct { bool key_down; bool waiting; int mods; } late_mods;
     char text_in[256]; int text_in_len;
     struct { char text[256]; int len, caret; } preedit;   /* the input method's text being composed (cui_input_preedit) */
     bool window_focused;
