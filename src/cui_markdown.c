@@ -655,11 +655,33 @@ static void md_paint_rail(cui_ctx *ui, cui_node *n, void *data) {
     cui_draw_rect(ui, (cui_rect){ n->rect.x, n->rect.y, w, n->rect.h }, CUI_CORNERS(w * 0.5f), *c);
 }
 
-typedef struct { float w; } md_root_paint;
+/* where the top-level blocks were laid out, kept only for a view the app asked (cui_markdown_blocks) */
+#define MD_MAX_BLOCKS 512    /* blocks past this are not reported */
+#define MD_BLOCKS_STATE 0xB10C5u
+typedef struct { int n; cui_markdown_block b[MD_MAX_BLOCKS]; } md_blocks_state;
+
+typedef struct { float w; cui_id id; int nblk; const int *blk_off, *blk_node; } md_root_paint;
 static void md_paint_root(cui_ctx *ui, cui_node *n, void *data) {
     md_root_paint *p = data;
     /* laid out for another width than it got: build once more at this one */
     if (fabsf(n->rect.w - p->w) > 0.5f) ui->animating = true;
+    /* the blocks' places, from their first node (the gap before a block counts as its own) */
+    md_blocks_state *st = p->nblk ? cui__state_lazy(ui, p->id ^ MD_BLOCKS_STATE, sizeof *st, false) : NULL;
+    if (!st) return;
+    st->n = 0;
+    for (int k = 0; k < p->nblk; k++) {
+        const cui_node *b = &ui->nodes[p->blk_node[k]];
+        float top = b->rect.y - n->rect.y;
+        st->b[st->n++] = (cui_markdown_block){ p->blk_off[k], top, 0 };
+    }
+    for (int k = 0; k < st->n; k++) st->b[k].h = (k + 1 < st->n ? st->b[k + 1].y : n->rect.h) - st->b[k].y;
+}
+
+int cui_markdown_blocks(cui_ctx *ui, const char *id_str, cui_markdown_block *out, int cap) {
+    md_blocks_state *st = cui_state(ui, cui_make_id(ui, id_str ? id_str : "markdown") ^ MD_BLOCKS_STATE, sizeof *st);   /* asked: kept from now on */
+    int n = st->n < cap ? st->n : cap;
+    if (n > 0 && out) memcpy(out, st->b, sizeof *out * (size_t)n);
+    return n;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -676,6 +698,7 @@ typedef struct {
     float u;                     /* spacing unit: body / 13 */
     cui_color fg, fg2, link_c, code_bg, marker_c, rule_c, rail_c;
     int link_seq, code_seq, table_seq;
+    int *blk_off, *blk_node, nblk;   /* the top-level blocks: first byte, first node (when asked, MD_MAX_BLOCKS) */
     cui_markdown_result *res;
     cui_code_spans_fn code_spans;
     void *code_spans_user;
@@ -1251,6 +1274,7 @@ static float md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
     while (i < n) {
         md_line Li = L[i];
         if (md_blank(Li)) { i++; continue; }
+        if (b->depth == 0 && c->blk_off && c->nblk < MD_MAX_BLOCKS) { c->blk_off[c->nblk] = Li.off; c->blk_node[c->nblk++] = ui->node_count; }
         int bytes, ind = md_indent(Li, &bytes);
         md_line T = md_skip(Li, bytes), info, content;
         float w = 0;
@@ -1385,7 +1409,13 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     if (c.fit) { rn->w = CUI_FIT; rn->self_align = CUI__ALIGN_NOSTRETCH; }
     else rn->w = o->width.kind != CUI_SIZE_FIT ? o->width : CUI_FILL;
     md_root_paint *rp = cui__frame_alloc(ui, sizeof *rp);
+    memset(rp, 0, sizeof *rp);
     rp->w = W;
+    rp->id = id;
+    if (cui__state_lazy(ui, id ^ MD_BLOCKS_STATE, sizeof(md_blocks_state), false)) {   /* asked for: noted as built */
+        c.blk_off = cui__frame_alloc(ui, sizeof(int) * MD_MAX_BLOCKS);
+        c.blk_node = cui__frame_alloc(ui, sizeof(int) * MD_MAX_BLOCKS);
+    }
     rn->paint = md_paint_root;
     rn->paint_data = rp;
     cui__open(ui, root);
@@ -1404,6 +1434,9 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     }
     md_box box = { W, 0, false, c.fg };
     float natural = md_blocks(&c, lines, len > 0 ? n : 0, &box);
+    rp->nblk = c.nblk;
+    rp->blk_off = c.blk_off;
+    rp->blk_node = c.blk_node;
 
     cui_pop_id(ui);
     cui__close(ui);

@@ -1886,6 +1886,14 @@ CUI_API cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id, const c
 /* Writes a reported task toggle into text ('x' or ' ' between the brackets).
  * Returns false when nothing was toggled or text no longer has a box there. */
 CUI_API bool cui_markdown_apply_task(char *text, const cui_markdown_result *result);
+/* Where the top-level blocks (paragraphs, headings, lists, quotes, code, tables, rules) of a markdown
+ * view were laid out in the latest layout: each one's first byte in the text, and its top and height
+ * from the view's top (a block's height reaches the next block, the gap before it included). Call it
+ * in the id scope of the cui_markdown with the same id; the first call starts the recording, so it
+ * answers 0 until the view has been laid out once more. At most 512 blocks. For a source and its
+ * preview scrolled together. Returns how many were written to `out` (up to cap). */
+typedef struct cui_markdown_block { int offset; float y, h; } cui_markdown_block;
+CUI_API int cui_markdown_blocks(cui_ctx *ui, const char *id, cui_markdown_block *out, int cap);
 #ifndef __cplusplus
 #define cui_markdown(ui, id, text, ...) cui_markdown_ex((ui), (id), (text), CUI__OPTS(cui_markdown_opts, __VA_ARGS__))
 #define cui_selectable(ui, id, ...) CUI__SCOPE(cui_selectable_begin((ui), (id), CUI__OPTS(cui_selectable_opts, __VA_ARGS__)), cui_selectable_end(ui))

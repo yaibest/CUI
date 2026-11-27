@@ -7976,6 +7976,30 @@ static bool md_find_link(cui_ctx *ui, md_test *m, float y, cui_vec2 *at) {
 static unsigned md_rng = 0x2545F491u;
 static unsigned md_rand(void) { md_rng ^= md_rng << 13; md_rng ^= md_rng >> 17; md_rng ^= md_rng << 5; return md_rng; }
 
+/* cui_markdown_blocks: the top-level blocks' first bytes and places from the latest layout */
+typedef struct { const char *text; int n; cui_markdown_block b[8]; } md_blocks_ctx;
+static void build_md_blocks(cui_ctx *ui, void *u) {
+    md_blocks_ctx *c = u;
+    cui_column(ui, .pad = 20, .width = CUI_PX(400)) {
+        cui_markdown(ui, "doc", c->text);
+        c->n = cui_markdown_blocks(ui, "doc", c->b, 8);
+    }
+}
+static void test_markdown_blocks(void) {
+    printf("markdown: the top-level blocks' bytes and places\n");
+    cui_ctx *ui = new_ctx();
+    md_blocks_ctx c = { "# Title\n\nA paragraph.\n\n- one\n- two\n\n```\ncode\n```\n", 0, {{0}} };
+    run(ui, build_md_blocks, &c, 1);
+    CHECK(c.n == 0);   /* the first call starts the recording */
+    run(ui, build_md_blocks, &c, 3);
+    CHECK(c.n == 4);
+    CHECK(c.b[0].offset == 0 && c.b[1].offset == 9 && c.b[2].offset == 23 && c.b[3].offset == 36);
+    bool down = true;
+    for (int k = 1; k < c.n; k++) down &= c.b[k].y > c.b[k - 1].y && fabsf(c.b[k - 1].y + c.b[k - 1].h - c.b[k].y) < 0.5f;
+    CHECK(down && c.b[0].y >= 0 && c.b[3].h > 0);
+    cui_destroy(ui);
+}
+
 static void test_markdown(void) {
     printf("markdown: edge cases, links, tasks, keys, streaming, fuzz\n");
     cui_ctx *ui = new_ctx();
@@ -10589,6 +10613,7 @@ int main(void) {
     test_tools();
     test_hex_view();
     test_markdown();
+    test_markdown_blocks();
     test_code_editor();
     test_code_editor_indented_text();
     test_diff();
