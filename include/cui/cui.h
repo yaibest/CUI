@@ -2682,8 +2682,12 @@ enum { CUI_COMPOSER_SEND = 1, CUI_COMPOSER_STOP = 2, CUI_COMPOSER_ATTACH = 4, CU
        CUI_COMPOSER_RECORD = 32, CUI_COMPOSER_CANCEL = 64, CUI_COMPOSER_VOICE = 128,
        CUI_COMPOSER_PASTE = 256,  /* paste pressed in the text this frame (the text on the clipboard goes in as always):
                                    * the app may look for a picture or files there (cui_app_clipboard_image) */
-       CUI_COMPOSER_ALT = 512     /* with CUI_COMPOSER_SEND: sent with the primary modifier (Cmd/Ctrl+Enter), "the other way"
-                                   * (a follow-up queued instead of steered into the running reply, or the reverse) */ };
+       CUI_COMPOSER_ALT = 512,    /* with CUI_COMPOSER_SEND: sent with the primary modifier (Cmd/Ctrl+Enter), "the other way"
+                                   * (a follow-up queued instead of steered into the running reply, or the reverse) */
+       CUI_COMPOSER_PREV = 1024,  /* Up pressed in the text with the caret on its first line (no selection): the app may put an
+                                   * earlier message there (shell-like history); set `caret_end` the next frame */
+       CUI_COMPOSER_NEXT = 2048,  /* Down pressed with the caret on the text's last line: the next message of that history */
+       CUI_COMPOSER_FOCUSED = 4096   /* the text has the keyboard this frame (for the app's own keys there: a stash on Cmd+S) */ };
 typedef struct cui_composer_opts {
     int _;
     const char *placeholder;
@@ -2692,6 +2696,7 @@ typedef struct cui_composer_opts {
                                 * CUI_COMPOSER_ALT), an empty one shows stop: follow-ups while the agent works */
     const char *const *attachments;   /* names of the attached files, shown as chips above the text, each with an x */
     int attachment_count;      /* number of `attachments` */
+    const cui_texture *attachment_images;   /* NULL, or one a chip: a thumbnail (square, drawn at 24) in place of the file icon, 0 none */
     int *removed;              /* set to the index of the attachment whose x was clicked (with `CUI_COMPOSER_REMOVE`) */
     const cui_model *models;   /* models for a picker beside the attach button; `NULL` for no picker */
     int model_count;           /* number of `models` */
@@ -2712,6 +2717,7 @@ typedef struct cui_composer_opts {
     bool focus;                /* the text takes the keyboard this frame (a "reply" button elsewhere); not while recording */
     float button_size;         /* the attach and send buttons' size (0: the attach button small, send 32) */
     bool round_buttons;        /* both buttons circles (else their corners follow the composer's) */
+    bool caret_end;            /* the caret goes to the end of the text this frame (text the app put there: a recalled message) */
 } cui_composer_opts;
 CUI_API int cui_chat_composer_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_composer_opts *opts);
 
