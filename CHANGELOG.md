@@ -90,6 +90,8 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Changed
 
+- Debug builds (no `NDEBUG`) report on stderr, once per id, two interactive parts that share an id in one frame, with both rectangles: they share hover, press and click, so one click is taken by both (a "hide" and a "show" button built one after the other at the same place undo each other).
+- The rows of `cui_multi_select` (check items) and the model picker's items use the menu look's highlight (`cui_menu_look.highlight`) like plain menu items, so every kind of item in a menu lights the same way. See [Theming](docs/theming.md#menus).
 - `cui_app_desc.hidden` on macOS: the app also stays out of the Dock and the app switcher (an accessory app), so test runs never show up or take the focus. Frames still render and screenshots work.
 - **The file browser's sidebar lists drives and volumes**: drive letters with their labels on Windows, mounted data volumes on Linux and browsable volumes on macOS, under their own heading below Places. It scrolls, so custom `places` are no longer cut off after six, and Reload (F5) or reopening a file picker reads the drives again. The filter field now has the height of the path bar beside it ([#96](https://github.com/yappologistic/CUI/issues/96)).
 - **Renderers: a sixth shading mode**, `CUI_SHADE_DITHER`, for the dither components. A renderer of your own needs its few lines from the reference shader in [Rendering](docs/rendering.md) to draw them; everything else draws as before.
@@ -107,6 +109,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Menus: moving the pointer down to the next item no longer leaves the item it left lit for a frame beside the new one. With an instant menu look (`cui_menu_look.instant`) nothing asked for another frame, so both stayed lit until the pointer moved again; the highlight now jumps to the item under the pointer in the frame it gets there, as it already did moving up.
 - macOS, `custom_titlebar`: a press on the app's own buttons in the title bar's band that moves a little no longer drags the window (or unzooms a zoomed one); only the parts the app drags with `cui_app_drag_window` move it.
 - macOS, `custom_titlebar`: two quick clicks on the app's own buttons in the title bar's band (or a double click on one) no longer zoom or unzoom the window as a double click on the title bar would; the app's empty parts still do, through `cui_app_titlebar_double_click`.
 - A context menu closes when the part it was opened on is pressed (a click back in the editor or list that was right-clicked); that press used to count as one on the menu's anchor, which keeps a dropdown open for its own button.

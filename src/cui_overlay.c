@@ -264,6 +264,19 @@ bool cui_context_menu_begin(cui_ctx *ui, const char *id) {
 
 void cui_context_menu_end(cui_ctx *ui) { cui__popup_end(ui); }
 
+bool cui__menu_nav_lit(cui_ctx *ui, cui__menu_nav *nav, int index, cui_id id, bool hovered) {
+    if (!nav) return false;
+    if (hovered && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
+    /* The pointer is on another part of this menu: an item after this one takes the highlight when
+     * it is built, later in this frame, so this one gives it up now. Without this, moving down lit
+     * the item left and the item entered in the same frame, and an instant menu (no tween asking
+     * for another frame) kept both lit until the pointer moved again. Keys keep their item. */
+    else if (nav->highlight == index && !nav->keyboard && ui->hot && ui->hot != id && ui->hot_layer == ui->current_layer) nav->highlight = -1;
+    return nav->highlight == index;
+}
+
+cui_color cui__menu_highlight(cui_ctx *ui) { return ui->theme.menu.highlight.a ? ui->theme.menu.highlight : CUI_C(ui, ACTIVE); }
+
 typedef struct { float hover; } cui__item_state;
 
 bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *o) {
@@ -280,8 +293,7 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     cui_push_disabled(ui, o->disabled);
     cui_interact r = cui__interact(ui, id, 0);
     cui_pop_disabled(ui);
-    if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
-    bool hl = nav && nav->highlight == index && !disabled;
+    bool hl = cui__menu_nav_lit(ui, nav, index, id, r.hovered) && !disabled;
     const cui_menu_look *ml = &ui->theme.menu;
     cui__item_state *st = cui_state(ui, id, sizeof *st);
     if (ml->instant) st->hover = hl ? 1.0f : 0.0f;
@@ -295,7 +307,7 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     n->w = CUI_FILL;
     n->self_align = CUI_ALIGN_STRETCH;
     n->radius = CUI_CORNERS(ml->item_radius > 0 ? ml->item_radius : CUI_MAX(6.0f, ui->theme.radius_panel - 6.0f));
-    cui_color hover_bg = o->danger ? cui_alpha(CUI_C(ui, DANGER), 0.1f) : ml->highlight.a ? ml->highlight : CUI_C(ui, ACTIVE);
+    cui_color hover_bg = o->danger ? cui_alpha(CUI_C(ui, DANGER), 0.1f) : cui__menu_highlight(ui);
     n->bg = cui_alpha(hover_bg, st->hover);
     bool on_band = st->hover > 0.5f && ml->highlight_fg.a && !o->danger;   /* the highlight's own ink */
     n->opacity = disabled ? CUI__DISABLED : 1.0f;

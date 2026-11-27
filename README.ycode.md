@@ -50,3 +50,6 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_popover_opts.menu`, `.max_height`; the check column only in menus with a tick | the kit's menus from its own buttons; cards that grow past 420 |
 | `cui_scroll_anchor`, `cui_scroll_stick_end`, `cui_scroll_jump`, `cui_scroll_info.user_dy` | the long chat: rows measured as they are built move nothing on screen, the end followed in the same layout, a jump with no glide, the person's scrolling told from the app's |
 | `cui_modal` (a bare modal of a fixed size) | the settings window, the app's own large card |
+| moving down a menu no longer leaves the item it left lit beside the new one (fix) | menus follow the pointer as the thread list does |
+| `cui_multi_select`'s rows and the model picker's items use `cui_menu_look.highlight` | every item of a menu lit alike, with the lists' hover tint |
+| debug builds report two interactive parts sharing an id in one frame | the sidebar's hide and show buttons, one id, took one click twice |

@@ -3808,6 +3808,53 @@ static void build_menu(cui_ctx *ui, void *u) {
     }
 }
 
+/* Moving the pointer down a menu: the item left goes dark in the same frame the item entered lights,
+ * also in an instant menu (no tween asks for another frame, so a stale highlight stays until the
+ * pointer moves again). The item built before the hovered one used to keep the highlight a frame. */
+typedef struct { cui_id item[3]; } menu_move_ctx;
+static void build_menu_move(cui_ctx *ui, void *u) {
+    menu_move_ctx *m = u;
+    static const char *const names[] = { "One", "Two", "Three" };
+    cui_column(ui, .pad = 20) {
+        cui_menu(ui, "Actions") {
+            for (int k = 0; k < 3; k++) { m->item[k] = cui_make_id(ui, names[k]); cui_menu_item(ui, names[k]); }   /* an item's id: its label, in the menu's scope */
+        }
+    }
+}
+/* the item's left edge against the menu's own padding above its first item */
+static bool menu_item_lit(cui_ctx *ui, cui_id id, cui_id first) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    int w = dd->width_px, h = dd->height_px;
+    unsigned char *px = malloc((size_t)w * h * 4);
+    cui_sw_render(g_sw, dd, px, w, h, w * 4, CUI_SW_RGBA);
+    cui_rect r = rect_of(ui, id), f = rect_of(ui, first);
+    int x = (int)(r.x + 4), y = (int)(r.y + r.h / 2), by = (int)(f.y - 3);
+    const unsigned char *a = px + ((size_t)y * w + x) * 4, *b = px + ((size_t)by * w + x) * 4;
+    bool lit = abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2]) > 6;
+    free(px);
+    return lit;
+}
+static void test_menu_pointer_moves(void) {
+    printf("overlays: one menu item lit while the pointer moves down, instant or not\n");
+    for (int instant = 0; instant < 2; instant++) {
+        cui_ctx *ui = new_ctx();
+        if (instant) cui_theme_get(ui)->menu.instant = true;
+        menu_move_ctx m;
+        memset(&m, 0, sizeof m);
+        run(ui, build_menu_move, &m, 2);
+        cui_rect tr = rect_of(ui, cui_make_id(ui, "Actions"));
+        click_at(ui, build_menu_move, &m, tr.x + 10, tr.y + 10);
+        run(ui, build_menu_move, &m, 3);
+        for (int k = 0; k < 3; k++) {
+            cui_rect r = rect_of(ui, m.item[k]);
+            cui_input_mouse_move(ui, r.x + 30, r.y + r.h / 2);
+            run(ui, build_menu_move, &m, 1);   /* one frame: no second frame to tidy up */
+            for (int j = 0; j < 3; j++) CHECK(menu_item_lit(ui, m.item[j], m.item[0]) == (j == k));
+        }
+        cui_destroy(ui);
+    }
+}
+
 static void test_menu(void) {
     printf("overlays: dropdown menu with mouse and keyboard\n");
     cui_ctx *ui = new_ctx();
@@ -10554,6 +10601,7 @@ int main(void) {
     test_dialog_resize();
     test_dialog_resize_footer_and_window();
     test_menu();
+    test_menu_pointer_moves();
     test_focus_trap();
     test_modal_popup_focus_trap();
     test_tag_limit_batch();

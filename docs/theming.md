@@ -101,6 +101,8 @@ t->menu = (cui_menu_look){
 };
 ```
 
+`highlight` lights every kind of item the same way: plain menu items, `cui_multi_select`'s rows and the model picker's. For a highlight that looks like a hovered row of the app's lists instead of a band, give it the lists' hover color and leave `highlight_fg` at 0, so the text keeps its own color.
+
 A context menu opened at the pointer is as wide as its items (at least `min_w`); a menu opened from a button is at least as wide as the button.
 
 ## Typography

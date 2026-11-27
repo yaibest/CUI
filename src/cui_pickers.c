@@ -52,8 +52,7 @@ static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bo
     if (nav) nav->item_count++;
     cui_id id = cui_make_id(ui, label);
     cui_interact r = cui__interact(ui, id, 0);
-    if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
-    bool hl = nav && nav->highlight == index;
+    bool hl = cui__menu_nav_lit(ui, nav, index, id, r.hovered);
     float *st = cui_state(ui, id, sizeof(float) * 2);
     cui__tween(ui, &st[0], hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     cui__tween(ui, &st[1], checked ? 1.0f : 0.0f, CUI__T_STATE);
@@ -63,7 +62,7 @@ static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bo
     n->h = CUI_PX(32); n->pad[1] = 10; n->pad[3] = 10;
     n->w = CUI_FILL; n->self_align = CUI_ALIGN_STRETCH;
     n->radius = CUI_CORNERS(CUI_MAX(6.0f, ui->theme.radius_panel - 6.0f));
-    n->bg = cui_alpha(CUI_C(ui, ACTIVE), st[0]);
+    n->bg = cui_alpha(cui__menu_highlight(ui), st[0]);
     cui__mark_interactive(ui, i, 0);
     if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
     cui__open(ui, i);

@@ -1072,6 +1072,37 @@ void cui_begin_frame(cui_ctx *ui, float dt) {
     cui__widgets_begin_frame(ui);
 }
 
+#ifndef NDEBUG
+/* Debug builds: two interactive parts with one id in the same frame share hover, press and click,
+ * so one click is taken by both (a "hide" and a "show" button built in the same frame, one after
+ * the other, at the same place). Reported once per id, with both rectangles. */
+static int cui__hit_by_id(const void *a, const void *b) {
+    const cui_hit *x = *(const cui_hit *const *)a, *y = *(const cui_hit *const *)b;
+    return x->id < y->id ? -1 : x->id > y->id ? 1 : 0;
+}
+
+static void cui__report_shared_ids(cui_ctx *ui) {
+    static cui_id told[64];   /* ids already reported; at the limit, no more reports */
+    static int ntold;
+    if (ntold >= 64 || ui->hit_count < 2) return;
+    const cui_hit **v = cui__frame_alloc(ui, sizeof *v * (size_t)ui->hit_count);
+    int n = 0;
+    for (int i = 0; i < ui->hit_count; i++)
+        if (ui->hits[i].id && (ui->hits[i].flags & CUI_NF_INTERACTIVE)) v[n++] = &ui->hits[i];
+    qsort(v, (size_t)n, sizeof *v, cui__hit_by_id);
+    for (int i = 1; i < n && ntold < 64; i++) {
+        if (v[i]->id != v[i - 1]->id || (i >= 2 && v[i - 2]->id == v[i]->id)) continue;
+        bool seen = false;
+        for (int k = 0; k < ntold; k++) seen |= told[k] == v[i]->id;
+        if (seen) continue;
+        told[ntold++] = v[i]->id;
+        cui_rect a = v[i - 1]->rect, b = v[i]->rect;
+        fprintf(stderr, "cui: two interactive parts share id %08x in one frame, at (%.0f,%.0f %.0fx%.0f) and (%.0f,%.0f %.0fx%.0f)\n",
+                (unsigned)v[i]->id, a.x, a.y, a.w, a.h, b.x, b.y, b.w, b.h);
+    }
+}
+#endif
+
 void cui_end_frame(cui_ctx *ui) {
     if (!ui->in_frame) return;
     cui__widgets_end_frame(ui);
@@ -1079,6 +1110,9 @@ void cui_end_frame(cui_ctx *ui) {
 
     cui__layout(ui);
     cui__paint(ui);
+#ifndef NDEBUG
+    cui__report_shared_ids(ui);
+#endif
 
     ui->edit_prev = ui->edit != NULL;
     /* caret blink, tooltips and toasts ask for wakeups through ui->wakeup */

@@ -390,7 +390,7 @@ typedef struct cui_menu_look {
     float separator_h;      /* a separator's row, its line centered and inset like the text (9 = 4 + 1 + 4) */
     float radius;           /* the card's corners (radius_panel) */
     cui_color bg;           /* the card (SURFACE_RAISED) */
-    cui_color highlight;    /* under the highlighted item (ACTIVE) */
+    cui_color highlight;    /* under the highlighted item, of every kind: plain items, cui_multi_select's rows, the model picker's (ACTIVE) */
     cui_color highlight_fg; /* its text, icon and shortcut (FOREGROUND; the shortcut at 80%) */
     bool instant;           /* opens and closes at once, the highlight moves at once: no fade, scale
                              * or slide, as system menus answer a click */

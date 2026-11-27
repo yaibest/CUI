@@ -752,8 +752,7 @@ static bool cui__model_item(cui_ctx *ui, const cui_model *m, bool checked) {
     if (nav) nav->item_count++;
     cui_id id = cui_make_id(ui, m->name ? m->name : "model");
     cui_interact r = cui__interact(ui, id, 0);
-    if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
-    bool hl = nav && nav->highlight == index;
+    bool hl = cui__menu_nav_lit(ui, nav, index, id, r.hovered);
     float hv_v = cui__hover_fade(ui, id, hl, CUI__T_HIGHLIGHT), *hv = &hv_v;
     int n = cui__node_new(ui, id);
     cui_node *nd = &ui->nodes[n];
@@ -761,7 +760,7 @@ static bool cui__model_item(cui_ctx *ui, const cui_model *m, bool checked) {
     nd->pad[0] = nd->pad[2] = 8; nd->pad[1] = nd->pad[3] = 10;
     nd->w = CUI_FILL; nd->self_align = CUI_ALIGN_STRETCH;
     nd->radius = CUI_CORNERS(CUI_MAX(6.0f, ui->theme.radius_panel - 6.0f));
-    nd->bg = cui_alpha(CUI_C(ui, ACTIVE), *hv);
+    nd->bg = cui_alpha(cui__menu_highlight(ui), *hv);
     cui__mark_interactive(ui, n, 0);
     if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
     cui__open(ui, n);
