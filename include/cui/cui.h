@@ -2680,12 +2680,16 @@ CUI_API bool cui_model_picker_ex(cui_ctx *ui, const char *id, const cui_model *m
  * clear `recording` when the take is sent or thrown away. */
 enum { CUI_COMPOSER_SEND = 1, CUI_COMPOSER_STOP = 2, CUI_COMPOSER_ATTACH = 4, CUI_COMPOSER_REMOVE = 8, CUI_COMPOSER_MODEL = 16,
        CUI_COMPOSER_RECORD = 32, CUI_COMPOSER_CANCEL = 64, CUI_COMPOSER_VOICE = 128,
-       CUI_COMPOSER_PASTE = 256   /* paste pressed in the text this frame (the text on the clipboard goes in as always):
-                                   * the app may look for a picture or files there (cui_app_clipboard_image) */ };
+       CUI_COMPOSER_PASTE = 256,  /* paste pressed in the text this frame (the text on the clipboard goes in as always):
+                                   * the app may look for a picture or files there (cui_app_clipboard_image) */
+       CUI_COMPOSER_ALT = 512     /* with CUI_COMPOSER_SEND: sent with the primary modifier (Cmd/Ctrl+Enter), "the other way"
+                                   * (a follow-up queued instead of steered into the running reply, or the reverse) */ };
 typedef struct cui_composer_opts {
     int _;
     const char *placeholder;
     bool busy;                 /* a reply is being generated: the send button becomes stop and Enter does not send */
+    bool send_while_busy;      /* with busy: a draft with text still sends (Enter, the button; Cmd/Ctrl+Enter with
+                                * CUI_COMPOSER_ALT), an empty one shows stop: follow-ups while the agent works */
     const char *const *attachments;   /* names of the attached files, shown as chips above the text, each with an x */
     int attachment_count;      /* number of `attachments` */
     int *removed;              /* set to the index of the attachment whose x was clicked (with `CUI_COMPOSER_REMOVE`) */

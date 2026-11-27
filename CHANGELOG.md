@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_composer_opts.send_while_busy` and `CUI_COMPOSER_ALT`: while `busy`, a draft with text still sends (Enter and the button; Cmd/Ctrl+Enter adds `CUI_COMPOSER_ALT`, for the other way to send), and an empty one keeps the stop button: follow-up messages while an agent works. See [Composer](docs/components-more.md#composer-and-model-picker).
 - `cui_popover_opts.motion`: a menu popover that fades, grows and slides in and out although the menu look is instant (`cui_menu_look.instant`), for pickers an app wants to feel lighter than its system-style menus. See [Popover](docs/components.md#popover).
 - `cui_composer_opts.button_size` and `.round_buttons`: the chat composer's attach and send buttons at another size, and as circles.
 - `cui_app_clipboard_image` and `cui_app_clipboard_files`: the clipboard's picture as PNG bytes (macOS PNG or TIFF, Windows the PNG format or a bitmap, X11 image/png) and the files copied in a file manager (file URLs, CF_HDROP, text/uri-list); SDL2 and GLFW report none.

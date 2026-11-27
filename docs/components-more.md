@@ -2117,7 +2117,7 @@ if (ev & CUI_COMPOSER_STOP) stop();
 if (ev & CUI_COMPOSER_REMOVE) remove_file(removed);
 ```
 
-The text area grows with its content up to `max_lines`, then scrolls. Enter sends and Shift+Enter starts a new line. Send stays disabled while the draft is empty, and while `busy` it becomes a stop button. The model picker can also be used alone: `cui_model_picker(ui, "model", models, n, &model)`. With `mic` the composer also records voice messages: see [Voice recorder](#voice-recorder).
+The text area grows with its content up to `max_lines`, then scrolls. Enter sends and Shift+Enter starts a new line. Send stays disabled while the draft is empty, and while `busy` it becomes a stop button. With `.send_while_busy = true` a draft with text still sends while `busy` (a follow-up to the work going on; Cmd/Ctrl+Enter sends it with `CUI_COMPOSER_ALT` for the other way), and only an empty draft shows stop. The model picker can also be used alone: `cui_model_picker(ui, "model", models, n, &model)`. With `mic` the composer also records voice messages: see [Voice recorder](#voice-recorder).
 
 To fit an app's own look, `.bg`, `.border_color` and `.radius` set the box's color, border and corners, and `.flat` drops its shadow. `.tools` is a function the composer calls in its bottom row, after the attach button and the model picker, to build the app's own controls there: an agent menu, a mode switch, a file picker. `.focus` gives the text the keyboard in the frame it is set, for a button elsewhere that sends the person back to writing. `.button_size` sets the attach and send buttons' size and `.round_buttons` makes them circles.
 

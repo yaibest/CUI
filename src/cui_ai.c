@@ -951,7 +951,8 @@ static void cui__composer_editor(cui_ctx *ui, const cui__cmp_ids *ids, cui__cmp_
         ui->nodes[ui->last_node].radius = CUI_CORNERS(mic_r < 4 ? 4 : mic_r);
     }
     bool can = o->busy || !empty;
-    if (cui__composer_send(ui, st, ids->sid, can, o->busy, o)) *result |= o->busy ? CUI_COMPOSER_STOP : CUI_COMPOSER_SEND;
+    bool stops = o->busy && !(o->send_while_busy && !empty);   /* a follow-up's text turns it back into send */
+    if (cui__composer_send(ui, st, ids->sid, can, stops, o)) *result |= stops ? CUI_COMPOSER_STOP : CUI_COMPOSER_SEND;
     cui__close(ui);
 }
 
@@ -1010,10 +1011,12 @@ int cui_chat_composer_ex(cui_ctx *ui, const char *id_str, char *buf, size_t cap,
     bool empty = true;
     for (const char *c = buf; *c; c++) if (*c != ' ' && *c != '\n' && *c != '\t') { empty = false; break; }
     if (ui->focus == ids.fid && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_V)) result |= CUI_COMPOSER_PASTE;   /* the key is not taken */
-    /* Enter sends; Shift+Enter is a new line */
+    /* Enter sends; Shift+Enter is a new line; while busy, with send_while_busy, a follow-up (Cmd/Ctrl+Enter: the other way) */
     if (ui->focus == ids.fid && cui_key_pressed(ui, CUI_KEY_ENTER) && !(ui->mods & (CUI_MOD_SHIFT | CUI_MOD_CTRL | CUI_MOD_SUPER))) {
         ui->kpressed[CUI_KEY_ENTER] = 0;
-        if (!empty && !o->busy) result |= CUI_COMPOSER_SEND;
+        if (!empty && (!o->busy || o->send_while_busy)) result |= CUI_COMPOSER_SEND;
+    } else if (ui->focus == ids.fid && o->busy && o->send_while_busy && !empty && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_ENTER)) {
+        result |= CUI_COMPOSER_SEND | CUI_COMPOSER_ALT;
     }
     cui__tween(ui, &st->focus, ui->focus == ids.fid ? 1.0f : 0.0f, CUI__T_FOCUS);
     int box = cui__node_new(ui, ids.id);

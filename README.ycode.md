@@ -44,6 +44,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_canvas_opts.unclipped`: a canvas painting past its own box | the conversation's open tool runs: one guide line through the gaps between their rows |
 | `cui_app_clipboard_image`, `cui_app_clipboard_files`, `CUI_COMPOSER_PASTE` | pictures and files pasted into the composer become the message's attachments |
 | `cui_composer_opts.button_size`, `.round_buttons` | the composer's attach and send buttons small and round |
+| `cui_composer_opts.send_while_busy`, `CUI_COMPOSER_ALT` | follow-ups while the agent works: queued or steered into its turn |
 | `cui_popover_opts.motion`: a menu popover with motion although the menu look is instant | the composer's pickers (agent, mode, model, level) fade and grow in |
 | a context menu closes on a press on the part it was opened on (fix) | the editor's menu goes when the editor is clicked |
 | `cui_popover_opts.menu`, `.max_height`; the check column only in menus with a tick | the kit's menus from its own buttons; cards that grow past 420 |
