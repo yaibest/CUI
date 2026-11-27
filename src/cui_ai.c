@@ -866,7 +866,13 @@ static void cui__composer_attachments(cui_ctx *ui, const cui_composer_opts *o, i
         ui->nodes[ib].w = CUI_PX(24); ui->nodes[ib].h = CUI_PX(24); ui->nodes[ib].radius = CUI_CORNERS(CUI__R_SMALL);
         ui->nodes[ib].bg = CUI_C(ui, SURFACE); ui->nodes[ib].dir = CUI_STACK; ui->nodes[ib].align = CUI_ALIGN_CENTER; ui->nodes[ib].justify = CUI_JUSTIFY_CENTER;
         cui__open(ui, ib);
-        cui__icon_node(ui, CUI_ICON_FILE_TEXT, 14, CUI_C(ui, TEXT_SECONDARY));
+        cui_texture thumb = o->attachment_images ? o->attachment_images[k] : 0;
+        if (thumb) {
+            cui_image_opts io;
+            memset(&io, 0, sizeof io);
+            io.width = CUI_PX(24); io.height = CUI_PX(24); io.radius = CUI__R_SMALL;
+            cui_image_ex(ui, thumb, &io);
+        } else cui__icon_node(ui, CUI_ICON_FILE_TEXT, 14, CUI_C(ui, TEXT_SECONDARY));
         cui__close(ui);
         int t = cui__text_node(ui, o->attachments[k], -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_xs + 0.5f), CUI_C(ui, FOREGROUND), false);
         ui->nodes[t].line_height = 1.3f; ui->nodes[t].max_w = 160;
@@ -1003,12 +1009,25 @@ int cui_chat_composer_ex(cui_ctx *ui, const char *id_str, char *buf, size_t cap,
     if (!recording && st->was_recording && (ui->focus == ids.cancel || ui->focus == ids.sid)) ui->focus = o->mic ? ids.mic : ids.fid;
     st->was_recording = recording;
     if (o->focus && !recording) ui->focus = ids.fid;
+    if (!recording && (o->caret_end || ui->focus == ids.fid)) {
+        cui_edit_state *e = cui_state(ui, ids.fid, sizeof *e);
+        int len = (int)strlen(buf);
+        if (o->caret_end) { e->cursor = e->anchor = len; e->preferred_x = -1; }
+        if (e->cursor > len) e->cursor = len;
+        if (e->anchor > len) e->anchor = len;
+        /* Up on the first line, Down on the last: the app's history (CUI_COMPOSER_PREV / _NEXT) */
+        if (ui->focus == ids.fid && e->cursor == e->anchor && !(ui->mods & (CUI_MOD_SHIFT | CUI_MOD_CTRL | CUI_MOD_SUPER | CUI_MOD_ALT))) {
+            if (cui_key_pressed(ui, CUI_KEY_UP) && !memchr(buf, '\n', (size_t)e->cursor)) result |= CUI_COMPOSER_PREV;
+            if (cui_key_pressed(ui, CUI_KEY_DOWN) && !strchr(buf + e->cursor, '\n')) result |= CUI_COMPOSER_NEXT;
+        }
+    }
     if (recording && (ui->focus == ids.cancel || ui->focus == ids.sid) && cui_key_pressed(ui, CUI_KEY_ESCAPE)) {
         ui->kpressed[CUI_KEY_ESCAPE] = 0;
         result |= CUI_COMPOSER_CANCEL;
     }
     bool empty = true;
     for (const char *c = buf; *c; c++) if (*c != ' ' && *c != '\n' && *c != '\t') { empty = false; break; }
+    if (ui->focus == ids.fid) result |= CUI_COMPOSER_FOCUSED;
     if (ui->focus == ids.fid && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_V)) result |= CUI_COMPOSER_PASTE;   /* the key is not taken */
     /* Enter sends; Shift+Enter is a new line; while busy, with send_while_busy, a follow-up (Cmd/Ctrl+Enter: the other way) */
     if (ui->focus == ids.fid && cui_key_pressed(ui, CUI_KEY_ENTER) && !(ui->mods & (CUI_MOD_SHIFT | CUI_MOD_CTRL | CUI_MOD_SUPER))) {

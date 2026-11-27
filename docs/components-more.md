@@ -2121,6 +2121,8 @@ The text area grows with its content up to `max_lines`, then scrolls. Enter send
 
 To fit an app's own look, `.bg`, `.border_color` and `.radius` set the box's color, border and corners, and `.flat` drops its shadow. `.tools` is a function the composer calls in its bottom row, after the attach button and the model picker, to build the app's own controls there: an agent menu, a mode switch, a file picker. `.focus` gives the text the keyboard in the frame it is set, for a button elsewhere that sends the person back to writing. `.button_size` sets the attach and send buttons' size and `.round_buttons` makes them circles.
 
+For a shell-like history, the composer returns `CUI_COMPOSER_PREV` when Up is pressed with the caret on the text's first line (and nothing selected), and `CUI_COMPOSER_NEXT` for Down on its last line. Put the earlier or later message in the buffer and pass `.caret_end = true` the next frame so the caret goes to its end. The key still moves the caret as usual, so an app that does nothing with the flags changes nothing. `.attachment_images` gives each attachment chip a thumbnail (a square texture, drawn at 24 points; 0 keeps the file icon). `CUI_COMPOSER_FOCUSED` is set in every frame the text has the keyboard, for the app's own keys there.
+
 Paste in the text sets `CUI_COMPOSER_PASTE` in the result (the clipboard's text goes in as always). An app that takes pictures or files looks at the clipboard then: `cui_app_clipboard_files(NULL)` for files copied in a file manager, else `cui_app_clipboard_image(NULL, 0, &len)` for a picture as PNG bytes. Both return memory you free, or NULL.
 
 ### Suggestions, response actions and the context meter
