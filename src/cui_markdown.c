@@ -620,6 +620,7 @@ int cui__markdown_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text
         r->font = md_font_of(&p->f, sg->style);
         r->size = md_size_of(&p->f, sg->style);
         r->pad_left = sg->lead ? p->f.pad : 0;
+        r->own_paint = false;
         r->node = node_index;
     }
     return k;

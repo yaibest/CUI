@@ -836,9 +836,12 @@ typedef struct cui__text_run {
     float size;
     float pad_left;       /* inline code: the text starts after its tint's padding */
     int node;             /* the node it belongs to, for selecting a whole paragraph */
+    bool own_paint;       /* the node draws the selection over it itself (a code block: cui__code_select) */
 } cui__text_run;
 /* the runs of a markdown inline block (cui_markdown.c); 0 when n is not one */
 int cui__markdown_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap);
+int cui__code_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap);   /* a code block's lines (cui_code.c) */
+void cui__code_select(cui_ctx *ui, cui_node *n, cui_rect band, cui_color c);                    /* the selection's band over one of them */
 
 /* ---- text editing primitives (cui_textedit.c), shared with the code editor ---- */
 #define CUI__UNDO_MAX 48

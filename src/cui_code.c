@@ -347,7 +347,69 @@ typedef struct {
     int hl_from, hl_to;
     float size, lh, gutter, pad;
     cui_color colors[TK_COUNT], gutter_c, hl_c;
+    cui_rect *sel;                /* the selection's bands over its lines this frame (cui__code_select), under the text */
+    int nsel, sel_cap;
+    cui_color sel_c;
 } cui__code_paint;
+
+static void cui__paint_code(cui_ctx *ui, cui_node *n, void *data);
+
+/* tabs count four spaces, as painted */
+static float cui__code_line_w(cui_ctx *ui, float size, const char *s, int len) {
+    float w = 0, tab = cui__text_width(ui, CUI_FONT_MONO, size, "    ", 4, true);
+    int st = 0;
+    for (int k = 0; k <= len; k++) {
+        if (k < len && s[k] != '\t') continue;
+        w += cui__text_width(ui, CUI_FONT_MONO, size, s + st, k - st, true);
+        if (k < len) w += tab;
+        st = k + 1;
+    }
+    return w;
+}
+
+/* a code block's lines as runs of a selectable scope (cui_selectable.c): one a line, empty ones too,
+ * so a selection can start, end and pass in code and copies its lines and indentation */
+int cui__code_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap) {
+    if (n->paint != cui__paint_code) return 0;
+    const cui__code_paint *p = n->paint_data;
+    float x0 = n->rect.x + p->pad + p->gutter, y = n->rect.y + p->pad - 1;
+    int k = 0, i = 0;
+    while (i <= p->len && k < cap) {
+        if (i == p->len && p->len > 0 && p->code[p->len - 1] == '\n') break;   /* no phantom line after a final newline */
+        int e = i;
+        while (e < p->len && p->code[e] != '\n') e++;
+        cui__text_run *r = &out[k++];
+        r->r = (cui_rect){ x0, y, cui__code_line_w(ui, p->size, p->code + i, e - i), p->lh };
+        r->s = p->code + i;
+        r->len = e - i;
+        r->font = CUI_FONT_MONO;
+        r->size = p->size;
+        r->pad_left = 0;
+        r->node = node_index;
+        r->own_paint = true;
+        y += p->lh;
+        if (e >= p->len) break;
+        i = e + 1;
+    }
+    return k;
+}
+
+/* the selection over one of its lines: drawn by the block itself, over its background (the
+ * selectable scope paints before its children, under the block's opaque background) */
+void cui__code_select(cui_ctx *ui, cui_node *n, cui_rect band, cui_color c) {
+    if (n->paint != cui__paint_code) return;
+    cui__code_paint *p = n->paint_data;
+    if (p->nsel == p->sel_cap) {
+        int cap = p->sel_cap ? p->sel_cap * 2 : 16;
+        cui_rect *nb = cui__frame_alloc(ui, sizeof *nb * (size_t)cap);
+        if (!nb) return;
+        if (p->nsel) memcpy(nb, p->sel, sizeof *nb * (size_t)p->nsel);
+        p->sel = nb;
+        p->sel_cap = cap;
+    }
+    p->sel[p->nsel++] = band;
+    p->sel_c = c;
+}
 
 static void cui__paint_code(cui_ctx *ui, cui_node *n, void *data) {
     cui__code_paint *p = data;
@@ -357,6 +419,7 @@ static void cui__paint_code(cui_ctx *ui, cui_node *n, void *data) {
     bool block = false;
     int line = 1, i = 0;
     cui__tok toks[256];
+    for (int k = 0; k < p->nsel; k++) cui_draw_rect(ui, p->sel[k], CUI_CORNERS(2), p->sel_c);
     while (i <= p->len) {
         if (i == p->len && p->len > 0 && p->code[p->len - 1] == '\n') break;   /* no phantom line after a final newline */
         int e = i;

@@ -79,6 +79,7 @@ static void cui__sel_collect(cui_ctx *ui, cui__sel_state *st, int first, int las
     for (int i = first; i < last && i < ui->node_count; i++) {
         const cui_node *n = &ui->nodes[i];
         int m = cui__markdown_runs(ui, n, i, tmp, 512);
+        if (!m) m = cui__code_runs(ui, n, i, tmp, 512);
         for (int k = 0; k < m; k++) cui__sel_add(ui, st, &tmp[k]);
         if (!m && (n->flags & CUI_NF_TEXT) && n->font != CUI_FONT_ICONS && n->text_len > 0) cui__sel_text_node(ui, st, n, i);
     }
@@ -127,11 +128,17 @@ static char *cui__sel_text(cui_ctx *ui, const cui__sel_state *st) {
     size_t cap = 1;
     for (int i = r0; i <= r1; i++) cap += (size_t)st->runs[i].len + 1;
     char *out = cui__frame_alloc(ui, cap), *o = out;
+    float row_top = 0, row_bottom = 0;   /* the band of the row the current node began on */
     for (int i = r0; i <= r1; i++) {
         const cui__text_run *r = &st->runs[i];
-        if (i > r0) {   /* a new line, or a new block, between runs */
+        if (i > r0) {   /* a new line, or a new block, between runs; a cell to the right on the same row, a tab */
             const cui__text_run *p = &st->runs[i - 1];
-            if (r->r.y >= p->r.y + p->r.h * 0.5f || r->node != p->node) *o++ = '\n';
+            if (r->node != p->node && r->r.x >= p->r.x + p->r.w - 0.5f && r->r.y < row_bottom - 0.5f && r->r.y + r->r.h > row_top + 0.5f) *o++ = '\t';
+            else if (r->r.y >= p->r.y + p->r.h * 0.5f || r->node != p->node) *o++ = '\n';
+        }
+        if (i == r0 || r->node != st->runs[i - 1].node) {   /* the row a node starts: a table's next cell is beside it */
+            if (i == r0 || r->r.y >= row_bottom - 0.5f) { row_top = r->r.y; row_bottom = r->r.y + r->r.h; }
+            else if (r->r.y + r->r.h > row_bottom) row_bottom = r->r.y + r->r.h;
         }
         int s = i == r0 ? o0 : 0, e = i == r1 ? o1 : r->len;
         if (e > s) { memcpy(o, r->s + s, (size_t)(e - s)); o += e - s; }
@@ -155,7 +162,11 @@ static void cui__paint_selection(cui_ctx *ui, cui_node *n, void *data) {
         const cui__text_run *r = &st->runs[i];
         int s = i == r0 ? o0 : 0, e = i == r1 ? o1 : r->len;
         float x0 = cui__sel_x(ui, r, s), x1 = i == r1 ? cui__sel_x(ui, r, e) : r->r.x + r->r.w;
-        if (x1 > x0) cui_draw_rect(ui, (cui_rect){ x0, r->r.y, x1 - x0, r->r.h }, CUI_CORNERS(2), p->color);
+        if (r->own_paint && i != r1 && x1 - x0 < 4) x1 = x0 + 4;   /* an empty line of code inside the selection still shows */
+        if (x1 <= x0) continue;
+        cui_rect band = { x0, r->r.y, x1 - x0, r->r.h };
+        if (r->own_paint) cui__code_select(ui, &ui->nodes[r->node], band, p->color);
+        else cui_draw_rect(ui, band, CUI_CORNERS(2), p->color);
     }
 }
 

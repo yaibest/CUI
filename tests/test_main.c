@@ -7976,6 +7976,33 @@ static bool md_find_link(cui_ctx *ui, md_test *m, float y, cui_vec2 *at) {
 static unsigned md_rng = 0x2545F491u;
 static unsigned md_rand(void) { md_rng ^= md_rng << 13; md_rng ^= md_rng >> 17; md_rng ^= md_rng << 5; return md_rng; }
 
+/* Selecting across markdown and copying: a code block's lines and indentation come along, a
+ * table's cells are joined by tabs and its rows by newlines */
+static void build_md_select(cui_ctx *ui, void *u) {
+    (void)u;
+    cui_column(ui, .pad = 20, .width = CUI_PX(500)) {
+        cui_selectable(ui, "sel") {
+            cui_markdown(ui, "doc", "Intro text.\n\n```c\nint x = 1;\n    y();\n```\n\n| Name | Size |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n\nEnd.\n");
+        }
+    }
+}
+static void test_selectable_code_table(void) {
+    printf("selectable: code blocks and tables are selected and copied\n");
+    cui_ctx *ui = new_ctx();
+    run(ui, build_md_select, NULL, 3);
+    g_clip[0] = 0;
+    drag2(ui, build_md_select, NULL, 21, 24, 520, 590, 12);   /* from the first letter past the end */
+    cui_input_key(ui, CUI_KEY_C, true, CUI_MOD_PRIMARY);
+    cui_input_key(ui, CUI_KEY_C, false, CUI_MOD_PRIMARY);
+    run(ui, build_md_select, NULL, 1);
+    CHECK(strstr(g_clip, "Intro text.") != NULL);
+    CHECK(strstr(g_clip, "int x = 1;\n    y();") != NULL);   /* the code's lines, indented */
+    CHECK(strstr(g_clip, "Name\tSize\na\t1\nb\t2") != NULL);   /* the table as tab-separated rows */
+    CHECK(strstr(g_clip, "End.") != NULL);
+    if (!strstr(g_clip, "Name\tSize")) printf("    copied: [%s]\n", g_clip);
+    cui_destroy(ui);
+}
+
 /* cui_markdown_blocks: the top-level blocks' first bytes and places from the latest layout */
 typedef struct { const char *text; int n; cui_markdown_block b[8]; } md_blocks_ctx;
 static void build_md_blocks(cui_ctx *ui, void *u) {
@@ -10614,6 +10641,7 @@ int main(void) {
     test_hex_view();
     test_markdown();
     test_markdown_blocks();
+    test_selectable_code_table();
     test_code_editor();
     test_code_editor_indented_text();
     test_diff();
