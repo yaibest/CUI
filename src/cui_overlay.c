@@ -342,6 +342,7 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
         ui->nodes[i].gap = 8;
     }
     if (o->icon) cui__icon_node(ui, o->icon, 16, o->danger || on_band ? fg : CUI_C(ui, TEXT_SECONDARY));
+    else if (o->icon_paint) cui__paint_leaf(ui, CUI_PX(16), CUI_PX(16), o->icon_paint, o->icon_user, o->icon_user_size);
     float ts = o->text_size > 0 ? o->text_size : ml->text_size > 0 ? ml->text_size : ui->theme.text_body;
     if (o->text_size > 0) ui->nodes[i].h = CUI_PX(CUI_MAX(row_h, roundf(cui__fs(ui, ts)) + 20));
     int t = cui__text_node(ui, label, cui__display_len(label), o->font, cui__fs(ui, ts), fg, false);

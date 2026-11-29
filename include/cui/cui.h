@@ -942,6 +942,11 @@ typedef struct cui_menu_item_opts {
     bool checked;              /* a check mark at the right edge of the item */
     cui_font font;             /* the label's font, default CUI_FONT_BODY: a style menu shows each style in its own */
     float text_size;           /* the label's size in points, default the body size; the item grows to fit it */
+    /* an icon the application paints in the icon's place (16 x 16, no input: the item takes the click), e.g. a
+     * product's mark; user_size > 0 copies the user data for the frame */
+    void (*icon_paint)(cui_ctx *ui, cui_rect rect, void *user);
+    const void *icon_user;
+    size_t icon_user_size;
 } cui_menu_item_opts;
 CUI_API bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *opts);
 CUI_API void cui_menu_separator(cui_ctx *ui);

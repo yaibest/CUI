@@ -1167,6 +1167,19 @@ bool cui_focus_visible(cui_ctx *ui, cui_id id) {
     return id && ui->focus == id && ui->focus_visible;
 }
 
+int cui__paint_leaf(cui_ctx *ui, cui_size w, cui_size h, cui_paint_fn paint, const void *user, size_t user_size) {
+    int i = cui__leaf(ui, 0, w, h);
+    cui__canvas_paint *p = cui__frame_alloc(ui, sizeof *p);
+    p->fn = paint;
+    p->disabled = cui_is_disabled(ui);
+    p->unclipped = false;
+    if (user && user_size) { p->user = cui__frame_alloc(ui, user_size); memcpy(p->user, user, user_size); }
+    else p->user = (void *)user;
+    ui->nodes[i].paint = cui__paint_canvas;
+    ui->nodes[i].paint_data = p;
+    return i;
+}
+
 cui_canvas_result cui_canvas_ex(cui_ctx *ui, const char *id_str, cui_size w, cui_size h, cui_paint_fn paint, const void *user, size_t user_size, const cui_canvas_opts *opts) {
     cui_canvas_result res;
     memset(&res, 0, sizeof res);

@@ -381,6 +381,8 @@ void cui__close(cui_ctx *ui);
 int cui__current(cui_ctx *ui);
 void cui__apply_box(cui_ctx *ui, cui_node *n, const cui_box *b);
 int cui__leaf(cui_ctx *ui, cui_id id, cui_size w, cui_size h);
+/* a leaf the application paints (a canvas without input): a menu item's own icon */
+int cui__paint_leaf(cui_ctx *ui, cui_size w, cui_size h, cui_paint_fn paint, const void *user, size_t user_size);
 /* Width for a component with a default size: `requested` when the caller set
  * one, otherwise `def` points while there is room, shrinking toward the
  * content minimum in a narrower container (never stretched). */
