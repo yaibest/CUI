@@ -590,6 +590,19 @@ int cui__text_hit(cui_ctx *ui, cui_font font, float size, const char *text, int 
 
 static bool cui__is_space(uint32_t c) { return c == ' ' || c == '\t'; }
 
+/* Chinese, Japanese and Korean have no spaces between words: a line may break before and after any of their
+ * characters, but never before closing punctuation (，。、！？：；）」』】》 and the like stay with the character before) */
+static bool cui__is_cjk(uint32_t c) {
+    return (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF)
+        || (c >= 0x20000 && c <= 0x3FFFF);
+}
+static bool cui__no_break_before(uint32_t c) {
+    static const uint32_t closing[] = { 0x3001, 0x3002, 0xFF0C, 0xFF0E, 0xFF01, 0xFF1F, 0xFF1A, 0xFF1B, 0xFF09, 0x300D, 0x300F, 0x3011, 0x300B,
+                                        0x3009, 0xFF5D, 0xFF3D, 0x2019, 0x201D, 0x2026, 0x30FC, 0xFF0D };
+    for (size_t i = 0; i < sizeof closing / sizeof closing[0]; i++) if (c == closing[i]) return true;
+    return c == ',' || c == '.' || c == ')' || c == '!' || c == '?' || c == ':' || c == ';';
+}
+
 static int cui__text_wrap_greedy(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
                                  cui_text_layout_line *lines, int max_lines) {
     font = cui__resolve_font(ui, font);
@@ -602,6 +615,7 @@ static int cui__text_wrap_greedy(cui_ctx *ui, cui_font font, float size, const c
     cui__glyph_iter it;
     cui__iter_init(&it, ui, font, size, text, len, false);
     float base_x = 0;
+    bool prev_cjk = false;      /* the glyph before was a CJK character: a line may break before this one */
 #define CUI__EMIT(s, e, w) do { if (count < max_lines && lines) { lines[count].start = (s); lines[count].end = (e); lines[count].width = (w); } count++; } while (0)
     while (cui__iter_next(&it)) {
         if (it.cp == '\n') {
@@ -613,8 +627,15 @@ static int cui__text_wrap_greedy(cui_ctx *ui, cui_font font, float size, const c
         if (cui__is_space(it.cp)) {
             last_break = it.start;
             width_at_break = it.gx - base_x;
+            prev_cjk = false;
             continue;
         }
+        bool cjk = cui__is_cjk(it.cp);
+        if ((cjk || prev_cjk) && it.start > line_start && !cui__no_break_before(it.cp)) {   /* a break before it, as at a space */
+            last_break = it.start;
+            width_at_break = it.gx - base_x;
+        }
+        prev_cjk = cjk;
         if (right > width + 0.01f && it.start > line_start) {
             if (last_break > line_start) {
                 CUI__EMIT(line_start, last_break, width_at_break);
