@@ -64,3 +64,4 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_code_block_fn` returns false to keep the built-in code block | the preview draws ```mermaid mind maps, other blocks stay CUI's |
 | Menus scroll the items that do not fit (fix) | a long menu (the provider presets, a model list) in a short window: its last items were cut off |
 | Word wrap between CJK characters, closing punctuation kept on its line (fix) | Chinese text in dialogs and descriptions broke only at spaces |
+| `cui_menu_keep_check_column` | the composer's model menu builds only its rows in view: its labels stay in place when the checked one scrolls away |

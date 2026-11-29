@@ -293,6 +293,13 @@ cui_color cui__menu_highlight(cui_ctx *ui) { return ui->theme.menu.highlight.a ?
 
 typedef struct { float hover; } cui__item_state;
 
+void cui_menu_keep_check_column(cui_ctx *ui) {
+    cui__popup_build *b = ui->pb_depth > 0 ? &ui->pb_stack[ui->pb_depth - 1] : NULL;
+    if (!b) return;
+    cui__menu_nav *nav = cui_state(ui, b->id ^ 0x4E4156u, sizeof *nav);
+    nav->checks = true;
+}
+
 bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *o) {
     cui_menu_item_opts d;
     memset(&d, 0, sizeof d);

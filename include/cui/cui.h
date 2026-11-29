@@ -946,6 +946,9 @@ typedef struct cui_menu_item_opts {
 CUI_API bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *opts);
 CUI_API void cui_menu_separator(cui_ctx *ui);
 CUI_API void cui_menu_label(cui_ctx *ui, const char *text);
+/* Called inside a menu: its items keep the check column although none built this frame is checked (a long list that
+ * builds only the rows in view: the checked one scrolled away would otherwise move every label left). */
+CUI_API void cui_menu_keep_check_column(cui_ctx *ui);
 
 /* Tooltip for the previous component. The first hover waits for the delay,
  * measured in elapsed time even when the app sleeps between frames. */
