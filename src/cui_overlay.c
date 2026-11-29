@@ -146,6 +146,16 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     b->disabled_pushed = !p->open;
     if (!p->open) cui_push_disabled(ui, true);
     cui_push_id_int(ui, (int)id);
+    /* the content in a scroll filling the panel: a panel capped (max_h, the room beside its anchor) scrolls what does not
+     * fit instead of cutting it off; one that fits lays out as before */
+    cui_box sb;
+    memset(&sb, 0, sizeof sb);
+    sb.width = CUI_FILL;
+    sb.height = CUI_FILL;
+    sb.gap = gap;
+    cui__scroll_begin_ex(ui, id ^ 0x5C011E5u, &sb, false);
+    ui->nodes[root].gap = 0;
+    b->scroll = true;
     if (menu) {
         cui__menu_nav *nav = cui_state(ui, id ^ 0x4E4156u, sizeof *nav);
         if (p->open && p->opened_frame == ui->frame && !p->at_mouse && !nav->keyboard) nav->highlight = -1;   /* opened: nothing highlighted yet */
@@ -164,6 +174,7 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
 void cui__popup_end(cui_ctx *ui) {
     if (ui->pb_depth <= 0) return;
     cui__popup_build *b = &ui->pb_stack[--ui->pb_depth];
+    if (b->scroll) cui__scroll_end_ex(ui);
     cui_pop_id(ui);
     if (b->disabled_pushed) cui_pop_disabled(ui);
     cui__float_end(ui);

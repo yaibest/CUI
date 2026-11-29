@@ -62,3 +62,4 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_selectable` takes in code blocks and tables (tab-separated) (fix) | the Markdown preview copies code and tables |
 | `cui_markdown_opts.image` (a paragraph that is one picture is the app's) | the Markdown preview shows the pictures beside the file |
 | `cui_code_block_fn` returns false to keep the built-in code block | the preview draws ```mermaid mind maps, other blocks stay CUI's |
+| Popovers and menus scroll what does not fit (fix) | a long menu (the provider presets, a model list) in a short window: its last items were cut off |

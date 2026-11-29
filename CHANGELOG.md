@@ -115,6 +115,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Popovers and menus taller than the room they get (`max_height`, or the space beside their anchor) scroll their content instead of cutting it off; one that fits lays out exactly as before (the component images are byte-identical). See [Popover](docs/components.md#popover).
 - `cui_selectable`: a selection now takes in code blocks (their lines and indentation, the band drawn by the block over its own background) and tables (cells joined by tabs, rows by newlines, so they paste into a spreadsheet); code blocks were skipped and each table cell came on its own line. See [Markdown view](docs/components-more.md#markdown-view).
 - A quick shortcut is no longer lost on a slow frame: when the modifier was let go before the frame was built (Cmd down, the key, Cmd up, all in one batch of events), `cui_shortcut` and every check of a key with its modifiers saw none. A modifier change that comes after a key went down now counts from the next frame, so the frame sees the modifiers the key was pressed with.
 - macOS: the cursor is right again after the pointer comes back into the window. AppKit shows its own cursors outside the view (a window edge's, the window buttons') while CUI still remembered the last one it set, and skipped setting the same one again; the view now sets it again when the pointer comes in (`cursorUpdate:`) and forgets the remembered one.
