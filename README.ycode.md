@@ -66,3 +66,4 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | Word wrap between CJK characters, closing punctuation kept on its line (fix) | Chinese text in dialogs and descriptions broke only at spaces |
 | `cui_menu_keep_check_column` | the composer's model menu builds only its rows in view: its labels stay in place when the checked one scrolls away |
 | `cui_menu_item_opts.icon_paint` | the composer's agent menus show each agent's mark before its name |
+| `cui_diff_opts.notes` (`cui_diff_note`, `CUI_DIFF_ROW_NOTE`) | review notes shown under their lines in the diff tab (F8) |

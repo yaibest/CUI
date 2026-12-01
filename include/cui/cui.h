@@ -2043,6 +2043,9 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
  * Shift+E folds them again, Esc clears the selected change. A click on a
  * change selects it. Only the rows in sight are built. */
 typedef enum cui_diff_mode { CUI_DIFF_SPLIT = 0, CUI_DIFF_INLINE = 1 } cui_diff_mode;
+/* A note shown under a line (a review comment): a row of its own after the line, its first line of text, tinted; the
+ * stretch of unchanged lines around it is not folded away. side 0 the old text, 1 the new one; line 0 based. */
+typedef struct cui_diff_note { int side, line; const char *text; } cui_diff_note;
 typedef struct cui_diff_opts {
     int _;
     cui_diff_mode mode;
@@ -2058,6 +2061,8 @@ typedef struct cui_diff_opts {
     float size;                 /* font size, default 12 */
     const cui_syntax_span *old_spans, *new_spans;   /* the app's own syntax colors for each text, in place of language's */
     int old_span_count, new_span_count;
+    const cui_diff_note *notes;  /* rows under their lines (see cui_diff_note); the view keeps no copy: pass them each frame */
+    int note_count;
 } cui_diff_opts;
 typedef struct cui_diff_result {
     int added, removed;         /* lines */
@@ -2078,7 +2083,8 @@ CUI_API cui_diff_result cui_diff_view_ex(cui_ctx *ui, const char *id, const char
 typedef enum cui_diff_row_kind {
     CUI_DIFF_ROW_SAME = 0, CUI_DIFF_ROW_REMOVED, CUI_DIFF_ROW_ADDED,
     CUI_DIFF_ROW_CHANGED,       /* split: a removed line beside the added line that replaced it */
-    CUI_DIFF_ROW_FOLD           /* hidden unchanged lines, starting at old_line / new_line */
+    CUI_DIFF_ROW_FOLD,          /* hidden unchanged lines, starting at old_line / new_line */
+    CUI_DIFF_ROW_NOTE           /* a note (cui_diff_opts.notes): hidden is its index; no lines, no change */
 } cui_diff_row_kind;
 typedef struct cui_diff_row {
     cui_diff_row_kind kind;

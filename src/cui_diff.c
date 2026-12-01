@@ -680,6 +680,7 @@ typedef struct {
     uint8_t *expanded; int nexpanded;   /* per equal stretch (gap), shown in full */
     bool rows_valid, rows_split, rows_nofold;
     int rows_context;
+    uint32_t rows_notes;             /* the notes' hash the rows were built with */
     int folds, hidden;               /* fold rows and the lines they hide */
 } cui__diff_cache;
 
@@ -715,7 +716,33 @@ static bool cui__dr_push(cui_ctx *ui, cui__diff_cache *c, int kind, int a, int b
     return true;
 }
 
-static void cui__dr_build(cui_ctx *ui, cui__diff_cache *c, bool split, int context, bool nofold) {
+/* a note's row after the row of line a (old) / b (new), for each note on it */
+static bool cui__dr_notes(cui_ctx *ui, cui__diff_cache *c, const cui_diff_note *notes, int nn, int a, int b) {
+    bool ok = true;
+    for (int k = 0; k < nn && ok; k++)
+        if ((notes[k].side == 0 && a >= 0 && notes[k].line == a) || (notes[k].side != 0 && b >= 0 && notes[k].line == b)) {
+            ok = cui__dr_push(ui, c, CUI_DIFF_ROW_NOTE, -1, -1, -1);
+            if (ok) c->rows[c->nrows - 1].hidden = k;
+        }
+    return ok;
+}
+
+static bool cui__dr_note_in(const cui_diff_note *notes, int nn, int a0, int b0, int len) {   /* one on these unchanged lines */
+    for (int k = 0; k < nn; k++)
+        if ((notes[k].side == 0 && notes[k].line >= a0 && notes[k].line < a0 + len) || (notes[k].side != 0 && notes[k].line >= b0 && notes[k].line < b0 + len)) return true;
+    return false;
+}
+
+static uint32_t cui__dr_notes_hash(const cui_diff_note *notes, int nn) {
+    uint32_t h = 2166136261u ^ (uint32_t)nn;
+    for (int k = 0; k < nn; k++) {
+        h = (h ^ (uint32_t)notes[k].side) * 16777619u;
+        h = (h ^ (uint32_t)notes[k].line) * 16777619u;
+    }
+    return h;
+}
+
+static void cui__dr_build(cui_ctx *ui, cui__diff_cache *c, bool split, int context, bool nofold, const cui_diff_note *notes, int nn) {
     const cui__diff *D = &c->D;
     c->nrows = 0;
     c->folds = c->hidden = 0;
@@ -729,7 +756,8 @@ static void cui__dr_build(cui_ctx *ui, cui__diff_cache *c, bool split, int conte
         int len = ea1 - i;
         int keep_top = g > 0 ? context : 0, keep_bot = g < D->nblocks ? context : 0;
         int hide = len - keep_top - keep_bot;
-        bool fold = !nofold && hide >= CUI__DIFF_FOLD_MIN && !(g < c->nexpanded && c->expanded[g]);
+        bool fold = !nofold && hide >= CUI__DIFF_FOLD_MIN && !(g < c->nexpanded && c->expanded[g]) &&
+                    !cui__dr_note_in(notes, nn, i + keep_top, j + keep_top, hide);   /* (a note's line stays in view) */
         for (int t = 0; t < len && ok; t++) {
             if (fold && t == keep_top) {
                 ok = cui__dr_push(ui, c, CUI_DIFF_ROW_FOLD, i + t, j + t, -1);
@@ -737,7 +765,7 @@ static void cui__dr_build(cui_ctx *ui, cui__diff_cache *c, bool split, int conte
                 t += hide - 1;
                 continue;
             }
-            ok = cui__dr_push(ui, c, CUI_DIFF_ROW_SAME, i + t, j + t, -1);
+            ok = cui__dr_push(ui, c, CUI_DIFF_ROW_SAME, i + t, j + t, -1) && cui__dr_notes(ui, c, notes, nn, i + t, j + t);
         }
         i += len; j += len;
         if (g == D->nblocks || !ok) break;
@@ -747,11 +775,12 @@ static void cui__dr_build(cui_ctx *ui, cui__diff_cache *c, bool split, int conte
             int nr = CUI_MAX(B->na, B->nb);
             for (int t = 0; t < nr && ok; t++) {
                 int kind = t < B->na && t < B->nb ? CUI_DIFF_ROW_CHANGED : t < B->na ? CUI_DIFF_ROW_REMOVED : CUI_DIFF_ROW_ADDED;
-                ok = cui__dr_push(ui, c, kind, t < B->na ? B->a0 + t : -1, t < B->nb ? B->b0 + t : -1, g);
+                int a = t < B->na ? B->a0 + t : -1, b = t < B->nb ? B->b0 + t : -1;
+                ok = cui__dr_push(ui, c, kind, a, b, g) && cui__dr_notes(ui, c, notes, nn, a, b);
             }
         } else {
-            for (int t = 0; t < B->na && ok; t++) ok = cui__dr_push(ui, c, CUI_DIFF_ROW_REMOVED, B->a0 + t, -1, g);
-            for (int t = 0; t < B->nb && ok; t++) ok = cui__dr_push(ui, c, CUI_DIFF_ROW_ADDED, -1, B->b0 + t, g);
+            for (int t = 0; t < B->na && ok; t++) ok = cui__dr_push(ui, c, CUI_DIFF_ROW_REMOVED, B->a0 + t, -1, g) && cui__dr_notes(ui, c, notes, nn, B->a0 + t, -1);
+            for (int t = 0; t < B->nb && ok; t++) ok = cui__dr_push(ui, c, CUI_DIFF_ROW_ADDED, -1, B->b0 + t, g) && cui__dr_notes(ui, c, notes, nn, -1, B->b0 + t);
         }
         i += B->na; j += B->nb;
     }
@@ -760,6 +789,7 @@ static void cui__dr_build(cui_ctx *ui, cui__diff_cache *c, bool split, int conte
     c->rows_split = split;
     c->rows_context = context;
     c->rows_nofold = nofold;
+    c->rows_notes = cui__dr_notes_hash(notes, nn);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -788,6 +818,7 @@ typedef struct {
     bool current;
     float hover;
     int hidden;
+    const char *note;                 /* a note row's text (its first line), frame memory */
     cui__diff_side side[2];           /* inline: [0] is the line, side[1].num the new number */
 } cui__diff_rowp;
 
@@ -861,6 +892,19 @@ static void cui__paint_diff_row(cui_ctx *ui, cui_node *n, void *data) {
     float x0 = n->rect.x + hx, y = n->rect.y, h = c->row_h, w = v.w;
     float fh = cui__font_line_height(ui, CUI_FONT_MONO, c->size);
     float ty = y + (h - fh) * 0.5f;
+    if (p->kind == CUI_DIFF_ROW_NOTE) {   /* a note: a tinted band, a mark at the start, its text from the text column on */
+        cui__diff_cols cl;
+        cui__diff_side_cols(c, w, 0, &cl);
+        cui_draw_rect(ui, (cui_rect){ x0, y, w, h }, CUI_CORNERS(0), c->bg);
+        cui_draw_rect(ui, (cui_rect){ x0, y, w, h }, CUI_CORNERS(0), cui_alpha(c->marker, 0.10f));
+        cui_draw_rect(ui, (cui_rect){ x0 + cl.text - 8, y + 3, 2, h - 6 }, CUI_CORNERS(1), c->marker);
+        float ls = c->size * 0.95f;
+        float lfh = cui__font_line_height(ui, CUI_FONT_BODY, ls);
+        cui_push_clip(ui, (cui_rect){ x0, y, w, h });
+        cui__draw_text_line(ui, CUI_FONT_BODY, ls, x0 + cl.text, y + (h - lfh) * 0.5f, c->marker, p->note ? p->note : "", -1, false);
+        cui_pop_clip(ui);
+        return;
+    }
     if (p->kind == CUI_DIFF_ROW_FOLD) {   /* over the line between the sides */
         cui_draw_rect(ui, (cui_rect){ x0, y, w, h }, CUI_CORNERS(0), c->bg);
         cui_draw_rect(ui, (cui_rect){ x0, y, w, h }, CUI_CORNERS(0), c->fold);
@@ -1145,13 +1189,14 @@ static void cui__dvf_rediff(cui__dvf *f, const char *old_text, const char *new_t
 static void cui__dvf_rows(cui__dvf *f) {
     cui__diff_cache *c = f->c;
     cui_scroll_state *ss = f->ss;
-    if (!(!c->rows_valid || c->rows_split != f->split || c->rows_context != f->context || c->rows_nofold != f->nofold)) return;
+    uint32_t nh = cui__dr_notes_hash(f->o->notes, f->o->notes ? f->o->note_count : 0);
+    if (!(!c->rows_valid || c->rows_split != f->split || c->rows_context != f->context || c->rows_nofold != f->nofold || c->rows_notes != nh)) return;
     int top_a = -1, top_b = -1;
     if (c->rows_valid && c->nrows > 0 && !f->res->recomputed) {
         int ti = CUI_CLAMP((int)((ss->y - CUI__DIFF_INSET) / f->row_h), 0, c->nrows - 1);
         top_a = c->rows[ti].a; top_b = c->rows[ti].b;
     }
-    cui__dr_build(f->ui, c, f->split, f->context, f->nofold);
+    cui__dr_build(f->ui, c, f->split, f->context, f->nofold, f->o->notes, f->o->notes ? f->o->note_count : 0);
     if (top_a >= 0 || top_b >= 0) {
         int ti = 0;
         for (; ti < c->nrows; ti++) {
@@ -1323,7 +1368,10 @@ static void cui__dvf_build_row(cui__dvf *f, cui__diff_common *cm, int i) {
     p->current = r->change >= 0 && r->change == s->current;
     p->hidden = r->hidden;
     p->hover = i == f->hover_row ? s->hover : 0;
-    if (r->kind != CUI_DIFF_ROW_FOLD) {
+    if (r->kind == CUI_DIFF_ROW_NOTE) {   /* its first line */
+        const char *t = r->hidden >= 0 && r->hidden < f->o->note_count && f->o->notes[r->hidden].text ? f->o->notes[r->hidden].text : "";
+        p->note = cui__frame_printf(ui, "%.*s", (int)strcspn(t, "\n"), t);
+    } else if (r->kind != CUI_DIFF_ROW_FOLD) {
         if (f->split) {
             if (r->a >= 0) cui__diff_side_fill(ui, f->D, 0, r->a, f->lang, f->spans[0], f->nspans[0], &p->side[0]);
             if (r->b >= 0) cui__diff_side_fill(ui, f->D, 1, r->b, f->lang, f->spans[1], f->nspans[1], &p->side[1]);
@@ -1466,7 +1514,7 @@ static cui_diff_result cui__diff_view_ex_body(cui_ctx *ui, const char *id_str, c
     cui__dvf_pointer(&f);
     if (ui->focus == f.lid) cui__dvf_keys(&f);
     if (f.rebuild) {
-        cui__dr_build(ui, c, f.split, f.context, f.nofold);
+        cui__dr_build(ui, c, f.split, f.context, f.nofold, o->notes, o->notes ? o->note_count : 0);
         f.nrows = c->nrows;
         f.content_h = (float)f.nrows * f.row_h + 2 * CUI__DIFF_INSET;
         f.hover_row = -1;

@@ -8989,6 +8989,13 @@ static void build_diff(cui_ctx *ui, void *u) {
                              .width = d->width > 0 ? CUI_PX(d->width) : CUI_FILL, .height = 300, .language = "c");
     }
 }
+static cui_diff_note test_notes[2] = { { 1, 5, "check this line\nsecond line" }, { 0, 39, "why removed" } };
+static void build_diff_notes(cui_ctx *ui, void *u) {
+    diff_ctx *d = u;
+    cui_column(ui, .pad = 10) {
+        d->r = cui_diff_view(ui, "dvn", d->a, d->b, .mode = d->mode, .height = 300, .notes = test_notes, .note_count = 2);
+    }
+}
 static void diff_key(cui_ctx *ui, diff_ctx *d, cui_key k, int mods) {
     cui_input_key(ui, k, true, mods);
     run(ui, build_diff, d, 1);
@@ -9175,6 +9182,23 @@ static void test_diff(void) {
     /* the same rows in both modes for every unchanged line */
     d.mode = CUI_DIFF_SPLIT;
     run(ui, build_diff, &d, 2);
+    {   /* notes: a row after their line (new line 5, old line 39), the fold that would hide line 5 kept open */
+        cui_ctx *u2 = new_ctx();
+        diff_ctx dn = { va, vb, CUI_DIFF_INLINE, NULL, false, 0, { 0 } };
+        run(u2, build_diff_notes, &dn, 3);
+        static cui_diff_row nrows[128];
+        int nn = cui_diff_view_rows(u2, "dvn", nrows, 0, 128), at5 = -1, at39 = -1, notes_seen = 0;
+        for (int i = 0; i < nn; i++) {
+            if (nrows[i].kind == CUI_DIFF_ROW_NOTE) notes_seen++;
+            if (nrows[i].new_line == 5 && nrows[i].kind == CUI_DIFF_ROW_SAME) at5 = i;
+            if (nrows[i].old_line == 39 && nrows[i].kind == CUI_DIFF_ROW_REMOVED) at39 = i;
+        }
+        CHECK(notes_seen == 2 && at5 >= 0 && at39 >= 0);
+        CHECK(at5 + 1 < nn && nrows[at5 + 1].kind == CUI_DIFF_ROW_NOTE && nrows[at5 + 1].hidden == 0 && nrows[at5 + 1].change == -1);
+        CHECK(at39 + 1 < nn && nrows[at39 + 1].kind == CUI_DIFF_ROW_NOTE && nrows[at39 + 1].hidden == 1);
+        CHECK(dn.r.folds == 2);   /* the first stretch's fold gone (line 5 in it), the other two kept */
+        cui_destroy(u2);
+    }
 
     /* click the first fold row: it opens */
     cui_rect vr = rect_of(ui, cui_make_id(ui, "dv"));
