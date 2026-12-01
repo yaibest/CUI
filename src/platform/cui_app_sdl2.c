@@ -413,5 +413,6 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
 void cui__plat_drag_window(cui_app *app) { (void)app; }
 void cui__plat_titlebar_double_click(cui_app *app) { (void)app; }
 float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
-unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) { (void)app; (void)max_bytes; *len = 0; return NULL; }
+unsigned char *cui__plat_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format) { (void)app; (void)max_bytes; *len = 0; *format = 0; return NULL; }
+unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len) { (void)format; (void)data; (void)n; (void)max_bytes; *len = 0; return NULL; }
 char *cui__plat_clipboard_files(cui_app *app) { (void)app; return NULL; }

@@ -838,9 +838,10 @@ static unsigned char *cui__win32_dib_png(const unsigned char *dib, size_t size, 
     return png;
 }
 
-unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) {
+unsigned char *cui__plat_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format) {
     cui__win32 *w = cui__w(app);
     *len = 0;
+    *format = CUI_CLIP_NONE;
     if (!OpenClipboard(w->hwnd)) return NULL;
     unsigned char *out = NULL;
     UINT png = RegisterClipboardFormatW(L"PNG");
@@ -849,15 +850,21 @@ unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t 
     } else if (png && (h = GetClipboardData(png))) {
         SIZE_T n = GlobalSize(h);
         const void *p = GlobalLock(h);
-        if (p && n && n <= max_bytes && (out = malloc(n))) { memcpy(out, p, n); *len = n; }
+        if (p && n && n <= max_bytes && (out = malloc(n))) { memcpy(out, p, n); *len = n; *format = CUI_CLIP_PNG; }
         if (p) GlobalUnlock(h);
-    } else if ((h = GetClipboardData(CF_DIB))) {
+    } else if ((h = GetClipboardData(CF_DIB))) {   /* the bitmap as it is: made PNG by cui__plat_image_png */
         SIZE_T n = GlobalSize(h);
         const unsigned char *p = GlobalLock(h);
-        if (p) { out = cui__win32_dib_png(p, n, max_bytes, len); GlobalUnlock(h); }
+        if (p && n && n <= max_bytes && (out = malloc(n))) { memcpy(out, p, n); *len = n; *format = CUI_CLIP_DIB; }
+        if (p) GlobalUnlock(h);
     }
     CloseClipboard();
     return out;
+}
+
+unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len) {
+    *len = 0;
+    return format == CUI_CLIP_DIB ? cui__win32_dib_png(data, n, max_bytes, len) : NULL;
 }
 
 char *cui__plat_clipboard_files(cui_app *app) {

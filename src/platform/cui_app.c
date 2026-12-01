@@ -416,11 +416,43 @@ bool cui_app_open_url(const char *url) { return url && *url && cui__plat_open_ur
 
 #define CUI__CLIP_IMAGE_MAX ((size_t)20 << 20)   /* the default ceiling for a clipboard picture */
 
-unsigned char *cui_app_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) {
+unsigned char *cui_app_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format) {
     app = cui__app_or_current(app);
     if (len) *len = 0;
-    if (!app || !len) return NULL;
-    return cui__plat_clipboard_image(app, max_bytes ? max_bytes : CUI__CLIP_IMAGE_MAX, len);
+    if (format) *format = CUI_CLIP_NONE;
+    if (!app || !len || !format) return NULL;
+    /* (a TIFF or a bitmap is bigger than its PNG: read up to four times the ceiling, the PNG checked after) */
+    size_t cap = max_bytes ? max_bytes : CUI__CLIP_IMAGE_MAX;
+    return cui__plat_clipboard_image_raw(app, cap > SIZE_MAX / 4 ? cap : cap * 4, len, format);
+}
+
+unsigned char *cui_clipboard_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len) {
+    if (len) *len = 0;
+    if (!data || !n || !len) return NULL;
+    size_t cap = max_bytes ? max_bytes : CUI__CLIP_IMAGE_MAX;
+    if (format == CUI_CLIP_PNG) {
+        if (n > cap) return NULL;
+        unsigned char *out = malloc(n);
+        if (out) { memcpy(out, data, n); *len = n; }
+        return out;
+    }
+    return format == CUI_CLIP_TIFF || format == CUI_CLIP_DIB ? cui__plat_image_png(format, data, n, cap, len) : NULL;
+}
+
+unsigned char *cui_app_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) {
+    int format = 0;
+    size_t n = 0;
+    if (len) *len = 0;
+    unsigned char *raw = cui_app_clipboard_image_raw(app, max_bytes, &n, &format);
+    if (!raw) return NULL;
+    if (format == CUI_CLIP_PNG) {
+        if (n > (max_bytes ? max_bytes : CUI__CLIP_IMAGE_MAX)) { free(raw); return NULL; }
+        *len = n;
+        return raw;
+    }
+    unsigned char *png = cui_clipboard_image_png(format, raw, n, max_bytes, len);
+    free(raw);
+    return png;
 }
 
 char *cui_app_clipboard_files(cui_app *app) {

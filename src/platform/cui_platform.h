@@ -61,7 +61,8 @@ double cui__plat_now(void);
 int cui__plat_system_dark(void);                      /* -1 unknown, 0 light, 1 dark */
 bool cui__plat_file_dialog(cui_app *app, const cui_file_dialog_opts *o, char *out, size_t cap);
 bool cui__plat_open_url(const char *url);
-unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len);   /* NULL none */
+unsigned char *cui__plat_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format);   /* NULL none */
+unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len);   /* TIFF, DIB: any thread */
 char *cui__plat_clipboard_files(cui_app *app);                                           /* "path\n"..., NULL none */
 unsigned char *cui__png_encode(const void *rgba, int w, int h, int stride, size_t *len);  /* cui_render_sw.c */
 

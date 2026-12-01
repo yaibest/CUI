@@ -187,6 +187,13 @@ CUI_API bool cui_app_open_url(const char *url);
  * puts their icons there too), or on a backend that cannot read pictures (SDL2, GLFW). macOS reads
  * PNG or TIFF, Windows the "PNG" format or a bitmap (CF_DIB), X11 image/png. */
 CUI_API unsigned char *cui_app_clipboard_image(cui_app *app, size_t max_bytes, size_t *len);
+/* The same in two halves, so the second can run off the UI thread (a large screenshot's conversion takes a
+ * while): cui_app_clipboard_image_raw reads the clipboard's bytes as they are (UI thread only: the clipboard
+ * belongs to it), *format set to one of CUI_CLIP_*; cui_clipboard_image_png makes them PNG (any thread: it
+ * touches no window) within max_bytes (0: 20 MB), NULL when it cannot. */
+enum { CUI_CLIP_NONE = 0, CUI_CLIP_PNG, CUI_CLIP_TIFF, CUI_CLIP_DIB };
+CUI_API unsigned char *cui_app_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format);
+CUI_API unsigned char *cui_clipboard_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len);
 /* The files on the clipboard (copied in a file manager) as UTF-8 paths, each ended by '\n', in
  * memory the caller frees; NULL when there are none. macOS reads file URLs, Windows CF_HDROP,
  * X11 text/uri-list (file:// ones). */

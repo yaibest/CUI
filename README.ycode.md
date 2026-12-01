@@ -43,6 +43,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | macOS: the view never lets AppKit move the window (`mouseDownCanMoveWindow` NO) (fix) | a press on a top bar button that moves a little no longer drags (and unzooms) the window |
 | `cui_canvas_opts.unclipped`: a canvas painting past its own box | the conversation's open tool runs: one guide line through the gaps between their rows |
 | `cui_app_clipboard_image`, `cui_app_clipboard_files`, `CUI_COMPOSER_PASTE` | pictures and files pasted into the composer become the message's attachments |
+| `cui_app_clipboard_image_raw`, `cui_clipboard_image_png`, `CUI_CLIP_*` | the same picture in two halves: the clipboard's bytes as they are (UI thread), made PNG on any thread (macOS TIFF, Windows CF_DIB), so a big screenshot's conversion leaves the UI thread (ycode U19) |
 | `cui_composer_opts.button_size`, `.round_buttons` | the composer's attach and send buttons small and round |
 | `cui_composer_opts.send_while_busy`, `CUI_COMPOSER_ALT` | follow-ups while the agent works: queued or steered into its turn |
 | `CUI_COMPOSER_PREV` / `_NEXT`, `cui_composer_opts.caret_end` | Up and Down in the composer go through the thread's earlier messages |

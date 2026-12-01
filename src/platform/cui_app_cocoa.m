@@ -574,18 +574,31 @@ static NSArray *cui__mac_clip_file_urls(void) {
     return [[NSPasteboard generalPasteboard] readObjectsForClasses:@[ [NSURL class] ] options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
 }
 
-unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) {
+unsigned char *cui__plat_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format) {
     (void)app;
     *len = 0;
     @autoreleasepool {
         if (cui__mac_clip_file_urls().count) return NULL;   /* files (Finder puts their icons beside them) */
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
         NSData *d = [pb dataForType:NSPasteboardTypePNG];
-        if (!d) {   /* a TIFF (screenshots, Preview): made PNG */
-            NSData *tiff = [pb dataForType:NSPasteboardTypeTIFF];
-            NSBitmapImageRep *rep = tiff ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
-            d = rep ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
-        }
+        *format = CUI_CLIP_PNG;
+        if (!d) { d = [pb dataForType:NSPasteboardTypeTIFF]; *format = CUI_CLIP_TIFF; }   /* screenshots, Preview */
+        if (!d.length || d.length > max_bytes) { *format = CUI_CLIP_NONE; return NULL; }
+        unsigned char *out = malloc(d.length);
+        if (!out) { *format = CUI_CLIP_NONE; return NULL; }
+        memcpy(out, d.bytes, d.length);
+        *len = d.length;
+        return out;
+    }
+}
+
+unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len) {
+    *len = 0;
+    if (format != CUI_CLIP_TIFF) return NULL;
+    @autoreleasepool {   /* (NSBitmapImageRep works off the main thread: no window, no view) */
+        NSData *tiff = [NSData dataWithBytesNoCopy:(void *)data length:n freeWhenDone:NO];
+        NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:tiff];
+        NSData *d = rep ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
         if (!d.length || d.length > max_bytes) return NULL;
         unsigned char *out = malloc(d.length);
         if (!out) return NULL;

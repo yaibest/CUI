@@ -1168,13 +1168,22 @@ static unsigned char *cui__x11_clip_target(cui_app *app, const char *target, siz
     return NULL;
 }
 
-unsigned char *cui__plat_clipboard_image(cui_app *app, size_t max_bytes, size_t *len) {
+unsigned char *cui__plat_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format) {
     size_t n = 0;
+    *format = CUI_CLIP_NONE;
     char *files = (char *)cui__x11_clip_target(app, "text/uri-list", 1 << 20, &n);
     bool has_files = files && strstr(files, "file://");
     free(files);
     if (has_files) { *len = 0; return NULL; }
-    return cui__x11_clip_target(app, "image/png", max_bytes, len);
+    unsigned char *out = cui__x11_clip_target(app, "image/png", max_bytes, len);
+    if (out) *format = CUI_CLIP_PNG;
+    return out;
+}
+
+unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len) {
+    (void)format; (void)data; (void)n; (void)max_bytes;
+    *len = 0;
+    return NULL;
 }
 
 static int cui__x11_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
