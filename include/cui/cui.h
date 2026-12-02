@@ -1873,6 +1873,10 @@ typedef bool (*cui_code_block_fn)(cui_ctx *ui, void *user, const char *lang, con
  * allowed) is built by the app in place of its alt text, at most max_w wide. src and alt are frame
  * memory, not NUL ended. Return false to draw the alt text as before (a source the app does not show). */
 typedef bool (*cui_md_image_fn)(cui_ctx *ui, void *user, const char *src, int src_len, const char *alt, int alt_len, float max_w);
+/* A picture among words (a badge, an icon in a sentence): the app's texture for src and its size in points, or false to
+ * keep the alt text. It is fitted to the line's height (its shape kept) and the line's width, and wraps as a word. */
+typedef struct cui_md_picture { cui_texture tex; float w, h; } cui_md_picture;
+typedef bool (*cui_md_inline_image_fn)(cui_ctx *ui, void *user, const char *src, int src_len, cui_md_picture *out);
 
 typedef struct cui_markdown_opts {
     int _;
@@ -1887,8 +1891,10 @@ typedef struct cui_markdown_opts {
     void *code_spans_user;
     cui_code_block_fn code_block;   /* builds each fenced code block itself, in place of cui_code_block (code_spans is not asked then) */
     void *code_block_user;
-    cui_md_image_fn image;          /* builds each picture that stands alone in its paragraph (images inside text keep their alt text) */
+    cui_md_image_fn image;          /* builds each picture that stands alone in its paragraph */
     void *image_user;
+    cui_md_inline_image_fn inline_image;   /* a picture inside a line of text, drawn in the line (none: its alt text) */
+    void *inline_image_user;
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
     const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL; frame memory */

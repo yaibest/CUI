@@ -57,9 +57,9 @@ static bool md_has(md_line L, char c) { return L.len > 0 && memchr(L.s, c, (size
 /* Inline parsing                                                           */
 /* ------------------------------------------------------------------------ */
 
-enum { MS_STRONG = 1, MS_EM = 2, MS_STRIKE = 4, MS_CODE = 8, MS_BREAK = 16 };
-typedef struct { const char *p; int len; uint8_t style; int link; } md_run;
-typedef struct { const char *url; int len; bool www, pending, autolink; } md_link;
+enum { MS_STRONG = 1, MS_EM = 2, MS_STRIKE = 4, MS_CODE = 8, MS_BREAK = 16, MS_IMAGE = 32 };   /* MS_IMAGE: an app's picture, p its source */
+typedef struct { const char *p; int len; uint8_t style; int link; float iw, ih; cui_texture tex; } md_run;   /* iw, ih, tex: MS_IMAGE's */
+typedef struct { const char *url; int len; bool www, pending, autolink, image; } md_link;
 typedef struct { md_run *runs; int nruns; md_link *links; int nlinks; } md_inline;
 
 enum { TK_TXT, TK_DELIM, TK_CODE, TK_BR, TK_LOPEN, TK_LCLOSE, TK_AUTO };
@@ -275,7 +275,7 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail) {
             bool pending = tail && st < 0;
             if (ob >= 0 && nl < link_cap && (st == 1 || pending)) {
                 md_link *L = &links[nl];
-                L->url = url; L->len = ulen; L->pending = st != 1;
+                L->url = url; L->len = ulen; L->pending = st != 1; L->image = T.t[ob].image;
                 T.t[ob].link = nl;
                 md_tok *t = md_add(&T, TK_LCLOSE, s + i, 0);
                 if (t) t->link = nl;
@@ -432,7 +432,7 @@ typedef struct {
     float pad;                   /* inline code: padding inside its tint */
 } md_font;
 
-typedef struct { const char *p; int len; float x, w; int line, run, link; uint8_t style, lead; } md_seg;
+typedef struct { const char *p; int len; float x, w; int line, run, link; uint8_t style, lead; float ih; cui_texture tex; } md_seg;
 typedef struct { md_seg *seg; int n, cap; int lines; float widest; } md_lay;
 
 static cui_font md_font_of(const md_font *f, int style) { return (style & MS_CODE) ? f->mono : (style & MS_STRONG) ? f->bold : f->reg; }
@@ -440,6 +440,7 @@ static float md_size_of(const md_font *f, int style) { return (style & MS_CODE) 
 static bool md_space_char(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
 static float md_piece_w(cui_ctx *ui, const md_font *f, const md_run *R, int b, int e) {
+    if (R->style & MS_IMAGE) return R->iw;
     float w = cui__text_width(ui, md_font_of(f, R->style), md_size_of(f, R->style), R->p + b, e - b, false);
     if (R->style & MS_CODE) { if (b == 0) w += f->pad; if (e == R->len) w += f->pad; }
     return w;
@@ -471,6 +472,14 @@ static void md_seg_add(cui_ctx *ui, md_lay *L, const md_inline *in, int run, con
     md_seg *s = &L->seg[L->n++];
     s->p = p; s->len = len; s->x = x; s->w = w; s->line = L->lines; s->run = run; s->link = R->link;
     s->style = R->style; s->lead = (R->style & MS_CODE) && p == R->p;
+    s->ih = R->ih; s->tex = R->tex;
+}
+
+/* the end of the word that starts at b in R: a picture is one word */
+static int md_word_end(const md_run *R, int b) {
+    if (R->style & MS_IMAGE) return R->len;
+    while (b < R->len && !md_space_char(R->p[b])) b++;
+    return b;
 }
 
 static void md_finish_line(md_lay *L, int *first, float x, float W, int align) {
@@ -493,7 +502,7 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
         const md_run *R = &in->runs[ri];
         if (R->style & MS_BREAK) { md_finish_line(L, &first, x, W, align); x = 0; sp_run = -1; ri++; bi = 0; continue; }
         if (bi >= R->len) { ri++; bi = 0; continue; }
-        if (md_space_char(R->p[bi])) {
+        if (!(R->style & MS_IMAGE) && md_space_char(R->p[bi])) {
             if (sp_run < 0) { sp_run = ri; sp_p = R->p + bi; }
             while (bi < R->len && md_space_char(R->p[bi])) bi++;
             continue;
@@ -502,8 +511,7 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
         for (int rj = ri, bj = bi; rj < in->nruns; rj++, bj = 0) {
             const md_run *Q = &in->runs[rj];
             if (Q->style & MS_BREAK) break;
-            int e = bj;
-            while (e < Q->len && !md_space_char(Q->p[e])) e++;
+            int e = md_word_end(Q, bj);
             if (e > bj) ww += md_piece_w(ui, f, Q, bj, e);
             if (e < Q->len) break;
         }
@@ -519,10 +527,9 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
         while (ri < in->nruns) {
             const md_run *Q = &in->runs[ri];
             if (Q->style & MS_BREAK) break;
-            int e = bi;
-            while (e < Q->len && !md_space_char(Q->p[e])) e++;
+            int e = md_word_end(Q, bi);
             if (e > bi) {
-                if (!split) {
+                if (!split || (Q->style & MS_IMAGE)) {   /* (a picture is never cut) */
                     float pw = md_piece_w(ui, f, Q, bi, e);
                     md_seg_add(ui, L, in, ri, Q->p + bi, e - bi, x, pw);
                     x += pw;
@@ -585,6 +592,10 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
         float top = n->rect.y + (float)s->line * f->lh;
         float base = top + (f->lh - fh) * 0.5f + asc;
         float x = n->rect.x + s->x;
+        if (s->style & MS_IMAGE) {   /* the app's picture, centered in its line */
+            cui_draw_image(ui, s->tex, (cui_rect){ x, top + (f->lh - s->ih) * 0.5f, s->w, s->ih }, (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(0), cui__rgba(255, 255, 255, 255));
+            continue;
+        }
         cui_font font = md_font_of(f, s->style);
         float size = md_size_of(f, s->style);
         cui_color col = s->link >= 0 ? p->link_c : p->fg;
@@ -613,6 +624,7 @@ int cui__markdown_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text
     int k = 0;
     for (int i = 0; i < p->n && k < cap; i++) {
         const md_seg *sg = &p->seg[i];
+        if (sg->style & MS_IMAGE) continue;   /* a picture: no text to select */
         cui__text_run *r = &out[k++];
         r->r = (cui_rect){ n->rect.x + sg->x, n->rect.y + (float)sg->line * p->f.lh, sg->w, p->f.lh };
         r->s = sg->p;
@@ -707,6 +719,8 @@ typedef struct {
     void *code_block_user;
     cui_md_image_fn image;
     void *image_user;
+    cui_md_inline_image_fn inline_image;
+    void *inline_image_user;
 } md_ctx;
 
 /* a paragraph that is one image: "![alt](src)", "![alt](<src> "title")", or that in a link
@@ -781,8 +795,45 @@ static float md_gap_before(md_ctx *c, const md_box *b, int prev, int kind, int l
 static cui_id md_link_id(md_ctx *c, int seq) { return cui__hash(&seq, sizeof seq, c->id ^ 0x3D11Au); }
 
 /* Builds a laid out inline block: one painted node, a hit box per link piece. */
+/* The pictures among the words: each image link the app gives a texture becomes one MS_IMAGE run in place of its alt
+ * text, fitted to the line's height (its shape kept) and to W; the others stay as they are. in itself is not changed. */
+static const md_inline *md_pictures(md_ctx *c, const md_inline *in, const md_font *f, float W, md_inline *out) {
+    cui_ctx *ui = c->ui;
+    bool any = false;
+    for (int k = 0; k < in->nlinks && !any; k++) any = in->links[k].image && !in->links[k].pending;
+    if (!any) return in;
+    md_run *runs = cui__frame_alloc(ui, sizeof(md_run) * (size_t)(in->nruns + 1));
+    signed char *got = cui__frame_alloc(ui, (size_t)in->nlinks + 1);   /* 0 not asked, 1 a picture, -1 declined */
+    cui_md_picture *pic = cui__frame_alloc(ui, sizeof(cui_md_picture) * (size_t)(in->nlinks + 1));
+    if (!runs || !got || !pic) return in;
+    int nr = 0, pic_link = -1;   /* the link of the picture just placed: its alt text's other runs dropped */
+    float maxh = CUI_MAX(1.0f, f->lh - 2), maxw = CUI_MAX(1.0f, W);
+    for (int k = 0; k < in->nruns; k++) {
+        const md_run *R = &in->runs[k];
+        int li = R->link;
+        const md_link *lk = li >= 0 ? &in->links[li] : NULL;
+        if (!lk || !lk->image || lk->pending) { runs[nr++] = *R; pic_link = -1; continue; }
+        if (!got[li]) got[li] = c->inline_image(ui, c->inline_image_user, lk->url, lk->len, &pic[li]) && pic[li].tex && pic[li].w > 0 && pic[li].h > 0 ? 1 : -1;
+        if (got[li] < 0) { runs[nr++] = *R; pic_link = -1; continue; }
+        if (pic_link == li) continue;   /* the rest of its alt text */
+        pic_link = li;
+        float w = pic[li].w, h = pic[li].h;
+        if (h > maxh) { w *= maxh / h; h = maxh; }
+        if (w > maxw) { h *= maxw / w; w = maxw; }
+        md_run *o = &runs[nr++];
+        memset(o, 0, sizeof *o);
+        o->p = lk->url; o->len = lk->len > 0 ? lk->len : 1; o->style = MS_IMAGE; o->link = -1;   /* (a picture, not a link) */
+        o->iw = w; o->ih = h; o->tex = pic[li].tex;
+    }
+    *out = *in;
+    out->runs = runs; out->nruns = nr;
+    return out;
+}
+
 static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cui_color fg, int align, float W) {
     cui_ctx *ui = c->ui;
+    md_inline with_pics;
+    if (c->inline_image && in->nlinks > 0) in = md_pictures(c, in, f, CUI_MAX(W, 24.0f), &with_pics);
     md_lay L;
     md_layout(ui, in, f, CUI_MAX(W, 24.0f), align, &L);
     int base = c->link_seq;
@@ -1420,6 +1471,7 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     c.code_spans = o->code_spans; c.code_spans_user = o->code_spans_user;
     c.code_block = o->code_block; c.code_block_user = o->code_block_user;
     c.image = o->image; c.image_user = o->image_user;
+    c.inline_image = o->inline_image; c.inline_image_user = o->inline_image_user;
     c.body = o->size > 0 ? o->size : ui->theme.text_body;
     c.u = c.body / 13.0f;
     c.content_end = len;

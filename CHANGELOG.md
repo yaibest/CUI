@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_markdown_opts.inline_image` (`cui_md_picture`): an app gives the texture of a picture inside a line of text (a badge, an icon in a sentence); it is drawn in the line, fitted to its height and width, and wraps as a word; declined, the alt text shows as before. See [Markdown view](docs/components-more.md#markdown-view).
 - `cui_diff_opts.notes` / `.note_count` (`cui_diff_note`): review notes as rows under their lines in the diff viewer, the unchanged lines around them kept unfolded; `CUI_DIFF_ROW_NOTE` in `cui_diff_view_rows`. See [Diff viewer](docs/components-more.md#diff-viewer).
 - `cui_menu_item_opts.icon_paint` / `.icon_user` / `.icon_user_size`: an icon the application paints in the item's icon place (16 x 16, no input of its own), for marks that are not CUI icons (an agent's logo in a menu of agents).
 - `cui_menu_keep_check_column(ui)`: inside a menu, its items keep the check column although none built in this frame is checked, for a long menu that builds only the rows in view (the checked one scrolled away moved every label left).
