@@ -231,6 +231,30 @@ void cui__draw_glyph_quad(cui_ctx *ui, float x0, float y0, float x1, float y1,
     ix[0] = base; ix[1] = base + 1; ix[2] = base + 2; ix[3] = base; ix[4] = base + 2; ix[5] = base + 3;
 }
 
+/* The atlas grew in the middle of a frame: the glyph quads already emitted
+ * this frame hold uvs for the old size, so they would sample the wrong place
+ * (every piece of text drawn so far garbled for one frame). Commands are
+ * appended in order and own disjoint vertex ranges; only the font atlas's
+ * (texture 0) text vertices are scaled. */
+void cui__draw_scale_atlas_uv(cui_ctx *ui, float su, float sv) {
+    cui_draw_list *dl = &ui->dl;
+    for (int k = 0; k < dl->cmd_count; k++) {
+        cui_draw_cmd *c = &dl->cmd[k];
+        if (c->texture != 0 || c->index_count == 0) continue;
+        uint32_t lo = UINT32_MAX, hi = 0;
+        for (uint32_t i = c->index_offset; i < c->index_offset + c->index_count; i++) {
+            uint32_t vi = dl->idx[i];
+            if (vi < lo) lo = vi;
+            if (vi > hi) hi = vi;
+        }
+        for (uint32_t vi = lo; vi <= hi && vi < (uint32_t)dl->vtx_count; vi++) {
+            cui_vertex *v = &dl->vtx[vi];
+            if (v->mode != (float)CUI_SHADE_TEXT) continue;
+            v->u *= su; v->v *= sv;
+        }
+    }
+}
+
 /* ---- paths (pixel space after transform) ---- */
 
 static void cui__solid_vertex(cui_vertex *v, float x, float y, cui_color c) {

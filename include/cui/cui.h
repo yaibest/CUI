@@ -5372,6 +5372,11 @@ CUI_API void cui_state_on_free(cui_ctx *ui, cui_id id, void (*fn)(cui_ctx *ui, v
  * frames while moving. Reduced motion makes them snap. */
 CUI_API float cui_animate(cui_ctx *ui, cui_id id, float target);                 /* smooth, no overshoot */
 CUI_API float cui_animate_spring(cui_ctx *ui, cui_id id, float target, float duration, float bounce);
+/* Moves to target over duration seconds on the standard ease (cubic-bezier 0.4, 0, 0.2, 1): it
+ * starts gently and slows into place, so a large change (a pane maximized) moves through the
+ * whole duration instead of jumping most of the way in its first frames as a spring does. A new
+ * target starts a new run from where the value is. */
+CUI_API float cui_animate_ease(cui_ctx *ui, cui_id id, float target, float duration);
 
 /* ------------------------------------------------------------------------ */
 /* Draw data (consumed by renderers)                                        */

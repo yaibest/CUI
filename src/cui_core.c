@@ -997,6 +997,35 @@ float cui_animate_spring(cui_ctx *ui, cui_id id, float target, float duration, f
     return cui__spring(ui, &st->s, target, duration, bounce);
 }
 
+/* y on cubic-bezier(0.4, 0, 0.2, 1) at x: the curve's t for x by bisection (x grows with t) */
+static float cui__ease_standard(float x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    float lo = 0, hi = 1, t = x;
+    for (int i = 0; i < 24; i++) {
+        t = (lo + hi) * 0.5f;
+        float u = 1 - t, bx = 3 * u * u * t * 0.4f + 3 * u * t * t * 0.2f + t * t * t;
+        if (bx < x) lo = t; else hi = t;
+    }
+    float u = 1 - t;
+    return 3 * u * t * t + t * t * t;   /* y1 = 0, y2 = 1 */
+}
+
+typedef struct { float from, to, t, x; bool init; } cui__ease_state;
+
+float cui_animate_ease(cui_ctx *ui, cui_id id, float target, float duration) {
+    cui__ease_state *st = cui_state(ui, id ^ 0xEA5Eu, sizeof *st);
+    if (!st->init) { st->from = st->to = st->x = target; st->t = 1; st->init = true; }
+    if (target != st->to) { st->from = st->x; st->to = target; st->t = 0; }
+    float motion = ui->theme.motion;
+    if (motion <= 0.0f || ui->frame <= 1 || duration <= 0) st->t = 1;
+    else if (st->t < 1) st->t = CUI_MIN(1.0f, st->t + ui->step / (duration * motion));
+    st->x = st->from + (st->to - st->from) * cui__ease_standard(st->t);
+    if (st->t < 1) ui->animating = true;
+    else st->x = st->to;
+    return st->x;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Frame                                                                    */
 /* ------------------------------------------------------------------------ */

@@ -6,6 +6,8 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_animate_ease(ui, id, target, duration)`: a value moves to its target over a set time on the standard ease (cubic-bezier 0.4, 0, 0.2, 1), starting gently and slowing into place; for large layout changes, where a spring covers most of the way in its first two frames and reads as a jump. Reduced motion snaps it.
+
 - `cui_markdown_opts.inline_image` (`cui_md_picture`): an app gives the texture of a picture inside a line of text (a badge, an icon in a sentence); it is drawn in the line, fitted to its height and width, and wraps as a word; declined, the alt text shows as before. See [Markdown view](docs/components-more.md#markdown-view).
 - `cui_diff_opts.notes` / `.note_count` (`cui_diff_note`): review notes as rows under their lines in the diff viewer, the unchanged lines around them kept unfolded; `CUI_DIFF_ROW_NOTE` in `cui_diff_view_rows`. See [Diff viewer](docs/components-more.md#diff-viewer).
 - `cui_menu_item_opts.icon_paint` / `.icon_user` / `.icon_user_size`: an icon the application paints in the item's icon place (16 x 16, no input of its own), for marks that are not CUI icons (an agent's logo in a menu of agents).
@@ -119,6 +121,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Text drawn earlier in a frame in which the glyph atlas grew no longer comes out garbled for that frame: its quads held texture coordinates for the smaller atlas. The window's text flashed when a view with many new glyphs or sizes appeared (a file opened, a Markdown preview). The quads already emitted are rescaled when the atlas grows, and a run reads the atlas size after each glyph it adds.
 - Word wrap breaks lines between Chinese, Japanese and Korean characters (and between them and other text), not only at spaces, and never puts closing punctuation (，。、！？）…) at the start of a line. A paragraph of CJK text used to break only at its rare spaces, leaving a short line before a long one.
 - Menus (a `cui_menu`, a context menu, a popover with `.menu`) taller than the room they get (`max_height`, or the space beside their anchor) scroll their items instead of cutting them off; one that fits lays out exactly as before (the component images are byte-identical). A popover of other content keeps its height for its own layout: a list in it that fills the room and scrolls itself. See [Popover](docs/components.md#popover).
 - `cui_selectable`: a selection now takes in code blocks (their lines and indentation, the band drawn by the block over its own background) and tables (cells joined by tabs, rows by newlines, so they paste into a spreadsheet); code blocks were skipped and each table cell came on its own line. See [Markdown view](docs/components-more.md#markdown-view).

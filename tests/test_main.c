@@ -10415,6 +10415,38 @@ static void test_atlas_shrink(void) {
     cui_destroy(ui);
 }
 
+/* ---- glyph atlas: grown in the middle of a frame, the text drawn before it stays right ---- */
+static void test_atlas_grow_midframe(void) {
+    printf("glyph atlas: grown in the middle of a frame, the text drawn before it is unchanged\n");
+    at_inner = cui_sw_iface(g_sw);
+    cui_renderer_iface r = at_inner;
+    r.texture_create = at_create;
+    cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = r });
+    cui_set_viewport(ui, 900, 3200, 2);
+    cui_set_reduced_motion(ui, true);
+    at_ctx c = { false };
+    run(ui, build_at, &c, 2);
+    int w0 = at_w;
+    /* one frame: the first line from the atlas as it is, then the sizes that make it grow; the
+     * quads made before the growth were for the smaller atlas and sampled the wrong place (the
+     * whole window's text garbled for that frame, a flash). It must equal the next frame, drawn
+     * with the atlas grown from the start. */
+    c.many = true;
+    run(ui, build_at, &c, 1);
+    CHECK(at_w > w0);
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    size_t n = (size_t)dd->width_px * dd->height_px * 4;
+    unsigned char *grown = malloc(n), *next = malloc(n);
+    cui_sw_render(g_sw, dd, grown, dd->width_px, dd->height_px, dd->width_px * 4, CUI_SW_RGBA);
+    run(ui, build_at, &c, 1);
+    dd = cui_get_draw_data(ui);
+    CHECK((size_t)dd->width_px * dd->height_px * 4 == n);
+    cui_sw_render(g_sw, dd, next, dd->width_px, dd->height_px, dd->width_px * 4, CUI_SW_RGBA);
+    CHECK(!memcmp(grown, next, n));
+    free(grown); free(next);
+    cui_destroy(ui);
+}
+
 /* ---- glyph atlas: a glyph wider than the atlas grows it, a huge one is skipped ---- */
 typedef struct { float dash, first; } wide_ctx;
 static void build_wide(cui_ctx *ui, void *u) {
@@ -10713,6 +10745,7 @@ int main(void) {
     test_terminal();
     test_emoji();
     test_atlas_shrink();
+    test_atlas_grow_midframe();
     test_atlas_wide_glyph();
     test_sw_incremental();
     test_sw_texture_edges();
