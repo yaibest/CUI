@@ -854,12 +854,24 @@ static void cui__composer_attachments(cui_ctx *ui, const cui_composer_opts *o, i
     ui->nodes[row].pad[1] = ui->nodes[row].pad[3] = 2; ui->nodes[row].pad[2] = 4;
     cui__open(ui, row);
     for (int k = 0; k < o->attachment_count; k++) {
-        int chip = cui__node_new(ui, 0);
+        cui_id cid = 0;
+        float hv = 0;
+        if (o->opened) {   /* the chip itself opens it (the x inside stays its own) */
+            cid = cui__hash(&k, sizeof k, cui_make_id(ui, "#chip"));
+            cui_interact ci = cui__interact(ui, cid, CUI_IF_FOCUSABLE);
+            if (ci.clicked || ci.keyboard_activate) { *result |= CUI_COMPOSER_OPEN; *o->opened = k; }
+            if (ci.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+            if (ci.hovered && o->attachment_tips && o->attachment_tips[k]) cui_tooltip_rect(ui, o->attachment_tips[k], cui__prev_rect(ui, cid));
+            hv = cui__hover_fade(ui, cid, ci.hovered, CUI__T_HIGHLIGHT);
+        }
+        int chip = cui__node_new(ui, cid);
+        if (cid) cui__mark_interactive(ui, chip, CUI_IF_FOCUSABLE);
         cui_node *cn = &ui->nodes[chip];
         cn->dir = CUI_ROW; cn->align = CUI_ALIGN_CENTER; cn->gap = 6;
         cn->pad[0] = cn->pad[2] = 4; cn->pad[3] = 6; cn->pad[1] = 4;
         cn->radius = CUI_CORNERS(CUI__R_ITEM(ui));
         cn->bg = ui->mode == CUI_THEME_DARK ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, FOREGROUND), 0.08f) : CUI_C(ui, SURFACE_MUTED);
+        if (hv > 0) cn->bg = cui_mix(cn->bg, CUI_C(ui, HOVER), hv);
         cn->border = 1; cn->border_color = CUI_C(ui, BORDER_SUBTLE);
         cui__open(ui, chip);
         int ib = cui__node_new(ui, 0);
@@ -872,7 +884,7 @@ static void cui__composer_attachments(cui_ctx *ui, const cui_composer_opts *o, i
             memset(&io, 0, sizeof io);
             io.width = CUI_PX(24); io.height = CUI_PX(24); io.radius = CUI__R_SMALL;
             cui_image_ex(ui, thumb, &io);
-        } else cui__icon_node(ui, CUI_ICON_FILE_TEXT, 14, CUI_C(ui, TEXT_SECONDARY));
+        } else cui__icon_node(ui, o->attachment_icons && o->attachment_icons[k] ? o->attachment_icons[k] : CUI_ICON_FILE_TEXT, 14, CUI_C(ui, TEXT_SECONDARY));
         cui__close(ui);
         int t = cui__text_node(ui, o->attachments[k], -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_xs + 0.5f), CUI_C(ui, FOREGROUND), false);
         ui->nodes[t].line_height = 1.3f; ui->nodes[t].max_w = 160;
@@ -928,7 +940,8 @@ static void cui__composer_editor(cui_ctx *ui, const cui__cmp_ids *ids, cui__cmp_
     io.placeholder = o->placeholder ? o->placeholder : "Ask anything";
     io.height = input_h;
     io.width = CUI_FILL;
-    cui__text_field(ui, ids->fid, buf, cap, &io, true, 1, NULL);
+    io.atoms = o->atoms; io.atom_count = o->atom_count;
+    if (cui__text_field(ui, ids->fid, buf, cap, &io, true, 1, NULL) & CUI_CHANGED) *result |= CUI_COMPOSER_CHANGED;
     int bar = cui__node_new(ui, 0);
     ui->nodes[bar].dir = CUI_ROW; ui->nodes[bar].align = CUI_ALIGN_CENTER; ui->nodes[bar].gap = 6; ui->nodes[bar].w = CUI_FILL;
     cui__open(ui, bar);
@@ -1009,6 +1022,24 @@ int cui_chat_composer_ex(cui_ctx *ui, const char *id_str, char *buf, size_t cap,
     if (!recording && st->was_recording && (ui->focus == ids.cancel || ui->focus == ids.sid)) ui->focus = o->mic ? ids.mic : ids.fid;
     st->was_recording = recording;
     if (o->focus && !recording) ui->focus = ids.fid;
+    if (!recording && o->insert && *o->insert) {   /* the app's text at the caret (a placeholder), spaced from its neighbours */
+        cui_edit_state *e = cui_state(ui, ids.fid, sizeof *e);
+        int len = (int)strlen(buf), at = e->undo_count == 0 && e->cursor == 0 && !e->had_focus ? len : CUI_MIN(e->cursor, len);
+        if (e->cursor != e->anchor) at = CUI_MIN(CUI_MIN(e->cursor, e->anchor), len);
+        int n = (int)strlen(o->insert);
+        bool before = at > 0 && buf[at - 1] != ' ' && buf[at - 1] != '\n', after = at == len || (buf[at] != ' ' && buf[at] != '\n');
+        if ((size_t)(len + n + 2) < cap) {
+            cui__edit_undo_push(ui, e, buf, 3);
+            int add = n + before + after;
+            memmove(buf + at + add, buf + at, (size_t)(len - at + 1));
+            if (before) buf[at] = ' ';
+            memcpy(buf + at + before, o->insert, (size_t)n);
+            if (after) buf[at + before + n] = ' ';
+            e->cursor = e->anchor = at + before + n + after;
+            e->preferred_x = -1;
+            result |= CUI_COMPOSER_CHANGED;
+        }
+    }
     if (!recording && (o->caret_end || ui->focus == ids.fid)) {
         cui_edit_state *e = cui_state(ui, ids.fid, sizeof *e);
         int len = (int)strlen(buf);

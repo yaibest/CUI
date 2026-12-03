@@ -72,3 +72,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_markdown_opts.inline_image` (`cui_md_picture`) | pictures among words in the Markdown preview (badges, icons in a sentence; F10) |
 | `cui_animate_ease` (a set time on the standard ease) | maximizing and restoring the C panel and the terminal moved most of the way in two frames and read as a hitch |
 | text drawn before the glyph atlas grew in the same frame stays right (fix) | opening a file or the Markdown preview made the whole window flash once |
+| `cui_selectable_where` (where the selection is, and whether it is still being dragged) | the chat's "Quote" floats under the selected text |
+| `cui_selectable_lines` / `cui_selectable_bands`; the selection shown over boxes with a background (fix); `cui_table_opts.passive` (markdown tables) | the chat's code blocks, tables and bubbles are selected and copied with the text around them, a drag can start in them |
+| `cui_composer_opts.opened`, `CUI_COMPOSER_OPEN` (a chip clicked) | a click on a pasted picture's chip shows it |
+| `cui_input_opts.atoms`, `cui_composer_opts.atoms` / `.insert` / `.attachment_icons` / `.attachment_tips`, `CUI_COMPOSER_CHANGED` | a pasted picture's "[Image 1]" in the message, one piece; quotes as chips over the text |

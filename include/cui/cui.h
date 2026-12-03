@@ -775,6 +775,10 @@ typedef struct cui_input_opts {
     bool bare;                 /* the text, placeholder, caret and selection alone: no box, border, padding,
                                 * focus ring, label, hint or error, for a field inside a box of the app's own
                                 * (a search bar with toggles in it); `height` sets a single line's too */
+    const char *const *atoms;  /* strings that edit as one piece wherever they are in the text (an attachment's
+                                * "[Image 1]"): Backspace and Delete take all of one, the caret steps over it,
+                                * a selection that cuts one takes it whole */
+    int atom_count;
 } cui_input_opts;
 
 /* Single line text field. Returns CUI_CHANGED / CUI_SUBMITTED (Enter) flags. */
@@ -1198,6 +1202,8 @@ typedef struct cui_table_opts {
     bool striped;
     bool compact;              /* rows at least 36 points tall instead of 44 */
     bool selectable;           /* rows take keyboard focus and show the hand cursor (pass the chosen row's state to `cui_table_row`) */
+    bool passive;              /* rows take no pointer input (still lit under it; cui_table_row never reports a click): a
+                                * table inside a cui_selectable, where a press on it starts a selection */
 } cui_table_opts;
 CUI_API bool cui_table_begin_ex(cui_ctx *ui, const char *id, const cui_table_column *columns, int column_count, const cui_table_opts *opts);
 /* Begin a row. Returns true when the row is clicked. */
@@ -1940,6 +1946,21 @@ CUI_API void cui_selectable_begin(cui_ctx *ui, const char *id, const cui_selecta
 CUI_API void cui_selectable_end(cui_ctx *ui);
 /* The selected text (frame memory), or NULL when nothing is selected. */
 CUI_API const char *cui_selectable_text(cui_ctx *ui, const char *id);
+/* Where the selection is, in window coordinates as of the latest layout: the band of its first
+ * line and of its last (the last one ends where the selection does). `dragging`: the pointer is
+ * still selecting. For a toolbar under the selection. Returns false when nothing is selected. */
+/* Text an app draws itself (a canvas) taking part in the selectable scope around it: the lines of
+ * the component just built, each placed from its top-left, in one font. A press on the component
+ * starts a selection too (its own press and click still come). Call it right after the component,
+ * every frame; the text is copied. */
+typedef struct cui_selectable_line { float x, y, w, h; const char *text; int len; } cui_selectable_line;
+CUI_API void cui_selectable_lines(cui_ctx *ui, const cui_selectable_line *lines, int count, cui_font font, float size);
+/* In that component's paint callback: the selection's bands over its lines this frame, in the
+ * coordinates the callback draws in, for it to draw under its text (its background would hide the
+ * scope's). Writes up to cap and returns how many; *color is the selection's color. */
+CUI_API int cui_selectable_bands(cui_ctx *ui, cui_id id, cui_rect *out, int cap, cui_color *color);
+typedef struct cui_selection_where { cui_rect first, last; bool dragging; } cui_selection_where;
+CUI_API bool cui_selectable_where(cui_ctx *ui, const char *id, cui_selection_where *out);
 
 /* ---- Code editor ---- */
 
@@ -2723,7 +2744,9 @@ enum { CUI_COMPOSER_SEND = 1, CUI_COMPOSER_STOP = 2, CUI_COMPOSER_ATTACH = 4, CU
        CUI_COMPOSER_PREV = 1024,  /* Up pressed in the text with the caret on its first line (no selection): the app may put an
                                    * earlier message there (shell-like history); set `caret_end` the next frame */
        CUI_COMPOSER_NEXT = 2048,  /* Down pressed with the caret on the text's last line: the next message of that history */
-       CUI_COMPOSER_FOCUSED = 4096   /* the text has the keyboard this frame (for the app's own keys there: a stash on Cmd+S) */ };
+       CUI_COMPOSER_FOCUSED = 4096,  /* the text has the keyboard this frame (for the app's own keys there: a stash on Cmd+S) */
+       CUI_COMPOSER_OPEN = 8192,     /* an attachment's chip was clicked (not its x): *opened is which (to show the picture, the file) */
+       CUI_COMPOSER_CHANGED = 16384  /* the text was edited this frame (typed, deleted, pasted, undone) */ };
 typedef struct cui_composer_opts {
     int _;
     const char *placeholder;
@@ -2734,6 +2757,7 @@ typedef struct cui_composer_opts {
     int attachment_count;      /* number of `attachments` */
     const cui_texture *attachment_images;   /* NULL, or one a chip: a thumbnail (square, drawn at 24) in place of the file icon, 0 none */
     int *removed;              /* set to the index of the attachment whose x was clicked (with `CUI_COMPOSER_REMOVE`) */
+    int *opened;               /* set to the index of the attachment whose chip was clicked (with `CUI_COMPOSER_OPEN`); NULL: chips are not clickable */
     const cui_model *models;   /* models for a picker beside the attach button; `NULL` for no picker */
     int model_count;           /* number of `models` */
     int *model;                /* index of the chosen model, read and written */
@@ -2754,6 +2778,12 @@ typedef struct cui_composer_opts {
     float button_size;         /* the attach and send buttons' size (0: the attach button small, send 32) */
     bool round_buttons;        /* both buttons circles (else their corners follow the composer's) */
     bool caret_end;            /* the caret goes to the end of the text this frame (text the app put there: a recalled message) */
+    const char *const *atoms;  /* strings in the text that edit as one piece (cui_input_opts.atoms): the app's placeholders */
+    int atom_count;
+    const char *insert;        /* put in at the caret this frame (a pasted picture's placeholder), with a space on either side
+                                * where the text has none; at the end when the text was never edited; the caret goes after it */
+    const char *const *attachment_icons;   /* NULL, or one a chip: its icon (a CUI_ICON_*) in place of the file icon, NULL keeps it */
+    const char *const *attachment_tips;    /* NULL, or one a chip: a tooltip over it (the whole of a quote), NULL none */
 } cui_composer_opts;
 CUI_API int cui_chat_composer_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_composer_opts *opts);
 

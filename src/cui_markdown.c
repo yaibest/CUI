@@ -1339,6 +1339,7 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     cui_table_opts to;
     memset(&to, 0, sizeof to);
     to.compact = true;
+    to.passive = true;   /* a press on it selects its text (cui_selectable) */
     cui_table_begin_ex(ui, cui__frame_printf(ui, "table%d", c->table_seq++), cols, ncols, &to);
     for (int r = 1; r <= nrows; r++) {
         cui_table_row(ui, false);

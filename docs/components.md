@@ -215,6 +215,7 @@ You own the buffer; CUI never writes past `cap`. Returns flags: `CUI_CHANGED`, `
 | `autofocus` | Takes the keyboard when the field appears (each time, so a field in a popover opened again gets it again) and when the flag turns on for a field already shown |
 | `read_only`, `disabled`, `size`, `width` | |
 | `bare` | No box of its own: no background, border, padding or focus ring, only the text, placeholder, caret and selection. For a field inside a box you draw, such as a search bar with toggles in it. `height` sets its height |
+| `atoms`, `atom_count` | Strings that edit as one piece wherever they are in the text (a placeholder such as "[Image 1]"): Backspace and Delete take all of one, the caret steps over it, and a selection that cuts one takes it whole |
 
 Editing: click to place the caret, drag or Shift+arrows to select, double click selects a word, triple click selects everything. Ctrl (Option on macOS) with arrows or Backspace moves or deletes by word. Home/End, Ctrl+A, cut, copy, paste, undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y; Cmd on macOS). Esc clears the selection, then leaves the field. Full UTF-8.
 
@@ -680,7 +681,7 @@ cui_table(ui, "orders", cols, 3, .sort = &sort, .selectable = true, .height = CU
 }
 ```
 
-Cells hold any components. Clicking a sortable header updates `sort` (column and direction); you sort your data. With `height` the body scrolls under a fixed header. When the container is narrower than the fixed columns plus 96 points for each flexible one, the table scrolls sideways instead of squeezing cells. Options: `sort`, `height`, `striped`, `compact`, `selectable`.
+Cells hold any components. Clicking a sortable header updates `sort` (column and direction); you sort your data. With `height` the body scrolls under a fixed header. When the container is narrower than the fixed columns plus 96 points for each flexible one, the table scrolls sideways instead of squeezing cells. Options: `sort`, `height`, `striped`, `compact`, `selectable`, `passive` (rows take no pointer input, as a table inside `cui_selectable` needs so a press there selects its text; markdown tables are passive).
 
 Keyboard: Tab reaches sortable headers and selectable rows, with a ring on the focused item. Enter or Space sorts by the focused header. For arrow keys through rows use the [data grid](components-more.md#data-grid-and-filter-bar).
 

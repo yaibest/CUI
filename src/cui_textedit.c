@@ -318,7 +318,45 @@ typedef struct {
     cui__edit_paint measure;             /* font, size and masking, for cui__x_at */
     bool shift, word_mod, line_mod, prim;
     bool moved, edited, vertical;
+    const char *const *atoms; int natoms;   /* cui_input_opts.atoms */
 } cui__edit_frame;
+
+/* ---- atoms: strings that edit as one piece ---- */
+
+/* the atom with pos strictly inside it: its start and end */
+static bool cui__atom_around(const cui__edit_frame *c, int pos, int *a0, int *a1) {
+    for (int k = 0; k < c->natoms; k++) {
+        const char *a = c->atoms[k];
+        int n = a ? (int)strlen(a) : 0;
+        if (n < 2) continue;
+        for (int s = pos - n + 1; s < pos; s++)
+            if (s >= 0 && s + n <= c->len && !memcmp(c->buf + s, a, (size_t)n)) { *a0 = s; *a1 = s + n; return true; }
+    }
+    return false;
+}
+
+/* a range to delete, grown to take whole any atom it cuts */
+static void cui__atoms_grow(const cui__edit_frame *c, int *from, int *to) {
+    int a0, a1;
+    if (!c->natoms) return;
+    if (cui__atom_around(c, *from, &a0, &a1) && a0 < *from) *from = a0;
+    if (cui__atom_around(c, *to, &a0, &a1) && a1 > *to) *to = a1;
+}
+
+/* the caret and the anchor out of any atom: the caret on the side it moved to (the nearer one when it
+ * did not move by a key), the anchor away from the caret */
+static void cui__atoms_snap(cui__edit_frame *c, int was) {
+    cui_edit_state *e = c->e;
+    int a0, a1;
+    if (!c->natoms) return;
+    if (cui__atom_around(c, e->cursor, &a0, &a1)) {
+        bool sel = e->anchor != e->cursor;
+        int to = e->cursor < was ? a0 : e->cursor > was && was >= 0 ? a1 : (e->cursor - a0 <= a1 - e->cursor ? a0 : a1);
+        if (!sel) e->anchor = to;
+        e->cursor = to;
+    }
+    if (e->anchor != e->cursor && cui__atom_around(c, e->anchor, &a0, &a1)) e->anchor = e->anchor < e->cursor ? a0 : a1;
+}
 
 /* the caret goes to `to`; without Shift the selection collapses onto it */
 static void cui__edit_move(cui__edit_frame *c, int to) {
@@ -331,6 +369,7 @@ static void cui__edit_move(cui__edit_frame *c, int to) {
 static void cui__edit_replace_selection(cui__edit_frame *c, const char *text, int n, bool newlines) {
     cui_edit_state *e = c->e;
     int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
+    if (s1 > s0) cui__atoms_grow(c, &s0, &s1);
     cui__delete_range(c->buf, &c->len, s0, s1);
     e->cursor = e->anchor = s0;
     int m = cui__insert(c->buf, &c->len, c->cap, e->cursor, text, n, newlines);
@@ -481,10 +520,11 @@ static void cui__edit_typing(cui__edit_frame *c, cui__edit_result *res) {
     for (int rep = ui->kpressed[CUI_KEY_BACKSPACE]; rep > 0; rep--) {
         s0 = CUI_MIN(e->cursor, e->anchor); s1 = CUI_MAX(e->cursor, e->anchor);
         cui__undo_push_kind(ui, e, buf, s1 > s0 ? 3 : 2);
-        if (s1 > s0) { cui__delete_range(buf, &c->len, s0, s1); e->cursor = e->anchor = s0; }
+        if (s1 > s0) { cui__atoms_grow(c, &s0, &s1); cui__delete_range(buf, &c->len, s0, s1); e->cursor = e->anchor = s0; }
         else if (e->cursor > 0) {
-            int to = c->word_mod ? cui__word_left(buf, e->cursor) : c->line_mod ? 0 : cui__utf8_prev(buf, e->cursor);
-            cui__delete_range(buf, &c->len, to, e->cursor);
+            int to = c->word_mod ? cui__word_left(buf, e->cursor) : c->line_mod ? 0 : cui__utf8_prev(buf, e->cursor), end = e->cursor;
+            cui__atoms_grow(c, &to, &end);
+            cui__delete_range(buf, &c->len, to, end);
             e->cursor = e->anchor = to;
         }
         c->edited = true;
@@ -492,10 +532,12 @@ static void cui__edit_typing(cui__edit_frame *c, cui__edit_result *res) {
     for (int rep = ui->kpressed[CUI_KEY_DELETE]; rep > 0; rep--) {
         s0 = CUI_MIN(e->cursor, e->anchor); s1 = CUI_MAX(e->cursor, e->anchor);
         cui__undo_push_kind(ui, e, buf, s1 > s0 ? 3 : 2);
-        if (s1 > s0) { cui__delete_range(buf, &c->len, s0, s1); e->cursor = e->anchor = s0; }
+        if (s1 > s0) { cui__atoms_grow(c, &s0, &s1); cui__delete_range(buf, &c->len, s0, s1); e->cursor = e->anchor = s0; }
         else if (e->cursor < c->len) {
-            int to = c->word_mod ? cui__word_right(buf, c->len, e->cursor) : cui__utf8_next(buf, c->len, e->cursor);
-            cui__delete_range(buf, &c->len, e->cursor, to);
+            int to = c->word_mod ? cui__word_right(buf, c->len, e->cursor) : cui__utf8_next(buf, c->len, e->cursor), from = e->cursor;
+            cui__atoms_grow(c, &from, &to);
+            cui__delete_range(buf, &c->len, from, to);
+            e->cursor = e->anchor = from;
         }
         c->edited = true;
     }
@@ -554,7 +596,7 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
 /** Report focus loss in the same frame so a second Escape can reach a dialog. */
 static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *e, char *buf, size_t cap,
                                         bool multiline, bool password, bool read_only, cui_rect area,
-                                        cui_font font, float size, float line_h, cui_interact r) {
+                                        cui_font font, float size, float line_h, cui_interact r, const cui_input_opts *o) {
     cui__edit_result res;
     memset(&res, 0, sizeof res);
     int len = (int)strlen(buf);
@@ -578,6 +620,8 @@ static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *
     c.area = area; c.font = font; c.size = size; c.line_h = line_h;
     c.measure.font = font; c.measure.size = size; c.measure.password = password;
     if (multiline) c.nlines = cui__edit_lines(ui, font, size, buf, len, area.w, &c.lines);
+    c.atoms = o ? o->atoms : NULL; c.natoms = o && o->atoms ? o->atom_count : 0;
+    int was_cursor = e->cursor;
 
     cui__edit_pointer(&c, r);
     if (!ui->mdown[0]) e->selecting = false;
@@ -607,6 +651,8 @@ static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *
             res.blurred = true;
         }
     }
+    c.len = (int)strlen(buf);
+    cui__atoms_snap(&c, c.moved && !c.edited ? was_cursor : -1);
     if (c.edited) res.changed = true;
     if (c.edited || c.moved) ui->caret_time = ui->time;
     if (c.edited) e->last_cursor = e->cursor;
@@ -673,7 +719,7 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
     cui_rect area = cui__prev_rect(ui, area_id);
     bool password = o->password && !e->show_password;
     cui__edit_result er = cui__edit_logic(ui, id, e, buf, cap, multiline, password, o->read_only || disabled, area,
-                                          font, size, line_h, rf);
+                                          font, size, line_h, rf, o);
     float wheel = multiline && !disabled && area.h > 0 ? cui__take_vertical_wheel(ui, area_id) : 0;
     if (wheel != 0) {
         /* wheel scrolls the text whether or not the field has focus */

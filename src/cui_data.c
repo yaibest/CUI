@@ -306,7 +306,7 @@ struct cui_table_build {
     int col;              /* next cell index */
     int row_index;
     bool in_row;
-    bool compact, striped, selectable;
+    bool compact, striped, selectable, passive;
     bool scroll;
     struct cui_table_build *prev;
 };
@@ -338,7 +338,7 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
     cui_id id = cui_make_id(ui, id_str);
     struct cui_table_build *t = cui__frame_alloc(ui, sizeof *t);
     t->id = id; t->cols = cols; t->ncols = ncols;
-    t->compact = o->compact; t->striped = o->striped; t->selectable = o->selectable;
+    t->compact = o->compact; t->striped = o->striped; t->selectable = o->selectable; t->passive = o->passive && !o->selectable;
     t->prev = ui->building.table;
     ui->building.table = t;
     cui_push_id(ui, id_str);
@@ -441,7 +441,12 @@ bool cui_table_row(cui_ctx *ui, bool selected) {
     }
     int ri = t->row_index++;
     cui_id rid = cui__hash(&ri, sizeof ri, t->id ^ 0x20Bu);
-    cui_interact r = cui__interact(ui, rid, t->selectable ? CUI_IF_FOCUSABLE : 0);
+    cui_interact r;
+    if (t->passive) {   /* lit by where the pointer is, not hot: the press goes to what is around the table */
+        memset(&r, 0, sizeof r);
+        cui_rect pr = cui__prev_rect(ui, rid);
+        r.hovered = ui->mouse_inside && ui->hot_layer == ui->current_layer && cui__rect_contains(pr, ui->mx, ui->my);
+    } else r = cui__interact(ui, rid, t->selectable ? CUI_IF_FOCUSABLE : 0);
     float hv_v = cui__hover_fade(ui, rid, r.hovered, CUI__T_HIGHLIGHT), *hv = &hv_v;
     int row = cui__node_new(ui, rid);
     cui_node *n = &ui->nodes[row];
@@ -458,7 +463,7 @@ bool cui_table_row(cui_ctx *ui, bool selected) {
         n->paint = cui__paint_table_focus;
         n->flags |= CUI_NF_PAINT_AFTER;
     }
-    cui__mark_interactive(ui, row, t->selectable ? CUI_IF_FOCUSABLE : 0);
+    if (!t->passive) cui__mark_interactive(ui, row, t->selectable ? CUI_IF_FOCUSABLE : 0);
     if (r.hovered && t->selectable) cui__set_cursor(ui, CUI_CURSOR_HAND);
     cui__open(ui, row);
     t->in_row = true;

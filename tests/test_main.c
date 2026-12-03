@@ -922,6 +922,42 @@ static void test_textarea_and_clear(void) {
     cui_destroy(ui);
 }
 
+/* atoms: "[Image 1]" edits as one piece: Backspace and Delete take all of it, the caret steps over it */
+typedef struct { char buf[128]; cui_id id; } atom_ctx;
+static void build_atoms(cui_ctx *ui, void *u) {
+    atom_ctx *a = u;
+    static const char *const atoms[] = { "[Image 1]" };
+    cui_column(ui, .pad = 20) {
+        cui_input(ui, "atoms", a->buf, sizeof a->buf, .width = CUI_PX(300), .atoms = atoms, .atom_count = 1);
+        a->id = cui_last_id(ui);
+    }
+}
+static void test_input_atoms(void) {
+    printf("text input: atoms edit as one piece\n");
+    cui_ctx *ui = new_ctx();
+    atom_ctx a;
+    memset(&a, 0, sizeof a);
+    strcpy(a.buf, "ab [Image 1] cd");
+    run(ui, build_atoms, &a, 2);
+    cui_vec2 c = center(rect_of(ui, a.id));
+    click_at(ui, build_atoms, &a, c.x, c.y);
+    key(ui, build_atoms, &a, CUI_KEY_END, 0);
+    for (int i = 0; i < 3; i++) key(ui, build_atoms, &a, CUI_KEY_LEFT, 0);   /* just after the atom */
+    key(ui, build_atoms, &a, CUI_KEY_BACKSPACE, 0);
+    CHECK(!strcmp(a.buf, "ab  cd"));
+    strcpy(a.buf, "ab [Image 1] cd");
+    run(ui, build_atoms, &a, 1);
+    key(ui, build_atoms, &a, CUI_KEY_END, 0);
+    for (int i = 0; i < 4; i++) key(ui, build_atoms, &a, CUI_KEY_LEFT, 0);   /* the fourth steps over it whole */
+    cui_input_text(ui, "X");
+    run(ui, build_atoms, &a, 1);
+    CHECK(!strcmp(a.buf, "ab X[Image 1] cd"));
+    key(ui, build_atoms, &a, CUI_KEY_DELETE, 0);   /* before it: Delete takes it all */
+    CHECK(!strcmp(a.buf, "ab X cd"));
+    if (strcmp(a.buf, "ab X cd")) printf("    text: [%s]\n", a.buf);
+    cui_destroy(ui);
+}
+
 static cui_rect g_ime_caret;
 static int g_ime_calls;
 static void ime_rect(void *u, cui_rect r) { (void)u; g_ime_caret = r; g_ime_calls++; }
@@ -8003,6 +8039,55 @@ static void test_selectable_code_table(void) {
     cui_destroy(ui);
 }
 
+/* A press inside a markdown table starts a selection (its rows take no pointer); text an app paints
+ * in a canvas joins the selection through cui_selectable_lines and gets its bands to draw */
+typedef struct { int bands; cui_id canvas; } sel_ext_ctx;
+static void sel_ext_paint(cui_ctx *ui, cui_rect r, void *user) {
+    (void)r;
+    sel_ext_ctx *c = *(sel_ext_ctx **)user;
+    cui_rect b[8];
+    cui_color col;
+    int n = cui_selectable_bands(ui, c->canvas, b, 8, &col);
+    if (n > c->bands) c->bands = n;
+}
+static void build_sel_ext(cui_ctx *ui, void *u) {
+    sel_ext_ctx *c = u;
+    cui_column(ui, .pad = 20, .width = CUI_PX(500)) {
+        cui_selectable(ui, "sel", .gap = 10) {
+            cui_markdown(ui, "doc", "| Name | Size |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n");
+            cui_canvas(ui, "paint", CUI_PX(300), CUI_PX(40), sel_ext_paint, &c, sizeof c);
+            c->canvas = cui_last_id(ui);
+            static const cui_selectable_line lines[2] = { { 4, 0, 80, 20, "first line", 10 }, { 4, 20, 90, 20, "second line", 11 } };
+            cui_selectable_lines(ui, lines, 2, CUI_FONT_BODY, 13);
+        }
+    }
+}
+static void test_selectable_table_press_canvas(void) {
+    printf("selectable: a press in a table selects; a canvas's own lines are selected and copied\n");
+    cui_ctx *ui = new_ctx();
+    sel_ext_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_sel_ext, &c, 3);
+    g_clip[0] = 0;
+    drag2(ui, build_sel_ext, &c, 28, 72, 300, 110, 8);   /* from row a's cell, left of its text, into row b */
+    cui_input_key(ui, CUI_KEY_C, true, CUI_MOD_PRIMARY);
+    cui_input_key(ui, CUI_KEY_C, false, CUI_MOD_PRIMARY);
+    run(ui, build_sel_ext, &c, 1);
+    CHECK(strstr(g_clip, "a\t1\nb") != NULL);
+    if (!strstr(g_clip, "a\t1\nb")) printf("    copied: [%s]\n", g_clip);
+    cui_rect cr = cui_get_rect(ui, c.canvas);
+    g_clip[0] = 0;
+    c.bands = 0;
+    drag2(ui, build_sel_ext, &c, cr.x + 5, cr.y + 10, cr.x + 200, cr.y + 30, 8);   /* pressed on the canvas itself */
+    cui_input_key(ui, CUI_KEY_C, true, CUI_MOD_PRIMARY);
+    cui_input_key(ui, CUI_KEY_C, false, CUI_MOD_PRIMARY);
+    run(ui, build_sel_ext, &c, 1);
+    CHECK(!strcmp(g_clip, "first line\nsecond line"));
+    if (strcmp(g_clip, "first line\nsecond line")) printf("    copied: [%s]\n", g_clip);
+    CHECK(c.bands == 2);
+    cui_destroy(ui);
+}
+
 /* cui_markdown_opts.image: a paragraph that is one picture is the app's; pictures inside text are not */
 typedef struct { int calls; char src[4][32], alt[4][32]; } md_image_ctx;
 static bool md_test_image(cui_ctx *ui, void *user, const char *src, int slen, const char *alt, int alen, float max_w) {
@@ -10670,6 +10755,7 @@ int main(void) {
     test_disabled_password_reveal();
     test_empty_field_caret();
     test_textarea_and_clear();
+    test_input_atoms();
     test_textarea_ime_caret();
     test_nested_textarea_wheel();
     test_canvas_wheel();
@@ -10730,6 +10816,7 @@ int main(void) {
     test_markdown_blocks();
     test_markdown_images();
     test_selectable_code_table();
+    test_selectable_table_press_canvas();
     test_code_editor();
     test_code_editor_indented_text();
     test_diff();

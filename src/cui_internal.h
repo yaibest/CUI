@@ -706,6 +706,7 @@ struct cui_ctx {
         void *veil;                /* veils nest: each keeps the one around it */
         struct cui__skel_group *skeleton;   /* skeleton groups nest: each keeps the one around it */
         struct cui__overlay *overlays;      /* cui_paint_overlay this frame, in order (frame memory) */
+        void *selectable;                   /* the selectable scope being built (its paint data); they nest */
     } building;
     cui__text_fx_fn text_fx;       /* set while a node with a text effect paints */
     void *text_fx_data;
@@ -840,6 +841,7 @@ typedef struct cui__text_run {
     float pad_left;       /* inline code: the text starts after its tint's padding */
     int node;             /* the node it belongs to, for selecting a whole paragraph */
     bool own_paint;       /* the node draws the selection over it itself (a code block: cui__code_select) */
+    int ext;              /* lines an app gave for a component (cui_selectable_lines): their entry + 1, else 0 */
 } cui__text_run;
 /* the runs of a markdown inline block (cui_markdown.c); 0 when n is not one */
 int cui__markdown_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap);
