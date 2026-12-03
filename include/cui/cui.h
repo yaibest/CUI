@@ -606,8 +606,8 @@ CUI_API void cui_scroll_jump(cui_ctx *ui, const char *scroll_id, float y);
  * For virtualized lists that build only the rows in view. Call it from the
  * same id scope as the cui_scroll it names. */
 /* user_dy: how far the person moved it (wheel, scroll bar) in its latest frame, negative upward; not what
- * cui_scroll_to, cui_scroll_jump or an anchor did */
-typedef struct cui_scroll_info { float x, y, content_w, content_h, view_w, view_h, user_dy; } cui_scroll_info;
+ * cui_scroll_to, cui_scroll_jump or an anchor did. target_y: where the offset is going (y glides to it) */
+typedef struct cui_scroll_info { float x, y, content_w, content_h, view_w, view_h, user_dy, target_y; } cui_scroll_info;
 CUI_API cui_scroll_info cui_scroll_get(cui_ctx *ui, const char *scroll_id);
 /* Scroll anchoring, for lists whose rows get their real height only when they are built: called
  * inside a scroll area, names a node in it (the id a box with .id returns) that stays where it is
@@ -616,7 +616,9 @@ CUI_API cui_scroll_info cui_scroll_get(cui_ctx *ui, const char *scroll_id);
  * anchor moved in the content, so nothing jumps for a frame. Call it each frame; 0 none. */
 CUI_API void cui_scroll_anchor(cui_ctx *ui, cui_id anchor);
 /* Called inside a scroll area: its offset is the end of the content of this very layout (a chat that
- * follows what comes in), however the content grew or shrank. Instead of an anchor; call it each frame. */
+ * follows what comes in), however the content grew or shrank. Instead of an anchor; call it each frame.
+ * A frame in which the person moved it up (the wheel, the scroll bar) it gives way: their move stands,
+ * and user_dy says so next frame, for the app to stop following. */
 CUI_API void cui_scroll_stick_end(cui_ctx *ui);
 
 /* Resizable split view: two panes with a draggable divider. `ratio` is the

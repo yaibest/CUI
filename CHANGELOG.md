@@ -127,6 +127,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- `cui_scroll_stick_end` gives way in a frame where the person moved the scroll area up (the wheel, the scroll bar): their move stands, where it was taken back to the end, so a chat that follows its end lost the first wheel step. `cui_scroll_info.target_y` says where the offset is going. See [Scrolling](docs/layout.md#scrolling).
 - Tooltips take their colors from the theme tokens (the foreground as the bubble, the background as its text), not a fixed neutral per light/dark mode, so an app's own palette shows through. Each app's theme builder sets them.
 - `cui_selectable`: the selection now shows over text on a box with its own background (a table, a message bubble): the box draws the band over its background, under the text; it was hidden behind it. A press inside a markdown table starts a selection (its rows took the press). See [Markdown view](docs/components-more.md#markdown-view).
 - Text drawn earlier in a frame in which the glyph atlas grew no longer comes out garbled for that frame: its quads held texture coordinates for the smaller atlas. The window's text flashed when a view with many new glyphs or sizes appeared (a file opened, a Markdown preview). The quads already emitted are rescaled when the atlas grows, and a run reads the atlas size after each glyph it adds.

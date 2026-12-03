@@ -958,6 +958,38 @@ static void test_input_atoms(void) {
     cui_destroy(ui);
 }
 
+/* cui_scroll_stick_end gives way to the person: one wheel step up while the content grows takes, and
+ * user_dy says so the frame after (a chat stops following there) */
+typedef struct { int rows; bool stick; cui_scroll_info si; } stick_ctx;
+static void build_stick(cui_ctx *ui, void *u) {
+    stick_ctx *c = u;
+    cui_scroll(ui, .id = "chat", .width = CUI_PX(300), .height = CUI_PX(200)) {
+        if (c->stick) cui_scroll_stick_end(ui);
+        for (int i = 0; i < c->rows; i++) { cui_push_id_int(ui, i); cui_box(ui, .width = CUI_FILL, .height = CUI_PX(30)) {} cui_pop_id(ui); }
+    }
+    c->si = cui_scroll_get(ui, "chat");
+}
+static void test_scroll_stick_gives_way(void) {
+    printf("scroll: sticking to the end gives way to a wheel step up\n");
+    cui_ctx *ui = new_ctx();
+    stick_ctx c = { 20, true, { 0 } };
+    run(ui, build_stick, &c, 3);
+    float end = c.si.content_h - c.si.view_h;
+    CHECK(fabsf(c.si.y - end) < 1);
+    cui_input_mouse_move(ui, 100, 100);
+    run(ui, build_stick, &c, 1);
+    c.rows++;   /* it grows as the step comes */
+    cui_input_scroll(ui, 0, 1);
+    run(ui, build_stick, &c, 1);
+    CHECK(c.si.user_dy < 0);
+    CHECK(c.si.target_y < c.si.content_h - c.si.view_h - 20);   /* the step stands, not undone by the stick */
+    c.stick = false;   /* the app stops following */
+    c.rows++;
+    run(ui, build_stick, &c, 10);
+    CHECK(c.si.y < c.si.content_h - c.si.view_h - 40);   /* it stays where the person put it */
+    cui_destroy(ui);
+}
+
 static cui_rect g_ime_caret;
 static int g_ime_calls;
 static void ime_rect(void *u, cui_rect r) { (void)u; g_ime_caret = r; g_ime_calls++; }
@@ -10756,6 +10788,7 @@ int main(void) {
     test_empty_field_caret();
     test_textarea_and_clear();
     test_input_atoms();
+    test_scroll_stick_gives_way();
     test_textarea_ime_caret();
     test_nested_textarea_wheel();
     test_canvas_wheel();

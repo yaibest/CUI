@@ -729,6 +729,7 @@ static void cui__scroll_keep_anchor(cui_ctx *ui, int i) {
     ss->anchor_want = 0;
     ss->end_want = false;
     float px = ui->scale > 0 ? ui->scale : 1;   /* targets on device pixels, as the offset is (cui__scroll_begin_ex) */
+    if (end && ss->user_dy < 0) end = false;   /* moved up by the person this frame: their move wins (the app stops following) */
     if (end) {
         float max_y = roundf(CUI_MAX(0, n->content_h - n->rect.h) * px) / px, d = max_y - n->scroll_y;
         ss->anchor = 0;

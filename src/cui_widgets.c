@@ -1417,7 +1417,7 @@ void cui_scroll_anchor(cui_ctx *ui, cui_id anchor) {
 
 cui_scroll_info cui_scroll_get(cui_ctx *ui, const char *scroll_id) {
     cui_scroll_state *st = cui_state(ui, cui_make_id(ui, scroll_id), sizeof *st);
-    cui_scroll_info r = { st->x, st->y, st->content_w, st->content_h, st->view_w, st->view_h, st->user_dy };
+    cui_scroll_info r = { st->x, st->y, st->content_w, st->content_h, st->view_w, st->view_h, st->user_dy, st->ty };
     return r;
 }
 

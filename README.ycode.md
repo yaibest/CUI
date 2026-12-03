@@ -78,3 +78,4 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_selectable_lines` / `cui_selectable_bands`; the selection shown over boxes with a background (fix); `cui_table_opts.passive` (markdown tables) | the chat's code blocks, tables and bubbles are selected and copied with the text around them, a drag can start in them |
 | `cui_composer_opts.opened`, `CUI_COMPOSER_OPEN` (a chip clicked) | a click on a pasted picture's chip shows it |
 | `cui_input_opts.atoms`, `cui_composer_opts.atoms` / `.insert` / `.attachment_icons` / `.attachment_tips`, `CUI_COMPOSER_CHANGED` | a pasted picture's "[Image 1]" in the message, one piece; quotes as chips over the text |
+| `cui_scroll_stick_end` gives way to a move up (fix), `cui_scroll_info.target_y` | a chat that follows its reply lets the first wheel step and a trackpad take |

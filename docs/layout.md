@@ -268,7 +268,7 @@ cui_scroll(ui, .id = "chat") {
 }
 ```
 
-`cui_scroll_stick_end(ui)`, called inside instead, puts the offset at the end of the content of that same layout, for a list that follows what comes in. `cui_scroll_jump` is `cui_scroll_to` without the animation. `cui_scroll_get(...).user_dy` is how far the wheel or the scroll bar moved the area in its latest frame (negative upward), and not what the app or an anchor did: stop following the end when it is below 0.
+`cui_scroll_stick_end(ui)`, called inside instead, puts the offset at the end of the content of that same layout, for a list that follows what comes in. `cui_scroll_jump` is `cui_scroll_to` without the animation. `cui_scroll_get(...).user_dy` is how far the wheel or the scroll bar moved the area in its latest frame (negative upward), and not what the app or an anchor did: stop following the end when it is below 0. In that frame the stick gives way, so the person's move stands rather than being taken back to the end; `.target_y` is where the offset is going (it glides there), the place to ask whether they scrolled back down to the end.
 
 ## Split views
 
