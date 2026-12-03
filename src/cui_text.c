@@ -779,19 +779,32 @@ int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int
 }
 
 float cui__text_min_width(cui_ctx *ui, cui_font font, float size, const char *text, int len) {
-    /* widest word */
+    /* the widest piece between two places a line may break: the same places as cui__text_wrap_greedy (spaces, and
+     * around CJK characters except before closing punctuation), or a Chinese paragraph with few spaces would ask for
+     * a whole sentence's width and push its box wider than its parent */
     font = cui__resolve_font(ui, font);
-    float best = 0;
-    int ws = 0;
-    for (int i = 0; i <= len; i++) {
-        if (i == len || text[i] == ' ' || text[i] == '\n' || text[i] == '\t') {
-            if (i > ws) {
-                float w = cui__text_width_raw(ui, font, size, text + ws, i - ws, false);
-                if (w > best) best = w;
-            }
-            ws = i + 1;
+    if (font < 0) return 0;
+    float best = 0, seg_x = 0, right = 0;
+    bool in = false, prev_cjk = false;
+    cui__glyph_iter it;
+    cui__iter_init(&it, ui, font, size, text, len, false);
+    while (cui__iter_next(&it)) {
+        if (it.cp == '\n' || cui__is_space(it.cp)) {
+            if (in && right - seg_x > best) best = right - seg_x;
+            in = false;
+            prev_cjk = false;
+            continue;
         }
+        bool cjk = cui__is_cjk(it.cp);
+        if (in && (cjk || prev_cjk) && !cui__no_break_before(it.cp)) {
+            if (right - seg_x > best) best = right - seg_x;
+            seg_x = it.gx;
+        }
+        if (!in) { seg_x = it.gx; in = true; }
+        prev_cjk = cjk;
+        right = it.gx + it.adv;
     }
+    if (in && right - seg_x > best) best = right - seg_x;
     return best;
 }
 
