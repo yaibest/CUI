@@ -471,6 +471,9 @@ typedef struct cui_popup {
     bool fixed_anchor;         /* cui_popover_anchor: placed by a rectangle, not the part before it */
     bool keep_open;            /* cui_popover_keep_open: stays open when the window loses focus */
     bool motion;               /* cui_popover_opts.motion: a menu with motion although the menu look is instant */
+    bool hover;                /* cui_popover_opts.hover: closes when the pointer leaves its anchor and the card */
+    cui_color border;          /* cui_popover_opts.border (a.a 0: the panel's own) */
+    double out_since;          /* hover: when the pointer left the anchor and the card (0: it is on one of them) */
     cui_vec2 mouse;
     uint64_t opened_frame;
     int z;                     /* stacking order: later opens are on top */

@@ -876,6 +876,11 @@ typedef struct cui_popover_opts {
     bool menu;                 /* a menu: the menu look (cui_theme.menu) and its keys, for menu items opened by the app's own button */
     float max_height;          /* points; 0: 420. Never taller than the room on its side of the anchor */
     bool motion;               /* a menu that opens and closes with motion although the menu look is instant (cui_menu_look.instant) */
+    /* a hover card: open while the pointer is on its anchor (cui_popover_anchor) or on the card, closed a moment after
+     * it leaves both; a press elsewhere does not close it. The app opens it with cui_popover_open when the pointer is on
+     * its anchor. The card's text stays selectable and its buttons work. */
+    bool hover;
+    cui_color border;          /* a.a 0: the panel's own border; otherwise this color (a level's color on a problem) */
 } cui_popover_opts;
 CUI_API bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *opts);
 /* Place popover `id` by a rectangle (window coordinates) instead of the part before it: for a
