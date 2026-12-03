@@ -1501,7 +1501,20 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     cui_rect pr = cui__prev_rect(ui, id);
     if (o->width.kind == CUI_SIZE_FIXED) W = o->width.value;
     else if (cui__has_prev_rect(ui, id) && pr.w > 0) W = pr.w;
-    else { W = CUI_MIN(ui->vw, 640.0f); ui->animating = true; }
+    else {   /* new: the width inside the nearest box around it that was laid out (a chat's column), not a guess, so a reply
+              * that comes in whole is not set on one line first and wrapped a frame later; once more at its own width after */
+        W = CUI_MIN(ui->vw, 640.0f);
+        for (int a = cui__current(ui); a >= 0; a = ui->nodes[a].parent) {
+            const cui_node *an = &ui->nodes[a];
+            if (!an->id || !cui__has_prev_rect(ui, an->id)) continue;
+            cui_rect ar = cui__prev_rect(ui, an->id);
+            float in = ar.w - an->pad[1] - an->pad[3];
+            if (an->max_w > 0 && in > an->max_w) in = an->max_w;
+            if (in > 0) W = in;
+            break;
+        }
+        ui->animating = true;
+    }
     res.height = pr.h;
 
     int root = cui__node_new(ui, id);

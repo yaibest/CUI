@@ -990,6 +990,32 @@ static void test_scroll_stick_gives_way(void) {
     cui_destroy(ui);
 }
 
+/* a markdown view that is new in a column laid out before wraps at the column's width in its first layout
+ * (it was set at a guessed width, then wrapped again a frame later: a chat's new reply jumped) */
+typedef struct { bool md; cui_id id; } md_first_ctx;
+static void build_md_first(cui_ctx *ui, void *u) {
+    md_first_ctx *c = u;
+    cui_column(ui, .id = "col", .width = CUI_PX(260), .pad = 10) {
+        cui_text(ui, "above");
+        if (c->md) { cui_markdown(ui, "md", "A reply that came in whole, long enough to wrap onto more than one line at this width."); c->id = cui_last_id(ui); }
+    }
+}
+static void test_markdown_first_width(void) {
+    printf("markdown: a new view wraps at the width around it at once\n");
+    cui_ctx *ui = new_ctx();
+    md_first_ctx c = { false, 0 };
+    run(ui, build_md_first, &c, 2);
+    c.md = true;
+    run(ui, build_md_first, &c, 1);
+    float first = rect_of(ui, c.id).h;
+    run(ui, build_md_first, &c, 3);
+    float settled = rect_of(ui, c.id).h;
+    CHECK(settled > 30);   /* (it wraps) */
+    CHECK(fabsf(first - settled) < 0.5f);
+    if (fabsf(first - settled) >= 0.5f) printf("    first %.1f settled %.1f\n", first, settled);
+    cui_destroy(ui);
+}
+
 static cui_rect g_ime_caret;
 static int g_ime_calls;
 static void ime_rect(void *u, cui_rect r) { (void)u; g_ime_caret = r; g_ime_calls++; }
@@ -10789,6 +10815,7 @@ int main(void) {
     test_textarea_and_clear();
     test_input_atoms();
     test_scroll_stick_gives_way();
+    test_markdown_first_width();
     test_textarea_ime_caret();
     test_nested_textarea_wheel();
     test_canvas_wheel();

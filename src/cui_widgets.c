@@ -1406,6 +1406,16 @@ void cui_scroll_stick_end(cui_ctx *ui) {
         }
 }
 
+void cui_scroll_hold(cui_ctx *ui, cui_id key, bool on) {
+    for (int i = cui__current(ui); i >= 0; i = ui->nodes[i].parent)
+        if (ui->nodes[i].flags & CUI_NF_SCROLL_Y) {
+            cui_scroll_state *st = cui_state(ui, ui->nodes[i].id, sizeof *st);
+            if (st->hold_key != key) { st->hold_key = key; st->hold_h = 0; }
+            st->hold_want = on;
+            return;
+        }
+}
+
 void cui_scroll_anchor(cui_ctx *ui, cui_id anchor) {
     for (int i = cui__current(ui); i >= 0; i = ui->nodes[i].parent)
         if (ui->nodes[i].flags & CUI_NF_SCROLL_Y) {

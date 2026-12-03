@@ -366,6 +366,9 @@ typedef struct cui_scroll_state {
     bool end_want;              /* cui_scroll_stick_end this frame */
     cui_id anchor;              /* the anchor of the latest layout, and where it was in the content */
     float anchor_y;
+    cui_id hold_key;            /* cui_scroll_hold: whose height is held (another key drops it at once) */
+    bool hold_want;             /* held this frame */
+    float hold_h;               /* the most the content was while held, easing back to its height once not; 0 none */
 } cui_scroll_state;
 
 int cui__node_new(cui_ctx *ui, cui_id id);
