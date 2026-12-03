@@ -869,12 +869,21 @@ static void cui__place(cui_ctx *ui, int i) {
     }
     n->content_w = max_r + n->pad[1] + n->pad[3];
     n->content_h = max_b + n->pad[0] + n->pad[2];
-    if (n->flags & CUI_NF_SCROLL_Y) {   /* cui_scroll_hold: never shorter than it was while held; easing back after */
+    if (n->flags & CUI_NF_SCROLL_Y) {   /* cui_scroll_hold: never shorter than it was while held, for a moment
+                                         * (CUI_HOLD_SECONDS); easing back after, or once not held */
         cui_scroll_state *hs = cui_state(ui, n->id, sizeof(cui_scroll_state));
         float real = n->content_h;
-        if (hs->hold_want) hs->hold_h = CUI_MAX(hs->hold_h, real);
-        else if (hs->hold_h > real + 0.5f) { hs->hold_h = real + (hs->hold_h - real) * expf(-ui->dt / 0.04f); ui->animating = true; }
-        else hs->hold_h = 0;
+        if (real >= hs->hold_h - 0.5f) { hs->hold_h = hs->hold_want ? real : 0; hs->hold_short = 0; }
+        else {
+            if (hs->hold_short <= 0) hs->hold_short = ui->time;
+            /* shorter for longer than a moment (content gone for good, such as a conversation that reopened
+             * taller than it settles): the room goes, as when not held */
+            if (!hs->hold_want || ui->time - hs->hold_short > CUI_HOLD_SECONDS) {
+                hs->hold_h = real + (hs->hold_h - real) * expf(-ui->dt / 0.04f);
+                if (hs->hold_h <= real + 0.5f) { hs->hold_h = hs->hold_want ? real : 0; hs->hold_short = 0; }
+            }
+            ui->animating = true;   /* (the moment runs out without input) */
+        }
         hs->hold_want = false;
         if (hs->hold_h > real) n->content_h = hs->hold_h;
     }

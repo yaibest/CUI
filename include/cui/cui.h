@@ -622,8 +622,9 @@ CUI_API void cui_scroll_anchor(cui_ctx *ui, cui_id anchor);
 CUI_API void cui_scroll_stick_end(cui_ctx *ui);
 /* Called inside a scroll area each frame: while `on`, its content counts as never shorter than the most it
  * was (the room left at its end, empty), so content that shrinks for a moment and grows again (a reply being
- * written: a row folding, a placeholder line going) moves nothing on screen at the followed end. Off, the
- * room eases away in about a tenth of a second. `key` says whose content it is: another key (another
+ * written: a row folding, a placeholder line going) moves nothing on screen at the followed end. Only for a
+ * moment: content that stays shorter for a second loses the room even while on. Off, the room eases away in
+ * about a tenth of a second. `key` says whose content it is: another key (another
  * conversation in the same area) drops the room at once. */
 CUI_API void cui_scroll_hold(cui_ctx *ui, cui_id key, bool on);
 
