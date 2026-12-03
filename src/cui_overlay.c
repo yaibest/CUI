@@ -617,7 +617,9 @@ static void cui__tooltip_render(cui_ctx *ui) {
     float t = cui__clampf(tt->t.x, 0, 1);
     int root = cui__float_begin(ui, 0x7001718u, 0x7FFFFFF0, tt->anchor, CUI_PLACE_TOP, 6);
     cui_node *n = &ui->nodes[root];
-    n->bg = ui->mode == CUI_THEME_DARK ? cui_oklch(0.93f, 0, 0, 1) : cui_oklch(0.20f, 0, 0, 1);
+    /* the inverse of the theme: the foreground token as the bubble, the background token as its text,
+     * so the app's palette (not a fixed neutral per mode) sets the tooltip's colors */
+    n->bg = CUI_C(ui, FOREGROUND);
     n->radius = CUI_CORNERS(CUI__R_ITEM(ui));
     n->pad[0] = n->pad[2] = 5; n->pad[1] = n->pad[3] = 9;
     n->opacity = t;
@@ -626,8 +628,7 @@ static void cui__tooltip_render(cui_ctx *ui) {
     n->ty = (1 - t) * 3 + tt->oy.x;
     n->max_w = 280;
     n->elevation = CUI_ELEVATION_RAISED;
-    bool dark = ui->mode == CUI_THEME_DARK;
-    cui_color fg = dark ? cui_oklch(0.18f, 0, 0, 1) : cui_oklch(0.98f, 0, 0, 1);
+    cui_color fg = CUI_C(ui, BACKGROUND);
     /* "Label  ·  Ctrl B": the shortcut sits beside the label as quiet key caps */
     const char *sep = strstr(tt->text, "  \xc2\xb7  ");
     if (sep) {

@@ -35,6 +35,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_box.scale` | cards that grow in |
 | `cui_popover_anchor` | a popover over a part painted in a canvas |
 | `cui_tooltip_rect` | tooltips over status bar buttons, not the bar's middle |
+| tooltip colors from `CUI_TOKEN_FOREGROUND` / `BACKGROUND` (fix) | the tooltip follows the app's theme, not a fixed neutral per mode |
 | `autofocus` on every appearance and when it turns on (fix) | popovers opened again get the keyboard |
 | a theme switch brings every field (fix) | menus and syntax colors follow light/dark |
 | popups close when the window loses focus; `cui_popover_keep_open` | menus and cards do not stay open behind other windows |

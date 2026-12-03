@@ -125,6 +125,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Tooltips take their colors from the theme tokens (the foreground as the bubble, the background as its text), not a fixed neutral per light/dark mode, so an app's own palette shows through. Each app's theme builder sets them.
 - `cui_selectable`: the selection now shows over text on a box with its own background (a table, a message bubble): the box draws the band over its background, under the text; it was hidden behind it. A press inside a markdown table starts a selection (its rows took the press). See [Markdown view](docs/components-more.md#markdown-view).
 - Text drawn earlier in a frame in which the glyph atlas grew no longer comes out garbled for that frame: its quads held texture coordinates for the smaller atlas. The window's text flashed when a view with many new glyphs or sizes appeared (a file opened, a Markdown preview). The quads already emitted are rescaled when the atlas grows, and a run reads the atlas size after each glyph it adds.
 - Word wrap breaks lines between Chinese, Japanese and Korean characters (and between them and other text), not only at spaces, and never puts closing punctuation (，。、！？）…) at the start of a line. A paragraph of CJK text used to break only at its rare spaces, leaving a short line before a long one.
