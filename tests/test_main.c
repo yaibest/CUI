@@ -990,6 +990,32 @@ static void test_scroll_stick_gives_way(void) {
     cui_destroy(ui);
 }
 
+/* a wrapping text with break_anywhere: a word longer than the column breaks in it, and the box around it stays as
+ * wide as the column (its minimum is a few characters, not the word) */
+typedef struct { bool anywhere; cui_id box; } anywhere_ctx;   /* anywhere: the option, on */
+static void build_anywhere(cui_ctx *ui, void *u) {
+    anywhere_ctx *c = u;
+    cui_scroll(ui, .id = "page", .width = CUI_PX(200), .height = CUI_PX(300)) {   /* as a chat's opened tool row */
+        cui_column(ui, .id = "col", .width = CUI_FILL, .pad_left = 26) {
+            cui_box(ui, .id = "box", .width = CUI_FILL, .pad = 4) {
+                cui_text(ui, "$ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", .width = CUI_FILL,
+                         .break_anywhere = c->anywhere);
+            }
+            c->box = cui_make_id(ui, "box");
+        }
+    }
+}
+static void test_text_break_anywhere(void) {
+    printf("text: break_anywhere keeps a long word inside its column\n");
+    cui_ctx *ui = new_ctx();
+    anywhere_ctx c = { true, 0 };
+    run(ui, build_anywhere, &c, 2);
+    cui_rect r = rect_of(ui, c.box);
+    CHECK(r.x + r.w <= 200.5f);
+    CHECK(r.h > 40);   /* on several lines */
+    cui_destroy(ui);
+}
+
 /* cui_scroll_hold keeps room for content that shrinks for a moment (a reply's rows refolding), but not
  * for long: a conversation that opened taller than it settles while its turn runs shows no empty room */
 static void build_hold(cui_ctx *ui, void *u) {
@@ -1013,7 +1039,7 @@ static void test_scroll_hold_moment(void) {
     run(ui, build_hold, &c, 2);
     CHECK(fabsf(c.si.content_h - 900) < 1);
     c.rows = 10;   /* gone for good: the room goes after the moment, though still held */
-    run(ui, build_hold, &c, 90);
+    run(ui, build_hold, &c, 220);   /* past CUI_HOLD_SECONDS */
     CHECK(c.si.content_h < 301);
     if (c.si.content_h >= 301) printf("    content_h %.1f\n", c.si.content_h);
     cui_destroy(ui);
@@ -10845,6 +10871,7 @@ int main(void) {
     test_input_atoms();
     test_scroll_stick_gives_way();
     test_scroll_hold_moment();
+    test_text_break_anywhere();
     test_markdown_first_width();
     test_textarea_ime_caret();
     test_nested_textarea_wheel();

@@ -266,7 +266,8 @@ enum {
     CUI_NF_LINE_START  = 1 << 16,  /* computed: first child of a wrapped line */
     CUI_NF_KEEP_W      = 1 << 17,  /* never shrinks below its preferred width (its siblings give way) */
     CUI_NF_ADAPTIVE    = 1 << 18,  /* rearranges itself when narrow: min_w is its minimum, not its content */
-    CUI_NF_OVERLAY     = 1 << 19   /* absolute: painted and hit tested after the flow children, over them */
+    CUI_NF_OVERLAY     = 1 << 19,  /* absolute: painted and hit tested after the flow children, over them */
+    CUI_NF_BREAK_ANY   = 1 << 20   /* wrapping text whose words break anywhere: its minimum is a few characters, not its longest word */
     /* bits 20 and up are the hit-only CUI_HIT_* flags: a hit records its node's flags in the same word */
 };
 
@@ -372,9 +373,9 @@ typedef struct cui_scroll_state {
                                  * or once it has been shorter for CUI_HOLD_SECONDS; 0 none */
     double hold_short;          /* when the content got shorter than hold_h, 0 when it is not */
 } cui_scroll_state;
-#define CUI_HOLD_SECONDS 1.0    /* how long cui_scroll_hold keeps room for content that got shorter: a reply's
-                                 * rows refold and its markdown re-wraps within it (0.3 s was too short for a real
-                                 * agent's pace: the followed view went down 9 times in ycode's SCROLLHOLD test) */
+#define CUI_HOLD_SECONDS 3.0    /* how long cui_scroll_hold keeps room for content that got shorter: a reply's
+                                 * rows refold and its markdown re-wraps within it (0.3 s and 1 s were too short for a
+                                 * real agent's pace: the followed view went down in ycode's SCROLLHOLD test) */
 
 int cui__node_new(cui_ctx *ui, cui_id id);
 /* Code, numbers, times and key combinations read left to right even in a right-to-left

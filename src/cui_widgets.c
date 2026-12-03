@@ -72,6 +72,7 @@ void cui_text_ex(cui_ctx *ui, const char *text, const cui_text_opts *o) {
     n->text_align = (uint8_t)o->align;
     n->direction = (uint8_t)o->direction;
     if (o->tabular) n->flags |= CUI_NF_TABULAR;
+    if (o->break_anywhere) n->flags |= CUI_NF_BREAK_ANY;
     if (o->line_height > 0) n->line_height = o->line_height;
     if (o->width.kind != CUI_SIZE_FIT) n->w = o->width;
     if (o->align != CUI_TEXT_LEFT && o->align != CUI_TEXT_START && o->width.kind == CUI_SIZE_FIT) n->self_align = CUI_ALIGN_STRETCH;
