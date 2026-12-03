@@ -78,6 +78,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_selectable_lines` / `cui_selectable_bands`; the selection shown over boxes with a background (fix); `cui_table_opts.passive` (markdown tables) | the chat's code blocks, tables and bubbles are selected and copied with the text around them, a drag can start in them |
 | `cui_composer_opts.opened`, `CUI_COMPOSER_OPEN` (a chip clicked) | a click on a pasted picture's chip shows it |
 | `cui_input_opts.atoms`, `cui_composer_opts.atoms` / `.insert` / `.attachment_icons` / `.attachment_tips`, `CUI_COMPOSER_CHANGED` | a pasted picture's "[Image 1]" in the message, one piece; quotes as chips over the text |
+| `cui_input_opts.atom_color`, `cui_composer_opts.atom_color` | the "@Name"s of roles and agents (and "[Image 1]") marked in the accent in the composer |
 | `cui_scroll_stick_end` gives way to a move up (fix), `cui_scroll_info.target_y` | a chat that follows its reply lets the first wheel step and a trackpad take |
 | `cui_scroll_hold`; a new markdown view wraps at the width around it at once (fix) | a reply being written no longer bobs the followed conversation down and up |
 | `cui_text_opts.break_anywhere` | a command or path with a long unbroken word wraps in its block instead of widening the conversation or the approval card |

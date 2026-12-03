@@ -790,6 +790,8 @@ typedef struct cui_input_opts {
                                 * "[Image 1]"): Backspace and Delete take all of one, the caret steps over it,
                                 * a selection that cuts one takes it whole */
     int atom_count;
+    cui_color atom_color;      /* a.a > 0: each atom drawn in this color on a light tint of it (a mention, a
+                                * placeholder); 0: as the rest of the text */
 } cui_input_opts;
 
 /* Single line text field. Returns CUI_CHANGED / CUI_SUBMITTED (Enter) flags. */
@@ -2796,6 +2798,7 @@ typedef struct cui_composer_opts {
     bool caret_end;            /* the caret goes to the end of the text this frame (text the app put there: a recalled message) */
     const char *const *atoms;  /* strings in the text that edit as one piece (cui_input_opts.atoms): the app's placeholders */
     int atom_count;
+    cui_color atom_color;      /* cui_input_opts.atom_color: the atoms marked in the text */
     const char *insert;        /* put in at the caret this frame (a pasted picture's placeholder), with a space on either side
                                 * where the text has none; at the end when the text was never edited; the caret goes after it */
     const char *const *attachment_icons;   /* NULL, or one a chip: its icon (a CUI_ICON_*) in place of the file icon, NULL keeps it */

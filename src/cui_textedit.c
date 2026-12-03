@@ -22,6 +22,9 @@ typedef struct {
     cui_text_layout_line *lines;
     const char *preedit;          /* the input method's composition, drawn at the caret; NULL when none */
     int preedit_len, preedit_caret;
+    const char *const *atoms;     /* cui_input_opts.atoms, drawn in atom_color when its alpha is above 0 */
+    int natoms;
+    cui_color atom_color;
 } cui__edit_paint;
 
 static int cui__edit_mask(char *out, int cap, int len_cp) {
@@ -62,6 +65,35 @@ static void cui__paint_preedit_line(cui_ctx *ui, const cui__edit_paint *p, float
     cui__draw_text_line(ui, p->font, p->size, x + a + w, y, p->text, line + at, len - at, false);
     float cx = x + a + cui__text_width(ui, p->font, p->size, p->preedit, p->preedit_caret, false);
     cui_draw_rect(ui, (cui_rect){ roundf(cx * ui->scale) / ui->scale - 0.5f, y, 1.5f, fh }, CUI_CORNERS(0.75f), p->caret);
+}
+
+/* the atom that starts at line[i] (its length), 0 none */
+static int cui__atom_at(const cui__edit_paint *p, const char *line, int len, int i) {
+    for (int k = 0; k < p->natoms; k++) {
+        const char *a = p->atoms[k];
+        int n = a ? (int)strlen(a) : 0;
+        if (n && n <= len - i && !memcmp(line + i, a, (size_t)n)) return n;
+    }
+    return 0;
+}
+
+/* One line of the text, its atoms marked (cui_input_opts.atom_color): a light tint of the color behind each, its
+ * text in the color; the rest as the text. An atom the wrap cut in two stays plain. */
+static void cui__draw_edit_line(cui_ctx *ui, const cui__edit_paint *p, float x, float y, float fh, const char *line, int len) {
+    if (!p->natoms || p->atom_color.a == 0 || p->password) { cui__draw_text_line(ui, p->font, p->size, x, y, p->text, line, len, false); return; }
+    int run = 0;
+    for (int i = 0; i < len;) {
+        int al = cui__atom_at(p, line, len, i);
+        if (!al) { i++; continue; }
+        float ax = x + cui__text_width(ui, p->font, p->size, line, i, false);
+        if (i > run) cui__draw_text_line(ui, p->font, p->size, x + cui__text_width(ui, p->font, p->size, line, run, false), y, p->text, line + run, i - run, false);
+        float aw = cui__text_width(ui, p->font, p->size, line + i, al, false);
+        cui_draw_rect(ui, (cui_rect){ ax - 2, y - 1, aw + 4, fh + 2 }, CUI_CORNERS(4), cui_alpha(p->atom_color, 0.14f));
+        cui__draw_text_line(ui, p->font, p->size, ax, y, p->atom_color, line + i, al, false);
+        i += al;
+        run = i;
+    }
+    if (run < len) cui__draw_text_line(ui, p->font, p->size, x + cui__text_width(ui, p->font, p->size, line, run, false), y, p->text, line + run, len - run, false);
 }
 
 static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
@@ -110,7 +142,8 @@ static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
             cui_rect sr = { x + a, r.y + (r.h - fh) * 0.5f - 1, b - a, fh + 2 };
             cui_draw_rect(ui, sr, CUI_CORNERS(3), p->selection);
         }
-        cui__draw_text_line(ui, p->font, p->size, x, y, p->text, shown, shown_len, false);
+        if (p->password) cui__draw_text_line(ui, p->font, p->size, x, y, p->text, shown, shown_len, false);
+        else cui__draw_edit_line(ui, p, x, y, fh, shown, shown_len);
         if (p->focused && s1 == s0) {
             float blink = 0.5f + 0.5f * cosf((float)p->caret_phase * 2.0f * CUI_PI / 1.06f);
             float a = blink > 0.35f ? 1.0f : 0.0f;
@@ -146,7 +179,7 @@ static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
             }
             bool caret_line = p->cursor >= L->start && p->cursor <= L->end && (k == p->line_count - 1 || p->cursor < p->lines[k + 1].start || p->lines[k + 1].start > L->end);
             if (p->preedit && caret_line) { cui__paint_preedit_line(ui, p, r.x, ty, fh, line, ll, p->cursor - L->start); continue; }
-            cui__draw_text_line(ui, p->font, p->size, r.x, ty, p->text, line, ll, false);
+            cui__draw_edit_line(ui, p, r.x, ty, fh, line, ll);
             if (p->focused && s0 == s1 && !p->preedit) {
                 bool here = p->cursor >= L->start && (p->cursor < L->end || (p->cursor == L->end && (k == p->line_count - 1 || p->lines[k + 1].start > L->end)));
                 if (k + 1 < p->line_count && p->cursor == p->lines[k + 1].start && p->cursor == L->end) here = false;
@@ -818,6 +851,11 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
     p->caret = cui__emphasis(ui);
     p->selection = ui->accent == CUI_ACCENT_NEUTRAL ? cui_alpha(cui_oklch(0.6f, 0.13f, 250, 1), 0.28f) : cui_alpha(CUI_C(ui, ACCENT), 0.26f);
     p->line_h = line_h;
+    if (o->atom_color.a && o->atoms && o->atom_count > 0) {   /* (the app's strings, copied: the paint runs after it moved on) */
+        const char **atoms = cui__frame_alloc(ui, sizeof *atoms * (size_t)o->atom_count);
+        for (int k = 0; k < o->atom_count; k++) atoms[k] = o->atoms[k] ? cui__frame_strdup(ui, o->atoms[k], (int)strlen(o->atoms[k])) : NULL;
+        p->atoms = atoms; p->natoms = o->atom_count; p->atom_color = o->atom_color;
+    }
     if (multiline) {
         cui_rect a = area;
         p->line_count = cui__edit_lines(ui, font, size, p->buf, len, a.w > 0 ? a.w : 200, &p->lines);

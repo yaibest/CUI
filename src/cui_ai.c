@@ -940,7 +940,7 @@ static void cui__composer_editor(cui_ctx *ui, const cui__cmp_ids *ids, cui__cmp_
     io.placeholder = o->placeholder ? o->placeholder : "Ask anything";
     io.height = input_h;
     io.width = CUI_FILL;
-    io.atoms = o->atoms; io.atom_count = o->atom_count;
+    io.atoms = o->atoms; io.atom_count = o->atom_count; io.atom_color = o->atom_color;
     if (cui__text_field(ui, ids->fid, buf, cap, &io, true, 1, NULL) & CUI_CHANGED) *result |= CUI_COMPOSER_CHANGED;
     int bar = cui__node_new(ui, 0);
     ui->nodes[bar].dir = CUI_ROW; ui->nodes[bar].align = CUI_ALIGN_CENTER; ui->nodes[bar].gap = 6; ui->nodes[bar].w = CUI_FILL;

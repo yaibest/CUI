@@ -216,6 +216,7 @@ You own the buffer; CUI never writes past `cap`. Returns flags: `CUI_CHANGED`, `
 | `read_only`, `disabled`, `size`, `width` | |
 | `bare` | No box of its own: no background, border, padding or focus ring, only the text, placeholder, caret and selection. For a field inside a box you draw, such as a search bar with toggles in it. `height` sets its height |
 | `atoms`, `atom_count` | Strings that edit as one piece wherever they are in the text (a placeholder such as "[Image 1]"): Backspace and Delete take all of one, the caret steps over it, and a selection that cuts one takes it whole |
+| `atom_color` | Alpha above 0: each atom drawn in this color on a light tint of it (a mention); 0: as the rest of the text. An atom the wrap cuts in two stays plain |
 
 Editing: click to place the caret, drag or Shift+arrows to select, double click selects a word, triple click selects everything. Ctrl (Option on macOS) with arrows or Backspace moves or deletes by word. Home/End, Ctrl+A, cut, copy, paste, undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y; Cmd on macOS). Esc clears the selection, then leaves the field. Full UTF-8.
 
