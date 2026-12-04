@@ -131,6 +131,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Text areas and the chat composer: a text ending in a new line (Shift+Enter at its end) had two empty lines after it, so the field grew a line too tall and the caret sat a line below where the next character goes, until one was typed. It has one.
 - `cui_markdown`: a new view wraps at the width inside the nearest box around it that was laid out, where it took min(window, 640) and wrapped again a frame later (a chat's reply that came in whole was one line for a frame).
 - `cui_scroll_stick_end` gives way in a frame where the person moved the scroll area up (the wheel, the scroll bar): their move stands, where it was taken back to the end, so a chat that follows its end lost the first wheel step. `cui_scroll_info.target_y` says where the offset is going. See [Scrolling](docs/layout.md#scrolling).
 - Tooltips take their colors from the theme tokens (the foreground as the bubble, the background as its text), not a fixed neutral per light/dark mode, so an app's own palette shows through. Each app's theme builder sets them.

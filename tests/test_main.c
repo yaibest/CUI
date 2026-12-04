@@ -1016,6 +1016,28 @@ static void test_text_break_anywhere(void) {
     cui_destroy(ui);
 }
 
+/* a text ending in a new line (Shift+Enter at its end): one empty line for the caret, not two */
+typedef struct { char buf[64]; cui_id box; } newline_ctx;
+static void build_newline(cui_ctx *ui, void *u) {
+    newline_ctx *c = u;
+    cui_column(ui, .width = CUI_PX(300)) { c->box = cui_make_id(ui, "c"); cui_chat_composer(ui, "c", c->buf, sizeof c->buf); }
+}
+static void test_composer_trailing_newline(void) {
+    printf("composer: a trailing new line is one line, not two\n");
+    float h[2];
+    static const char *texts[2] = { "abc\n", "abc\nx" };
+    for (int k = 0; k < 2; k++) {
+        cui_ctx *ui = new_ctx();
+        newline_ctx c;
+        memset(&c, 0, sizeof c);
+        snprintf(c.buf, sizeof c.buf, "%s", texts[k]);
+        run(ui, build_newline, &c, 3);
+        h[k] = rect_of(ui, c.box).h;
+        cui_destroy(ui);
+    }
+    CHECK(h[0] > 0 && fabsf(h[0] - h[1]) < 0.5f);
+}
+
 /* cui_scroll_hold keeps room for content that shrinks for a moment (a reply's rows refolding), but not
  * for long: a conversation that opened taller than it settles while its turn runs shows no empty room */
 static void build_hold(cui_ctx *ui, void *u) {
@@ -10872,6 +10894,7 @@ int main(void) {
     test_scroll_stick_gives_way();
     test_scroll_hold_moment();
     test_text_break_anywhere();
+    test_composer_trailing_newline();
     test_markdown_first_width();
     test_textarea_ime_caret();
     test_nested_textarea_wheel();

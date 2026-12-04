@@ -83,3 +83,4 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_scroll_hold`; a new markdown view wraps at the width around it at once (fix) | a reply being written no longer bobs the followed conversation down and up |
 | `cui_text_opts.break_anywhere` | a command or path with a long unbroken word wraps in its block instead of widening the conversation or the approval card |
 | `cui_scroll_hold` keeps its room for three seconds at most (fix) | a tool row folded by hand, or a running conversation reopened, no longer leaves a screen of empty room until the turn ends |
+| a trailing new line is one empty line in a text area, not two (fix) | Shift+Enter at the end of the composer no longer leaves a blank line above the caret |

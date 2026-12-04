@@ -320,7 +320,9 @@ int cui__edit_lines(cui_ctx *ui, cui_font f, float size, const char *buf, int le
     cui__text_wrap(ui, f, size, buf, len, width, lines, n);
     /* text wrap trims trailing spaces; keep lines contiguous for caret math */
     for (int k = 0; k < n - 1; k++) if (lines[k].end < lines[k + 1].start && buf[lines[k].end] != '\n') lines[k].end = lines[k + 1].start;
-    if (len > 0 && buf[len - 1] == '\n') {
+    /* a text ending in a new line has an empty last line for the caret: the wrap makes it; added only when it did not
+     * (one more made the text area a line too tall, the caret a line below it, until a character was typed) */
+    if (len > 0 && buf[len - 1] == '\n' && !(lines[n - 1].start == len && lines[n - 1].end == len)) {
         lines[n].start = lines[n].end = len; lines[n].width = 0;
         n++;
     }
