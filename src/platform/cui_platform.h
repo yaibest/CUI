@@ -17,6 +17,7 @@ struct cui_app {
     int sw_w, sw_h;
     bool software;
     bool running;
+    bool quit_asked;          /* the application was asked to quit (macOS: Cmd-Q, its menu, the Dock), not its window closed */
     bool in_frame;
     bool presented_once;
     bool force_present;       /* software: the window needs the whole picture again (exposed, resized) */
@@ -77,6 +78,7 @@ void cui__plat_titlebar_double_click(cui_app *app);
 float cui__plat_titlebar_buttons_end(cui_app *app); /* 0 when the window buttons are not over the content */
 void cui__plat_minimize(cui_app *app);
 void cui__plat_restore(cui_app *app);
+void cui__plat_activate(cui_app *app);             /* brought to the front, unminimized, given the keyboard */
 cui_window_state cui__plat_window_state(cui_app *app);
 void cui__plat_set_position(cui_app *app, int x, int y);
 /* Fills in the normal size and place, and the state: maximized also for a minimized window that

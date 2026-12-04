@@ -1055,6 +1055,12 @@ void cui__plat_minimize(cui_app *app) {
     XFlush(x->dpy);
 }
 
+void cui__plat_activate(cui_app *app) {
+    cui__x11 *x = cui__x(app);
+    XMapRaised(x->dpy, x->win);
+    XFlush(x->dpy);
+}
+
 void cui__plat_restore(cui_app *app) {
     cui__x11 *x = cui__x(app);
     cui_window_state state = cui__plat_window_state(app);

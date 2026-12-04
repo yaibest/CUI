@@ -484,6 +484,9 @@ float cui_app_titlebar_buttons_end(cui_app *app) {
 
 void cui_app_minimize(cui_app *app) { app = cui__app_or_current(app); if (app) cui__plat_minimize(app); }
 void cui_app_restore(cui_app *app) { app = cui__app_or_current(app); if (app) cui__plat_restore(app); }
+void cui_app_activate(cui_app *app) { app = cui__app_or_current(app); if (app) cui__plat_activate(app); }
+bool cui_app_quit_asked(cui_app *app) { app = cui__app_or_current(app); return app && app->quit_asked; }
+void cui_app_keep_running(cui_app *app) { app = cui__app_or_current(app); if (app) { app->running = true; app->quit_asked = false; } }
 void cui_app_set_position(cui_app *app, int x, int y) { app = cui__app_or_current(app); if (app) cui__plat_set_position(app, x, y); }
 
 cui_window_state cui_app_window_state(cui_app *app) {

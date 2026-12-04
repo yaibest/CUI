@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_app_quit_asked` tells a quit of the application (macOS Cmd-Q, its menu, the Dock) from its window closed; `cui_app_keep_running` declines either; `cui_app_activate` brings the window to the front.
 - `cui_text_opts.break_anywhere`: a wrapping text whose long words (a command, a path, a URL) break where the line ends and never make what holds the text wider; its minimum width is a few characters, not its longest word (CSS's `overflow-wrap: anywhere`). See [Text](docs/components.md#text).
 
 - `cui_popover_opts.hover` and `.border`: a hover card. Open while the pointer is on its anchor (`cui_popover_anchor`) or on the card, closed a moment after it leaves both; a press elsewhere does not close it, so its text stays selectable and its buttons work. `.border` gives the card a color of its own (a problem's level). The app opens it with `cui_popover_open` while the pointer is on its anchor.

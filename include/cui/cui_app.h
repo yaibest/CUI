@@ -140,6 +140,16 @@ CUI_API void cui_app_minimize(cui_app *app);
 /* Undoes a maximize or a minimize: a maximized window gets its normal size and place back, a
  * minimized one comes back as it was before, maximized or not. */
 CUI_API void cui_app_restore(cui_app *app);
+/* Brings the window to the front with the keyboard, unminimized (another process asked to show it:
+ * a second launch of a single-instance app). The system may refuse focus to a program in the
+ * background (Windows flashes its taskbar button then). */
+CUI_API void cui_app_activate(cui_app *app);
+/* After cui_app_frame returned false: true when the application was asked to quit (macOS: Cmd-Q,
+ * the application menu's Quit, the Dock), false when its window was closed (or cui_app_quit). */
+CUI_API bool cui_app_quit_asked(cui_app *app);
+/* After cui_app_frame returned false: the quit or close is not taken (an app that asks first);
+ * the next cui_app_frame goes on. */
+CUI_API void cui_app_keep_running(cui_app *app);
 /* Normal, maximized or minimized, as the system reports it now. On X11 the window manager
  * carries out what cui_app_maximize, cui_app_minimize and cui_app_restore ask for, so the new
  * state can take a few frames to show here. */

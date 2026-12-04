@@ -270,6 +270,7 @@ static void cui__mac_wake(void) {
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     (void)sender;
     self.app->running = false;
+    self.app->quit_asked = true;
     cui__mac_wake();
     return NSTerminateCancel;
 }
@@ -675,6 +676,13 @@ void cui__plat_restore(cui_app *app) {
     NSWindow *w = cui__p(app).window;
     if (w.isMiniaturized) [w deminiaturize:nil];
     else if (w.isZoomed) [w zoom:nil];
+}
+
+void cui__plat_activate(cui_app *app) {
+    NSWindow *w = cui__p(app).window;
+    [NSApp activateIgnoringOtherApps:YES];
+    if (w.isMiniaturized) [w deminiaturize:nil];
+    [w makeKeyAndOrderFront:nil];
 }
 
 cui_window_state cui__plat_window_state(cui_app *app) {

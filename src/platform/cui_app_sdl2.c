@@ -375,6 +375,7 @@ void cui__plat_maximize(cui_app *app) {
 }
 
 void cui__plat_minimize(cui_app *app) { SDL_MinimizeWindow(cui__s(app)->win); }
+void cui__plat_activate(cui_app *app) { SDL_RestoreWindow(cui__s(app)->win); SDL_RaiseWindow(cui__s(app)->win); }
 
 void cui__plat_restore(cui_app *app) {
     cui__sdl *s = cui__s(app);

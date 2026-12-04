@@ -716,6 +716,11 @@ void cui__plat_maximize(cui_app *app) {
 
 void cui__plat_minimize(cui_app *app) { cui__win32_transition(app); ShowWindow(cui__w(app)->hwnd, SW_MINIMIZE); }
 void cui__plat_restore(cui_app *app) { cui__win32_transition(app); ShowWindow(cui__w(app)->hwnd, SW_RESTORE); }
+void cui__plat_activate(cui_app *app) {
+    HWND hwnd = cui__w(app)->hwnd;
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    SetForegroundWindow(hwnd);   /* (Windows may only flash its taskbar button when another program has the foreground) */
+}
 
 cui_window_state cui__plat_window_state(cui_app *app) {
     HWND hwnd = cui__w(app)->hwnd;
