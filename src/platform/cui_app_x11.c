@@ -75,8 +75,13 @@ typedef struct {
     unsigned long event_mask;
     Atom wm_delete, wm_protocols, net_wm_name, utf8_string, clipboard, targets, cui_sel, net_wm_icon_name;
     Atom wm_state, net_wm_state, net_wm_maximized_horz, net_wm_maximized_vert, net_wm_hidden, net_active_window;
+    Atom net_wm_moveresize, motif_wm_hints;
     Cursor cursors[CUI_CURSOR_COUNT];
+    Cursor resize_cursors[8];   /* _NET_WM_MOVERESIZE_SIZE_* edges 0..7 for custom_titlebar */
     cui_cursor current_cursor;
+    int resize_edge;            /* -1 none, or 0..7 while the pointer sits on a custom_titlebar resize border */
+    int last_root_x, last_root_y;
+    bool maximized;             /* cached from _NET_WM_STATE (PropertyNotify) */
     int width, height;     /* pixels */
     float scale;
     GC gc;
@@ -150,6 +155,7 @@ static const char *cui__x11_get_clip(void *user);
 static void cui__x11_set_clip(void *user, const char *utf8);
 static void cui__x11_set_cursor(void *user, cui_cursor c);
 static void cui__x11_text_input_rect(void *user, cui_rect caret);
+static void cui__x11_read_state(cui__x11 *x, bool *maximized, bool *minimized);
 
 static bool cui__x11_load_glx(cui__x11 *x) {
     if (!cui__x11_libgl) cui__x11_libgl = dlopen("libGL.so.1", RTLD_NOW | RTLD_GLOBAL);
@@ -363,7 +369,8 @@ bool cui__plat_init(cui_app *app) {
     cui_color bg = app->ui->theme.colors[CUI_TOKEN_BACKGROUND];
     swa.background_pixel = ((unsigned long)bg.r << 16) | ((unsigned long)bg.g << 8) | bg.b;
     swa.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
-                     PointerMotionMask | EnterWindowMask | LeaveWindowMask | StructureNotifyMask | FocusChangeMask;
+                     PointerMotionMask | EnterWindowMask | LeaveWindowMask | StructureNotifyMask | FocusChangeMask |
+                     PropertyChangeMask;
     x->event_mask = swa.event_mask;
     x->width = (int)(app->desc.width * x->scale);
     x->height = (int)(app->desc.height * x->scale);
@@ -393,6 +400,14 @@ bool cui__plat_init(cui_app *app) {
     x->net_wm_maximized_vert = XInternAtom(x->dpy, "_NET_WM_STATE_MAXIMIZED_VERT", False);
     x->net_wm_hidden = XInternAtom(x->dpy, "_NET_WM_STATE_HIDDEN", False);
     x->net_active_window = XInternAtom(x->dpy, "_NET_ACTIVE_WINDOW", False);
+    x->net_wm_moveresize = XInternAtom(x->dpy, "_NET_WM_MOVERESIZE", False);
+    x->motif_wm_hints = XInternAtom(x->dpy, "_MOTIF_WM_HINTS", False);
+    x->resize_edge = -1;
+    if (app->desc.custom_titlebar) {
+        /* Motif WM hints: flags = MWM_HINTS_DECORATIONS (2), decorations = 0 (no WM titlebar/frame) */
+        unsigned long mwm[5] = { 2, 0, 0, 0, 0 };
+        XChangeProperty(x->dpy, x->win, x->motif_wm_hints, x->motif_wm_hints, 32, PropModeReplace, (unsigned char *)mwm, 5);
+    }
     XSetWMProtocols(x->dpy, x->win, &x->wm_delete, 1);
     /* accept files dragged from file managers (XDND version 5) */
     x->xdnd_aware = XInternAtom(x->dpy, "XdndAware", False);
@@ -460,6 +475,11 @@ bool cui__plat_init(cui_app *app) {
     }
     unsigned int shapes[CUI_CURSOR_COUNT] = { XC_left_ptr, XC_hand2, XC_xterm, XC_sb_h_double_arrow, XC_sb_v_double_arrow, XC_fleur, XC_X_cursor };
     for (int i = 0; i < CUI_CURSOR_COUNT; i++) x->cursors[i] = XCreateFontCursor(x->dpy, shapes[i]);
+    if (app->desc.custom_titlebar) {
+        unsigned int rshapes[8] = { XC_top_left_corner, XC_top_side, XC_top_right_corner, XC_right_side,
+                                    XC_bottom_right_corner, XC_bottom_side, XC_bottom_left_corner, XC_left_side };
+        for (int i = 0; i < 8; i++) x->resize_cursors[i] = XCreateFontCursor(x->dpy, rshapes[i]);
+    }
     x->gc = XCreateGC(x->dpy, x->win, 0, NULL);
     cui_platform_iface pi;
     memset(&pi, 0, sizeof pi);
@@ -510,6 +530,7 @@ void cui__plat_shutdown(cui_app *app) {
     if (x->im) XCloseIM(x->im);
     if (x->ic_fontset) XFreeFontSet(x->dpy, x->ic_fontset);
     for (int i = 0; i < CUI_CURSOR_COUNT; i++) if (x->cursors[i]) XFreeCursor(x->dpy, x->cursors[i]);
+    for (int i = 0; i < 8; i++) if (x->resize_cursors[i]) XFreeCursor(x->dpy, x->resize_cursors[i]);
     if (x->gc) XFreeGC(x->dpy, x->gc);
     XDestroyWindow(x->dpy, x->win);
     XFreeColormap(x->dpy, x->cmap);
@@ -640,7 +661,50 @@ static void cui__x11_set_cursor(void *user, cui_cursor c) {
     cui__x11 *x = cui__x(app);
     if (c == x->current_cursor || (int)c < 0 || c >= CUI_CURSOR_COUNT) return;
     x->current_cursor = c;
+    if (x->resize_edge >= 0) return;   /* custom_titlebar resize edge cursor takes precedence */
     XDefineCursor(x->dpy, x->win, x->cursors[c]);
+    XFlush(x->dpy);
+}
+
+/* EWMH _NET_WM_MOVERESIZE: 0..7 resize edges/corners, 8 window move. */
+static void cui__x11_moveresize(cui__x11 *x, int rx, int ry, long dir) {
+    XUngrabPointer(x->dpy, CurrentTime);
+    XEvent ev;
+    memset(&ev, 0, sizeof ev);
+    ev.xclient.type = ClientMessage;
+    ev.xclient.window = x->win;
+    ev.xclient.message_type = x->net_wm_moveresize;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = rx;
+    ev.xclient.data.l[1] = ry;
+    ev.xclient.data.l[2] = dir;
+    ev.xclient.data.l[3] = Button1;
+    ev.xclient.data.l[4] = 1;
+    XSendEvent(x->dpy, RootWindow(x->dpy, x->screen), False, SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    XFlush(x->dpy);
+}
+
+static int cui__x11_resize_edge(const cui_app *app, const cui__x11 *x, int mx, int my) {
+    if (!app->desc.custom_titlebar || app->desc.fixed_size || x->maximized) return -1;
+    int e = (int)(5.0f * x->scale + 0.5f);
+    if (e < 4) e = 4;
+    bool l = mx < e, r = mx >= x->width - e, t = my < e, b = my >= x->height - e;
+    if (t && l) return 0;
+    if (t && r) return 2;
+    if (b && r) return 4;
+    if (b && l) return 6;
+    if (t) return 1;
+    if (r) return 3;
+    if (b) return 5;
+    if (l) return 7;
+    return -1;
+}
+
+static void cui__x11_update_resize_cursor(cui__x11 *x, int edge) {
+    if (edge == x->resize_edge) return;
+    x->resize_edge = edge;
+    Cursor cur = edge >= 0 && x->resize_cursors[edge] ? x->resize_cursors[edge] : x->cursors[x->current_cursor];
+    XDefineCursor(x->dpy, x->win, cur);
     XFlush(x->dpy);
 }
 
@@ -907,19 +971,44 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
         app->force_present = true;
         cui_request_redraw(ui);
         break;
+    case PropertyNotify:
+        if (ev->xproperty.atom == x->net_wm_state) {
+            bool max = false, min = false;
+            cui__x11_read_state(x, &max, &min);
+            if (max != x->maximized) {
+                x->maximized = max;
+                if (max) cui__x11_update_resize_cursor(x, -1);
+                cui_request_redraw(ui);
+            }
+        }
+        break;
     case MotionNotify:
+        x->last_root_x = ev->xmotion.x_root;
+        x->last_root_y = ev->xmotion.y_root;
+        if (app->desc.custom_titlebar && !cui_mouse_down(ui, CUI_MOUSE_LEFT))
+            cui__x11_update_resize_cursor(x, cui__x11_resize_edge(app, x, ev->xmotion.x, ev->xmotion.y));
         cui_input_mouse_move(ui, ev->xmotion.x / s, ev->xmotion.y / s);
         break;
     case EnterNotify:
         cui_input_mouse_move(ui, ev->xcrossing.x / s, ev->xcrossing.y / s);
         break;
     case LeaveNotify:
+        if (x->resize_edge >= 0) cui__x11_update_resize_cursor(x, -1);
         if (!cui_mouse_down(ui, CUI_MOUSE_LEFT)) cui_input_mouse_leave(ui);
         break;
     case ButtonPress:
     case ButtonRelease: {
         bool down = ev->type == ButtonPress;
         unsigned int b = ev->xbutton.button;
+        x->last_root_x = ev->xbutton.x_root;
+        x->last_root_y = ev->xbutton.y_root;
+        if (down && b == Button1) {
+            int edge = cui__x11_resize_edge(app, x, ev->xbutton.x, ev->xbutton.y);
+            if (edge >= 0) {
+                cui__x11_moveresize(x, ev->xbutton.x_root, ev->xbutton.y_root, edge);
+                break;
+            }
+        }
         cui_input_mouse_move(ui, ev->xbutton.x / s, ev->xbutton.y / s);
         if (b == Button1) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, down);
         else if (b == Button2) cui_input_mouse_button(ui, CUI_MOUSE_MIDDLE, down);
@@ -1134,9 +1223,20 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }
 
-/* custom_titlebar is macOS only for now: the system title bar stays */
-void cui__plat_drag_window(cui_app *app) { (void)app; }
-void cui__plat_titlebar_double_click(cui_app *app) { (void)app; }
+/* X11 custom_titlebar: native WM move via _NET_WM_MOVERESIZE; the app draws its own buttons. */
+void cui__plat_drag_window(cui_app *app) {
+    cui__x11 *x = cui__x(app);
+    if (!x || !x->dpy || !x->win || !app->desc.custom_titlebar) return;
+    cui_input_mouse_button(app->ui, CUI_MOUSE_LEFT, false);
+    cui__x11_moveresize(x, x->last_root_x, x->last_root_y, 8 /* _NET_WM_MOVERESIZE_MOVE */);
+}
+
+void cui__plat_titlebar_double_click(cui_app *app) {
+    if (!app || !app->desc.custom_titlebar || app->desc.fixed_size) return;
+    if (cui__plat_window_state(app) == CUI_WINDOW_MAXIMIZED) cui__plat_restore(app);
+    else cui__plat_maximize(app);
+}
+
 float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
 
 /* The clipboard converted to a target (image/png, text/uri-list), waited for as the text is (0.5 s);

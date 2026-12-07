@@ -28,6 +28,8 @@ typedef HRESULT (WINAPI *PFN_SetProcessDpiAwareness)(int);
 typedef UINT (WINAPI *PFN_GetDpiForWindow)(HWND);
 typedef BOOL (WINAPI *PFN_AdjustWindowRectExForDpi)(LPRECT, DWORD, BOOL, DWORD, UINT);
 typedef HRESULT (WINAPI *PFN_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
+typedef struct { int cxLeftWidth, cxRightWidth, cyTopHeight, cyBottomHeight; } cui__win32_margins;
+typedef HRESULT (WINAPI *PFN_DwmExtendFrameIntoClientArea)(HWND, const cui__win32_margins *);
 typedef HANDLE (WINAPI *PFN_CreateWaitableTimerExW)(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);
 
 #define WGL_CONTEXT_MAJOR_VERSION_ARB_ 0x2091
@@ -123,6 +125,39 @@ static void cui__win32_dark_titlebar(HWND hwnd, bool dark) {
     if (!set) return;
     BOOL v = dark ? TRUE : FALSE;
     if (FAILED(set(hwnd, 20, &v, sizeof v))) set(hwnd, 19, &v, sizeof v);
+}
+
+/* Keeps DWM's drop shadow and Windows 11 rounded corners when WM_NCCALCSIZE removes the system title bar. */
+static void cui__win32_custom_frame(HWND hwnd) {
+    static PFN_DwmExtendFrameIntoClientArea extend;
+    static PFN_DwmSetWindowAttribute set;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm) {
+            extend = (PFN_DwmExtendFrameIntoClientArea)(void *)GetProcAddress(dwm, "DwmExtendFrameIntoClientArea");
+            set = (PFN_DwmSetWindowAttribute)(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
+        }
+    }
+    if (extend) {
+        cui__win32_margins m = { 0, 0, 1, 0 };
+        extend(hwnd, &m);
+    }
+    if (set) {
+        DWORD pref = 2;   /* DWMWCP_ROUND (Windows 11; ignored on Windows 10) */
+        set(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &pref, sizeof pref);
+    }
+}
+
+/* The frame around the content at the window's DPI; left and top are negative (top is 0 for custom_titlebar). */
+static RECT cui__win32_frame(HWND hwnd, bool custom_titlebar) {
+    RECT r = { 0, 0, 0, 0 };
+    DWORD style = (DWORD)GetWindowLongW(hwnd, GWL_STYLE);
+    if (cui__AdjustWindowRectExForDpi && cui__GetDpiForWindow) cui__AdjustWindowRectExForDpi(&r, style, FALSE, 0, cui__GetDpiForWindow(hwnd));
+    else AdjustWindowRectEx(&r, style, FALSE, 0);
+    if (custom_titlebar) r.top = 0;
+    return r;
 }
 
 static int cui__win32_mods(void) {
@@ -302,6 +337,39 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     cui_ctx *ui = app->ui;
     float s = w ? w->scale : 1.0f;
     switch (msg) {
+    case WM_NCCALCSIZE:
+        if (app->desc.custom_titlebar && wp) {
+            NCCALCSIZE_PARAMS *nc = (NCCALCSIZE_PARAMS *)lp;
+            RECT *r = &nc->rgrc[0];
+            RECT f = cui__win32_frame(hwnd, true);
+            /* Keep Windows' native invisible resize border on left, right and bottom, and remove the top
+             * caption so content reaches y = 0. When maximized, inset the top by the frame overhang too
+             * so the top bar stays inside the monitor work area. */
+            r->left -= f.left;
+            r->right -= f.right;
+            r->bottom -= f.bottom;
+            if (IsZoomed(hwnd)) r->top += f.bottom;
+            return 0;
+        }
+        break;
+    case WM_NCHITTEST:
+        if (app->desc.custom_titlebar && w) {
+            LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
+            if (hit != HTCLIENT) return hit;
+            if (!IsZoomed(hwnd) && !app->desc.fixed_size) {
+                POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                ScreenToClient(hwnd, &pt);
+                int top_h = (int)(5.0f * s + 0.5f);
+                int corner_w = (int)(10.0f * s + 0.5f);
+                if (pt.y >= 0 && pt.y < top_h) {
+                    if (pt.x < corner_w) return HTTOPLEFT;
+                    if (pt.x >= w->width - corner_w) return HTTOPRIGHT;
+                    return HTTOP;
+                }
+            }
+            return HTCLIENT;
+        }
+        break;
     case WM_CLOSE:
         app->running = false;
         return 0;
@@ -340,10 +408,9 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)lp;
         float sc = w ? w->scale : cui__win32_window_scale(hwnd);
-        RECT r = { 0, 0, (LONG)(app->desc.min_width * sc), (LONG)(app->desc.min_height * sc) };
-        AdjustWindowRectEx(&r, (DWORD)GetWindowLongW(hwnd, GWL_STYLE), FALSE, 0);
-        mm->ptMinTrackSize.x = r.right - r.left;
-        mm->ptMinTrackSize.y = r.bottom - r.top;
+        RECT f = cui__win32_frame(hwnd, app->desc.custom_titlebar);
+        mm->ptMinTrackSize.x = (LONG)(app->desc.min_width * sc) + (f.right - f.left);
+        mm->ptMinTrackSize.y = (LONG)(app->desc.min_height * sc) + (f.bottom - f.top);
         return 0;
     }
     case WM_MOUSEMOVE:
@@ -486,15 +553,6 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-/* The frame around the content at the window's DPI; left and top are negative. */
-static RECT cui__win32_frame(HWND hwnd) {
-    RECT r = { 0, 0, 0, 0 };
-    DWORD style = (DWORD)GetWindowLongW(hwnd, GWL_STYLE);
-    if (cui__AdjustWindowRectExForDpi && cui__GetDpiForWindow) cui__AdjustWindowRectExForDpi(&r, style, FALSE, 0, cui__GetDpiForWindow(hwnd));
-    else AdjustWindowRectEx(&r, style, FALSE, 0);
-    return r;
-}
-
 bool cui__plat_init(cui_app *app) {
     cui__win32_dpi_awareness();
     cui__win32 *w = calloc(1, sizeof *w);
@@ -516,6 +574,7 @@ bool cui__plat_init(cui_app *app) {
     float scale = cui__win32_window_scale(NULL);
     RECT r = { 0, 0, (LONG)(app->desc.width * scale), (LONG)(app->desc.height * scale) };
     AdjustWindowRectEx(&r, style, FALSE, 0);
+    if (app->desc.custom_titlebar) r.top = 0;
     WCHAR title[256];
     MultiByteToWideChar(CP_UTF8, 0, app->title, -1, title, 256);
     app->plat = w;
@@ -523,18 +582,23 @@ bool cui__plat_init(cui_app *app) {
     int left = CW_USEDEFAULT, top = CW_USEDEFAULT;
     if (pl && pl->has_position) {
         /* only a place whose title bar is on a monitor: one that was unplugged leaves it to Windows */
-        RECT caption = { pl->x + r.left, pl->y + r.top, pl->x + r.right, pl->y };
+        LONG cap_h = app->desc.custom_titlebar ? (LONG)(32.0f * scale) : -r.top;
+        RECT caption = { pl->x + r.left, pl->y + r.top, pl->x + r.right, pl->y + r.top + cap_h };
         if (MonitorFromRect(&caption, MONITOR_DEFAULTTONULL)) { left = caption.left; top = caption.top; }
     }
     w->hwnd = CreateWindowExW(0, wc.lpszClassName, title, style, left, top, r.right - r.left, r.bottom - r.top,
                               NULL, NULL, inst, app);
     if (!w->hwnd) { free(w); app->plat = NULL; return false; }
+    if (app->desc.custom_titlebar) {
+        cui__win32_custom_frame(w->hwnd);
+        SetWindowPos(w->hwnd, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     DragAcceptFiles(w->hwnd, TRUE);   /* files dropped from Explorer arrive as WM_DROPFILES */
     w->scale = cui__win32_window_scale(w->hwnd);
     if (w->scale != scale) {
         /* the frame at the DPI of the monitor the window opened on, which a saved place can make
          * another than the primary one */
-        RECT f = cui__win32_frame(w->hwnd);
+        RECT f = cui__win32_frame(w->hwnd, app->desc.custom_titlebar);
         int fw = (int)(app->desc.width * w->scale) + (f.right - f.left);
         int fh = (int)(app->desc.height * w->scale) + (f.bottom - f.top);
         SetWindowPos(w->hwnd, NULL, 0, 0, fw, fh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -661,9 +725,10 @@ void cui__plat_set_title(cui_app *app, const char *title) {
 
 void cui__plat_set_size(cui_app *app, int width, int height) {
     cui__win32 *w = cui__w(app);
-    RECT r = { 0, 0, (LONG)(width * w->scale), (LONG)(height * w->scale) };
-    AdjustWindowRectEx(&r, (DWORD)GetWindowLongW(w->hwnd, GWL_STYLE), FALSE, 0);
-    SetWindowPos(w->hwnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+    RECT f = cui__win32_frame(w->hwnd, app->desc.custom_titlebar);
+    int fw = (int)(width * w->scale) + (f.right - f.left);
+    int fh = (int)(height * w->scale) + (f.bottom - f.top);
+    SetWindowPos(w->hwnd, NULL, 0, 0, fw, fh, SWP_NOMOVE | SWP_NOZORDER);
 }
 
 void *cui__plat_native(cui_app *app) { return cui__w(app)->hwnd; }
@@ -771,7 +836,7 @@ static POINT cui__win32_workspace_offset(const RECT *workspace) {
 
 void cui__plat_set_position(cui_app *app, int x, int y) {
     HWND hwnd = cui__w(app)->hwnd;
-    RECT f = cui__win32_frame(hwnd);
+    RECT f = cui__win32_frame(hwnd, app->desc.custom_titlebar);
     if (!IsIconic(hwnd) && !IsZoomed(hwnd)) {
         SetWindowPos(hwnd, NULL, x + f.left, y + f.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         return;
@@ -796,7 +861,7 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     WINDOWPLACEMENT wp;
     wp.length = sizeof wp;
     if (!GetWindowPlacement(w->hwnd, &wp)) return;
-    RECT r = wp.rcNormalPosition, f = cui__win32_frame(w->hwnd);
+    RECT r = wp.rcNormalPosition, f = cui__win32_frame(w->hwnd, app->desc.custom_titlebar);
     POINT o = cui__win32_workspace_offset(&r);
     out->x = r.left + o.x - f.left;
     out->y = r.top + o.y - f.top;
@@ -807,9 +872,22 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }
 
-/* custom_titlebar is macOS only for now: the system title bar stays */
-void cui__plat_drag_window(cui_app *app) { (void)app; }
-void cui__plat_titlebar_double_click(cui_app *app) { (void)app; }
+/* Win32 custom_titlebar: native move/snap via WM_NCLBUTTONDOWN HTCAPTION; the app draws its own buttons. */
+void cui__plat_drag_window(cui_app *app) {
+    cui__win32 *w = cui__w(app);
+    if (!w || !w->hwnd || !app->desc.custom_titlebar) return;
+    ReleaseCapture();
+    cui_input_mouse_button(app->ui, CUI_MOUSE_LEFT, false);
+    SendMessageW(w->hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+}
+
+void cui__plat_titlebar_double_click(cui_app *app) {
+    cui__win32 *w = cui__w(app);
+    if (!w || !w->hwnd || !app->desc.custom_titlebar || app->desc.fixed_size) return;
+    cui__win32_transition(app);
+    ShowWindow(w->hwnd, IsZoomed(w->hwnd) ? SW_RESTORE : SW_SHOWMAXIMIZED);
+}
+
 float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
 
 /* A CF_DIB bitmap (BITMAPINFOHEADER, then the masks for BI_BITFIELDS, then the rows, bottom-up when the

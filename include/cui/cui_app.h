@@ -92,9 +92,12 @@ typedef struct cui_app_desc {
      * top edge under a transparent title bar with no title; the window buttons
      * stay, centered vertically in the top titlebar_height points with the
      * close button's left edge at titlebar_buttons_left (0 for either: where
-     * AppKit puts them). The app starts window drags from its bar with
-     * cui_app_drag_window. Other platforms: ignored for now (the system title
-     * bar stays). Default: off. */
+     * AppKit puts them). Windows: WM_NCCALCSIZE removes the system title bar
+     * while keeping DWM shadows, rounded corners and edge resizing. X11: Motif
+     * WM hints remove decorations and _NET_WM_MOVERESIZE handles drags and edge
+     * resizing. On Windows and X11 the app draws its own window buttons
+     * (minimize, maximize/restore, close). The app starts window drags from its
+     * bar with cui_app_drag_window. Other backends: ignored for now. Default: off. */
     bool custom_titlebar;
     float titlebar_height, titlebar_buttons_left;
 } cui_app_desc;
@@ -125,9 +128,9 @@ CUI_API cui_vec2 cui_app_size(cui_app *app);
  * manager does not support it (an X11 window manager without EWMH). */
 CUI_API void cui_app_maximize(cui_app *app);
 /* For a custom_titlebar window. On a left press in the app's own title bar:
- * the window follows the mouse until the button is released (macOS; no-op
- * elsewhere). On a double click there: the system's title bar action, zoom or
- * minimize as the user chose (macOS: "Double-click a window's title bar to"). */
+ * the window follows the mouse until the button is released (macOS, Windows,
+ * X11; no-op elsewhere). On a double click there: the system's title bar
+ * action, zoom/maximize or minimize as the user chose. */
 CUI_API void cui_app_drag_window(cui_app *app);
 CUI_API void cui_app_titlebar_double_click(cui_app *app);
 /* Right edge of the window buttons in logical points from the window's left

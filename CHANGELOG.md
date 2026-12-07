@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- Windows & X11: `cui_app_desc.custom_titlebar`, `cui_app_drag_window` and `cui_app_titlebar_double_click` now remove the system title bar (`WM_NCCALCSIZE` + DWM shadows/Win11 rounded corners on Windows; `_MOTIF_WM_HINTS` + `_NET_WM_MOVERESIZE` edge resize and drag on X11) while keeping native resizing, moving and maximize/restore.
 - `cui_app_quit_asked` tells a quit of the application (macOS Cmd-Q, its menu, the Dock) from its window closed; `cui_app_keep_running` declines either; `cui_app_activate` brings the window to the front.
 - `cui_text_opts.break_anywhere`: a wrapping text whose long words (a command, a path, a URL) break where the line ends and never make what holds the text wider; its minimum width is a few characters, not its longest word (CSS's `overflow-wrap: anywhere`). See [Text](docs/components.md#text).
 
