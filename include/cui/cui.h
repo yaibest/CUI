@@ -398,6 +398,8 @@ typedef struct cui_menu_look {
                              * menus have, instead of the tick at the right end */
 } cui_menu_look;
 
+#define CUI_SYNTAX_SLOTS 22   /* cui_syntax_kind's count (CUI_SYNTAX_COUNT, declared further on) */
+
 typedef struct cui_theme {
     cui_color colors[CUI_TOKEN_COUNT];
     cui_color tone_sky, tone_teal, tone_green, tone_amber, tone_rose, tone_orchid, tone_violet;
@@ -412,10 +414,11 @@ typedef struct cui_theme {
 
     cui_shadow shadow_resting[2], shadow_raised[2], shadow_floating[2];
 
-    /* The app's syntax colors by cui_syntax_kind (CUI_SYNTAX_TEXT..CUI_SYNTAX_CONSTANT,
-     * 10 of them); one with alpha 0 keeps CUI's. Used by the code block, the code
+    /* The app's syntax colors by cui_syntax_kind (CUI_SYNTAX_TEXT..CUI_SYNTAX_WARNING,
+     * CUI_SYNTAX_SLOTS of them); one with alpha 0 keeps CUI's (for the kinds after
+     * CONSTANT, the color of the kind they refine). Used by the code block, the code
      * editor, the diff viewer and markdown code. Default: all 0. */
-    cui_color syntax[10];
+    cui_color syntax[CUI_SYNTAX_SLOTS];
 
     cui_menu_look menu;     /* menus; all 0: CUI's look */
 
@@ -1819,6 +1822,21 @@ CUI_API bool cui_file_picker_ex(cui_ctx *ui, const char *id, bool *open, char *o
 typedef enum cui_syntax_kind {
     CUI_SYNTAX_TEXT, CUI_SYNTAX_KEYWORD, CUI_SYNTAX_TYPE, CUI_SYNTAX_STRING, CUI_SYNTAX_NUMBER,
     CUI_SYNTAX_COMMENT, CUI_SYNTAX_FUNCTION, CUI_SYNTAX_PREPROC, CUI_SYNTAX_PUNCT, CUI_SYNTAX_CONSTANT,
+    /* Finer kinds an app's spans may use for a color of their own; the built-in
+     * highlighter never makes them. Without a color in cui_theme.syntax each
+     * takes the one of the kind in brackets. */
+    CUI_SYNTAX_BUILTIN,     /* (TYPE) built-in names */
+    CUI_SYNTAX_ESCAPE,      /* (NUMBER) escapes in strings */
+    CUI_SYNTAX_VARIABLE,    /* (CONSTANT) */
+    CUI_SYNTAX_TAG,         /* (KEYWORD) markup tags */
+    CUI_SYNTAX_ATTRIBUTE,   /* (CONSTANT) markup attributes */
+    CUI_SYNTAX_HEADING,     /* (PREPROC) */
+    CUI_SYNTAX_EMPHASIS,    /* (TYPE) */
+    CUI_SYNTAX_STRONG,      /* (KEYWORD) */
+    CUI_SYNTAX_LINK,        /* (FUNCTION) */
+    CUI_SYNTAX_INSERTED,    /* (STRING) */
+    CUI_SYNTAX_DELETED,     /* (PUNCT) */
+    CUI_SYNTAX_WARNING,     /* (NUMBER) */
     CUI_SYNTAX_COUNT
 } cui_syntax_kind;
 typedef struct cui_syntax_span { int start, len; cui_syntax_kind kind; } cui_syntax_span;

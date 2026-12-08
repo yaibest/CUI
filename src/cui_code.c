@@ -8,7 +8,7 @@
 
 enum { TK_TEXT, TK_KEYWORD, TK_TYPE, TK_STRING, TK_NUMBER, TK_COMMENT, TK_FUNC, TK_PREPROC, TK_PUNCT, TK_CONST, TK_COUNT };
 
-typedef char cui__tk_count_check[TK_COUNT == CUI__TK_COUNT ? 1 : -1];   /* cui__lang and cui__tok are in cui_internal.h */
+typedef char cui__tk_count_check[TK_COUNT == (int)CUI_SYNTAX_BUILTIN && CUI__TK_COUNT == (int)CUI_SYNTAX_COUNT ? 1 : -1];   /* cui__lang and cui__tok are in cui_internal.h */
 
 static const char *const kw_c[] = { "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return", "goto",
                                     "typedef", "struct", "union", "enum", "static", "const", "extern", "volatile", "inline", "sizeof",
@@ -260,9 +260,14 @@ void cui__syntax_colors(cui_ctx *ui, cui_color *c) {
     c[TK_CONST] = dark ? cui_oklch(0.80f, 0.13f, 60, 1) : cui_oklch(0.58f, 0.16f, 50, 1);
     for (int i = 0; i < TK_COUNT; i++)
         if (ui->theme.syntax[i].a) c[i] = ui->theme.syntax[i];   /* the app's own (cui_theme.syntax) */
+    /* the finer kinds (an app's spans only): the app's color, else the one of the kind they refine */
+    static const uint8_t parent[CUI__TK_COUNT - TK_COUNT] = {
+        TK_TYPE, TK_NUMBER, TK_CONST, TK_KEYWORD, TK_CONST, TK_PREPROC, TK_TYPE, TK_KEYWORD, TK_FUNC, TK_STRING, TK_PUNCT, TK_NUMBER };
+    for (int i = TK_COUNT; i < CUI__TK_COUNT; i++)
+        c[i] = ui->theme.syntax[i].a ? ui->theme.syntax[i] : c[parent[i - TK_COUNT]];
 }
 
-typedef char cui__syntax_kind_check[(int)CUI_SYNTAX_COUNT == TK_COUNT && (int)CUI_SYNTAX_CONSTANT == TK_CONST ? 1 : -1];
+typedef char cui__syntax_kind_check[(int)CUI_SYNTAX_COUNT == CUI_SYNTAX_SLOTS && (int)CUI_SYNTAX_CONSTANT == TK_CONST && (int)CUI_SYNTAX_WARNING == CUI__TK_COUNT - 1 ? 1 : -1];
 
 /* appends [a, b) as kind, its leading runs of spaces or of tabs as plain tokens; false when out is full */
 static bool cui__span_piece(const char *line, int a, int b, int kind, cui__tok *out, int *nt, int cap) {
@@ -296,7 +301,7 @@ int cui__span_tokens(const cui_syntax_span *spans, int count, const char *line, 
         if (a < pos) a = pos;   /* overlaps the previous one or starts before the line */
         if (b > n) b = n;
         if (b <= a) continue;
-        int kind = spans[k].kind >= 0 && (int)spans[k].kind < TK_COUNT ? (int)spans[k].kind : TK_TEXT;
+        int kind = spans[k].kind >= 0 && (int)spans[k].kind < CUI__TK_COUNT ? (int)spans[k].kind : TK_TEXT;
         /* keep one slot for the rest of the line */
         room = cui__span_piece(line, pos, a, TK_TEXT, out, &nt, cap - 1) && cui__span_piece(line, a, b, kind, out, &nt, cap - 1);
         if (room) pos = b;
@@ -346,7 +351,7 @@ typedef struct {
     bool line_numbers;
     int hl_from, hl_to;
     float size, lh, gutter, pad;
-    cui_color colors[TK_COUNT], gutter_c, hl_c;
+    cui_color colors[CUI__TK_COUNT], gutter_c, hl_c;
     cui_rect *sel;                /* the selection's bands over its lines this frame (cui__code_select), under the text */
     int nsel, sel_cap;
     cui_color sel_c;
@@ -790,7 +795,7 @@ static bool cui__json_view_ex_body(cui_ctx *ui, const char *id_str, const char *
             if ((p.nodes[k].type == JV_ARR || p.nodes[k].type == JV_OBJ) && p.nodes[k].depth >= depth) st->collapsed[k >> 3] |= (uint8_t)(1 << (k & 7));
         st->init = true;
     }
-    cui_color col[TK_COUNT];
+    cui_color col[CUI__TK_COUNT];
     cui__syntax_colors(ui, col);
     int outer = cui__node_new(ui, id);
     cui_node *on = &ui->nodes[outer];

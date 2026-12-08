@@ -344,7 +344,7 @@ void cui__theme_update(cui_ctx *ui) {
     const cui_color *tf = &from->tone_sky, *tt = &to->tone_sky;
     cui_color *td = &next.tone_sky;
     for (int i = 0; i < 7; i++) td[i] = cui_mix(tf[i], tt[i], t);
-    for (int i = 0; i < 10; i++)
+    for (int i = 0; i < CUI_SYNTAX_SLOTS; i++)
         next.syntax[i] = from->syntax[i].a && to->syntax[i].a ? cui_mix(from->syntax[i], to->syntax[i], t) : to->syntax[i];
     const cui_menu_look *mf = &from->menu, *mt = &to->menu;
     if (mf->bg.a && mt->bg.a) next.menu.bg = cui_mix(mf->bg, mt->bg, t);

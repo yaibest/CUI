@@ -899,7 +899,7 @@ typedef struct {
     const char *const *consts;         /* more words colored as constants, or NULL */
 } cui__lang;
 typedef struct { int start, len; uint8_t kind; } cui__tok;
-#define CUI__TK_COUNT 10   /* token kinds; colors from cui__syntax_colors */
+#define CUI__TK_COUNT CUI_SYNTAX_SLOTS   /* color slots by token kind (cui_syntax_kind; the built-in tokenizer makes the first 10); colors from cui__syntax_colors */
 cui__lang cui__lang_for(const char *lang);
 /* Tokenize one line. *in_block carries an open block comment between lines. */
 int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, bool *in_block, cui__tok *out, int cap);

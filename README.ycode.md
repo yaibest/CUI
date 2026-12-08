@@ -18,6 +18,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_font_load_memory_face` | one face of a `.ttc` (system CJK fonts) |
 | `cui_missing_glyphs` | per-character system font fallback |
 | `cui_syntax_span`, `.spans`, `.code_spans`, `cui_theme.syntax[]`, 13 more built-in languages | ycode's own highlighter and colors |
+| twelve finer `cui_syntax_kind`s (`BUILTIN` … `WARNING`), `cui_theme.syntax[CUI_SYNTAX_SLOTS]` | a theme colors each of ycode's 21 token kinds on its own (docs/design/editor/custom-syntax.md, Y1) |
 | `cui_app_desc.custom_titlebar`, `cui_app_drag_window` (Cocoa, Win32, X11) | the app's own title bar (macOS transparent titlebar; Windows borderless `WM_NCCALCSIZE` + `HTCAPTION` drag + Win11 rounded corners; X11 Motif borderless + `_NET_WM_MOVERESIZE` drag/edge resize) |
 | `cui_set_theme_builder` | the app's theme animating with light/dark |
 | `cui_font_set_plain_advances` | text widths like the editor it follows |
