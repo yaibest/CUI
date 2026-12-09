@@ -5357,6 +5357,9 @@ typedef struct cui_corners { float tl, tr, br, bl; } cui_corners;
 
 CUI_API void cui_draw_rect(cui_ctx *ui, cui_rect r, cui_corners radius, cui_color fill);
 CUI_API void cui_draw_rect_border(cui_ctx *ui, cui_rect r, cui_corners radius, cui_color fill, cui_color border, float border_width);
+/* the spotlight card's beam (cui_spotlight_opts.beam) on any rectangle: its border lit near a point `along` points
+ * round the edge from the top left corner, clockwise (the card's goes 140 a second), fading out within `reach` (70) */
+CUI_API void cui_draw_border_beam(cui_ctx *ui, cui_rect r, cui_corners radius, float along, float reach, cui_color c);
 CUI_API void cui_draw_rect_gradient(cui_ctx *ui, cui_rect r, cui_corners radius, cui_color top, cui_color bottom);
 CUI_API void cui_draw_shadow(cui_ctx *ui, cui_rect r, cui_corners radius, float blur, float spread, cui_vec2 offset, cui_color color);
 CUI_API void cui_draw_line(cui_ctx *ui, cui_vec2 a, cui_vec2 b, float thickness, cui_color color);

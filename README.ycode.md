@@ -94,3 +94,4 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_strings.month_year`, `.prev_month`, `.next_month` (a calendar's title as the language writes it, its arrows' tooltips) | the usage page's period picker in Chinese: "2026年12月", "上个月" |
 | `cui_popover_opts.bare` (a popover with no panel: no background, border or shadow, and no clipping) | the project Dock in a popover: its own rounded surface was framed a second time by the panel, and its growing icons were cut off |
 | a hover popover stays open while the pointer is on a popover opened from inside it (fix) | the bottom project Dock (a hover popover) with a tile's hover card over it: moving onto the card closed the Dock |
+| `cui_draw_border_beam` (the spotlight card's beam on any rectangle; the card calls it, shots byte-identical) | the composer's running light and the project tiles' drawn as that beam |

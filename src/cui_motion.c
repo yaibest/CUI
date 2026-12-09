@@ -457,17 +457,22 @@ static void cui__paint_spot_over(cui_ctx *ui, cui_node *n, void *data) {
     cui__spot_paint *p = data;
     cui_rect r = n->rect;
     if (p->hover > 0.01f) cui__lit_border(ui, r, n->radius, p->mx, p->my, 120, cui_alpha(p->c, p->hover));
-    if (p->beam) {
-        /* a light travelling around the edge */
-        float per = 2 * (r.w + r.h);
-        float d = fmodf(p->t * 140.0f, per);
-        float x, y;
-        if (d < r.w) { x = r.x + d; y = r.y; }
-        else if (d < r.w + r.h) { x = r.x + r.w; y = r.y + d - r.w; }
-        else if (d < 2 * r.w + r.h) { x = r.x + r.w - (d - r.w - r.h); y = r.y + r.h; }
-        else { x = r.x; y = r.y + r.h - (d - 2 * r.w - r.h); }
-        cui__lit_border(ui, r, n->radius, x, y, 70, p->c);
-    }
+    if (p->beam) cui_draw_border_beam(ui, r, n->radius, p->t * 140.0f, 70, p->c);   /* a light travelling around the edge */
+}
+
+/* the spotlight's beam on any rectangle: the border lit near a point `along` points round the edge from the top left
+ * corner, clockwise, fading out within `reach` of it */
+void cui_draw_border_beam(cui_ctx *ui, cui_rect r, cui_corners radius, float along, float reach, cui_color c) {
+    float per = 2 * (r.w + r.h);
+    if (per <= 0) return;
+    float d = fmodf(along, per);
+    if (d < 0) d += per;
+    float x, y;
+    if (d < r.w) { x = r.x + d; y = r.y; }
+    else if (d < r.w + r.h) { x = r.x + r.w; y = r.y + d - r.w; }
+    else if (d < 2 * r.w + r.h) { x = r.x + r.w - (d - r.w - r.h); y = r.y + r.h; }
+    else { x = r.x; y = r.y + r.h - (d - 2 * r.w - r.h); }
+    cui__lit_border(ui, r, radius, x, y, reach, c);
 }
 
 struct cui_spot_build { int node; struct cui_spot_build *prev; };

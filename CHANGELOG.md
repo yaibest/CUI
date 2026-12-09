@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_draw_border_beam`: the spotlight card's beam on any rectangle, for a part an app draws itself: the border lit near a point moving round the edge, fading out within a reach. The spotlight card draws its beam with it (no visible change).
 - `cui_popover_opts.bare`: a popover with no panel (no background, border or shadow, no clipping), for content that draws its own surface and may grow past it, such as a dock.
 - `cui_draw_polyline_colors`: a polyline with a color at each point, blended along each segment, drawn as one stroke, so a gradient line has no seams where short segments would overlap. See [Custom components](docs/custom-components.md).
 - `cui_canvas_opts.no_input`: a canvas that only paints. It takes no pointer input and the pointer reaches what is under it, so a frame or a glow can be drawn over another part in a `CUI_STACK` without taking its clicks. See [Custom components](docs/custom-components.md#painting-past-the-box).
