@@ -375,9 +375,9 @@ cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date
     }
     memset(&bo, 0, sizeof bo);
     bo.size = CUI_SIZE_SM; bo.variant = CUI_BUTTON_GHOST;
-    bo.tooltip = "Previous month";
+    bo.tooltip = cui__prev_month_text(ui);
     if (cui_icon_button_ex(ui, CUI_ICON_CHEVRON_LEFT, &bo)) CUI__MC_SHIFT(-1);
-    bo.tooltip = "Next month";
+    bo.tooltip = cui__next_month_text(ui);
     if (cui_icon_button_ex(ui, CUI_ICON_CHEVRON_RIGHT, &bo)) CUI__MC_SHIFT(1);
     cui__close(ui);
     /* weekday names */

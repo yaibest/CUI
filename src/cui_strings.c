@@ -2,6 +2,8 @@
  * Only the components that show dates link this file. */
 #include "cui_internal.h"
 #include <time.h>
+#include <string.h>
+#include <stdio.h>
 
 static const cui_strings cui__english = {
     { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" },
@@ -27,6 +29,29 @@ const char *cui__weekday_name(cui_ctx *ui, int d) { CUI__STR(weekday, 7, d); }
 const char *cui__weekday_short(cui_ctx *ui, int d) { CUI__STR(weekday_short, 7, d); }
 const char *cui__weekday_min(cui_ctx *ui, int d) { CUI__STR(weekday_min, 7, d); }
 const char *cui__today_text(cui_ctx *ui) { return ui->strings && ui->strings->today ? ui->strings->today : cui__english.today; }
+const char *cui__prev_month_text(cui_ctx *ui) { return ui->strings && ui->strings->prev_month ? ui->strings->prev_month : "Previous month"; }
+const char *cui__next_month_text(cui_ctx *ui) { return ui->strings && ui->strings->next_month ? ui->strings->next_month : "Next month"; }
+
+/* "%M %Y" with the month's name and the year put in, or the app's month_year */
+const char *cui__month_title(cui_ctx *ui, int m, int year) {
+    const char *f = ui->strings && ui->strings->month_year ? ui->strings->month_year : "%M %Y";
+    const char *name = cui__month_name(ui, m);
+    char out[128];
+    size_t n = 0;
+    for (const char *c = f; *c && n < sizeof out - 1; c++) {
+        char put[64];
+        const char *add = NULL;
+        if (c[0] == '%' && c[1] == 'M') { add = name; c++; }
+        else if (c[0] == '%' && c[1] == 'Y') { snprintf(put, sizeof put, "%d", year); add = put; c++; }
+        if (!add) { out[n++] = *c; continue; }
+        size_t k = strlen(add);
+        if (k > sizeof out - 1 - n) break;   /* (a whole name or nothing: never half a character) */
+        memcpy(out + n, add, k);
+        n += k;
+    }
+    out[n] = 0;
+    return cui__frame_strdup(ui, out, (int)n);
+}
 
 /* a byte count: "512 bytes", "4.2 KB", "18 MB" (powers of 1000) */
 const char *cui__size_text(cui_ctx *ui, double v) {

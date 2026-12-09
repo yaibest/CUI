@@ -1306,8 +1306,8 @@ static void cui__calendar_head(cui_ctx *ui, cui__calendar_build *b) {
         text = cui__frame_printf(ui, "%d", st->view_y);
         tip = "Choose a year"; prev = "Previous year"; next = "Next year"; step = 12;
     } else {
-        text = cui__frame_printf(ui, "%s %d", cui__month_name(ui, st->view_m - 1), st->view_y);
-        tip = "Choose a month and year"; prev = "Previous month"; next = "Next month"; step = 1;
+        text = cui__month_title(ui, st->view_m - 1, st->view_y);
+        tip = "Choose a month and year"; prev = cui__prev_month_text(ui); next = cui__next_month_text(ui); step = 1;
     }
     if (cui__calendar_title(ui, b, text, icon, tip)) {
         if (st->mode == CUI__CAL_DAYS) st->mode = CUI__CAL_MONTHS;

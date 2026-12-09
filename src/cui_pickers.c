@@ -301,16 +301,16 @@ static void cui__range_month(cui_ctx *ui, cui_id cal_id, cui__rcal_state *st, in
     memset(&bo, 0, sizeof bo);
     bo.size = CUI_SIZE_SM;
     if (prev_btn) {
-        bo.tooltip = "Previous month";
+        bo.tooltip = cui__prev_month_text(ui);
         if (cui_icon_button_ex(ui, CUI_ICON_CHEVRON_LEFT, &bo)) { if (--st->view_m < 1) { st->view_m = 12; st->view_y--; } }
     } else cui_gap(ui, 30);
-    int ht = cui__text_node(ui, cui__frame_printf(ui, "%s %d", cui__month_name(ui, m - 1), y), -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_body),
+    int ht = cui__text_node(ui, cui__month_title(ui, m - 1, y), -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_body),
                             CUI_C(ui, FOREGROUND), false);
     ui->nodes[ht].w = CUI_FILL;
     ui->nodes[ht].text_align = CUI_TEXT_CENTER;
     ui->nodes[ht].line_height = 1.3f;
     if (next_btn) {
-        bo.tooltip = "Next month";
+        bo.tooltip = cui__next_month_text(ui);
         if (cui_icon_button_ex(ui, CUI_ICON_CHEVRON_RIGHT, &bo)) { if (++st->view_m > 12) { st->view_m = 1; st->view_y++; } }
     } else cui_gap(ui, 30);
     cui__close(ui);

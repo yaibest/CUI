@@ -460,6 +460,8 @@ typedef struct cui_strings {
     const char *weekday_short[7];   /* "Mon" ... */
     const char *weekday_min[7];     /* "Mo" ... */
     const char *today;              /* "Today" */
+    const char *month_year;         /* a calendar's title: "%M" the month's name, "%Y" the year; NULL "%M %Y" ("2026年%M") */
+    const char *prev_month, *next_month;   /* the calendars' arrow tooltips: "Previous month", "Next month" */
 } cui_strings;
 CUI_API void cui_set_strings(cui_ctx *ui, const cui_strings *strings);
 CUI_API const cui_strings *cui_get_strings(cui_ctx *ui);   /* what was set, or NULL */
