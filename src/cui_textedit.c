@@ -22,6 +22,7 @@ typedef struct {
     cui_text_layout_line *lines;
     const char *preedit;          /* the input method's composition, drawn at the caret; NULL when none */
     int preedit_len, preedit_caret;
+    int preedit_at;               /* a text area's: where the composition is in buf (buf is the text with it in) */
     const char *const *atoms;     /* cui_input_opts.atoms, drawn in atom_color when its alpha is above 0 */
     int natoms;
     cui_color atom_color;
@@ -178,8 +179,20 @@ static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
                 }
             }
             bool caret_line = p->cursor >= L->start && p->cursor <= L->end && (k == p->line_count - 1 || p->cursor < p->lines[k + 1].start || p->lines[k + 1].start > L->end);
-            if (p->preedit && caret_line) { cui__paint_preedit_line(ui, p, r.x, ty, fh, line, ll, p->cursor - L->start); continue; }
             cui__draw_edit_line(ui, p, r.x, ty, fh, line, ll);
+            if (p->preedit) {   /* the composition (in buf) underlined where it is on this line; the caret in it, steady */
+                int a0 = CUI_MAX(p->preedit_at, L->start), a1 = CUI_MIN(p->preedit_at + p->preedit_len, L->end);
+                if (a1 > a0) {
+                    float xa = cui__text_width(ui, p->font, p->size, line, a0 - L->start, false);
+                    float xb = cui__text_width(ui, p->font, p->size, line, a1 - L->start, false);
+                    cui_draw_rect(ui, (cui_rect){ r.x + xa, ty + fh - 1.5f, xb - xa, 1.0f }, CUI_CORNERS(0), p->text);
+                }
+                if (caret_line) {
+                    float cx = r.x + cui__text_width(ui, p->font, p->size, line, p->cursor - L->start, false);
+                    cui_draw_rect(ui, (cui_rect){ roundf(cx * ui->scale) / ui->scale - 0.5f, ty, 1.5f, fh }, CUI_CORNERS(0.75f), p->caret);
+                }
+                continue;
+            }
             if (p->focused && s0 == s1 && !p->preedit) {
                 bool here = p->cursor >= L->start && (p->cursor < L->end || (p->cursor == L->end && (k == p->line_count - 1 || p->lines[k + 1].start > L->end)));
                 if (k + 1 < p->line_count && p->cursor == p->lines[k + 1].start && p->cursor == L->end) here = false;
@@ -309,6 +322,25 @@ static int cui__insert(char *buf, int *len, size_t cap, int pos, const char *s, 
     }
     *len += m;
     return m;
+}
+
+/* The text as shown while the input method composes in a field: the composition put in at the caret (frame memory),
+ * so it wraps, grows the field and scrolls as typed text does; the field's own text when not composing. *at: where
+ * the composition starts in what is returned, -1 none */
+const char *cui__edit_shown(cui_ctx *ui, bool composing, const char *buf, int len, int cursor, int *shown_len, int *at) {
+    *shown_len = len;
+    if (at) *at = -1;
+    int n = ui->preedit.len;
+    if (!composing || n <= 0 || cursor < 0 || cursor > len) return buf;
+    char *s = cui__frame_alloc(ui, (size_t)len + (size_t)n + 1);
+    if (!s) return buf;
+    memcpy(s, buf, (size_t)cursor);
+    memcpy(s + cursor, ui->preedit.text, (size_t)n);
+    memcpy(s + cursor + n, buf + cursor, (size_t)(len - cursor));
+    s[len + n] = 0;
+    *shown_len = len + n;
+    if (at) *at = cursor;
+    return s;
 }
 
 /* Lines for a multi-line layout at the given width. */
@@ -594,18 +626,25 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
     cui_edit_state *e = c->e;
     cui_rect area = c->area;
     int len = c->len = (int)strlen(c->buf);
+    /* while the input method composes here: the composition counts as text at the caret, its caret is the one kept in
+     * view and told to the input method (a long one at the end of a line wraps, or scrolls a single line, not cut off) */
+    bool composing = res->focused && ui->preedit.len > 0 && !c->password;
+    int caret = e->cursor + (composing ? ui->preedit.caret : 0);
     if (!c->multiline) {
-        float cx = cui__x_at(ui, &c->measure, c->buf, len, e->cursor);
-        float full = cui__x_at(ui, &c->measure, c->buf, len, len);
+        float pre = composing ? cui__text_width(ui, c->font, c->size, ui->preedit.text, ui->preedit.len, false) : 0;
+        float cx = cui__x_at(ui, &c->measure, c->buf, len, e->cursor) + (composing ? cui__text_width(ui, c->font, c->size, ui->preedit.text, ui->preedit.caret, false) : 0);
+        float full = cui__x_at(ui, &c->measure, c->buf, len, len) + pre;
         if (area.w > 0) {
             if (cx - e->scroll_x > area.w - 2) e->scroll_x = cx - area.w + 2;
             if (cx - e->scroll_x < 0) e->scroll_x = cx;
             if (full - e->scroll_x < area.w - 2) e->scroll_x = CUI_MAX(0, full - area.w + 2);
         }
     } else if (area.h > 0) {
-        if (res->changed) c->nlines = cui__edit_lines(ui, c->font, c->size, c->buf, len, area.w, &c->lines);
-        if (res->changed || c->moved || e->selecting) {   /* follow the caret only when it moved */
-            int ln = cui__line_of(c->lines, c->nlines, e->cursor);
+        int shown_len;
+        const char *shown = cui__edit_shown(ui, composing, c->buf, len, e->cursor, &shown_len, NULL);
+        if (res->changed || composing) c->nlines = cui__edit_lines(ui, c->font, c->size, shown, shown_len, area.w, &c->lines);
+        if (res->changed || c->moved || e->selecting || composing) {   /* follow the caret only when it moved (or composes) */
+            int ln = cui__line_of(c->lines, c->nlines, caret);
             float cy = ln * c->line_h;
             if (cy - e->scroll_y > area.h - c->line_h) e->scroll_y = cy - area.h + c->line_h;
             if (cy - e->scroll_y < 0) e->scroll_y = cy;
@@ -615,11 +654,14 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
     }
     if (ui->platform.set_text_input_rect) {
         cui_rect cr = area;
-        if (!c->multiline) cr.x = area.x + cui__x_at(ui, &c->measure, c->buf, len, e->cursor) - e->scroll_x;
+        if (!c->multiline) cr.x = area.x + cui__x_at(ui, &c->measure, c->buf, len, e->cursor) - e->scroll_x
+                                  + (composing ? cui__text_width(ui, c->font, c->size, ui->preedit.text, ui->preedit.caret, false) : 0);
         else if (c->nlines > 0) {   /* the caret's line, so the candidate list opens under it, not under the whole area */
-            int ln = cui__line_of(c->lines, c->nlines, e->cursor);
+            int shown_len;
+            const char *shown = cui__edit_shown(ui, composing, c->buf, len, e->cursor, &shown_len, NULL);
+            int ln = cui__line_of(c->lines, c->nlines, caret);
             const cui_text_layout_line *L = &c->lines[ln];
-            cr.x = area.x + cui__text_width(ui, c->font, c->size, c->buf + L->start, e->cursor - L->start, false);
+            cr.x = area.x + cui__text_width(ui, c->font, c->size, shown + L->start, caret - L->start, false);
             cr.y = area.y + (float)ln * c->line_h - e->scroll_y;
             cr.h = c->line_h;
         }
@@ -860,7 +902,16 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
     }
     if (multiline) {
         cui_rect a = area;
-        p->line_count = cui__edit_lines(ui, font, size, p->buf, len, a.w > 0 ? a.w : 200, &p->lines);
+        if (p->preedit) {   /* the text with the composition in it, wrapped as one: the caret inside the composition */
+            int shown_len, at;
+            p->buf = cui__edit_shown(ui, true, p->buf, p->len, p->cursor, &shown_len, &at);
+            if (at >= 0) {
+                p->len = shown_len;
+                p->preedit_at = at;
+                p->cursor = p->anchor = at + p->preedit_caret;
+            } else p->preedit = NULL;
+        }
+        p->line_count = cui__edit_lines(ui, font, size, p->buf, p->len, a.w > 0 ? a.w : 200, &p->lines);
     }
     an_->paint = multiline && !disabled ? cui__paint_scrollable_edit : cui__paint_edit;
     an_->paint_data = p;

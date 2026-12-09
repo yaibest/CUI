@@ -1097,6 +1097,42 @@ static cui_rect g_ime_caret;
 static int g_ime_calls;
 static void ime_rect(void *u, cui_rect r) { (void)u; g_ime_caret = r; g_ime_calls++; }
 
+/* a composition at the end of a full line: wrapped onto the next line in a text area, scrolled into view in a single
+ * line field; the input method told where its caret is (it was drawn past the right edge, cut off) */
+static void test_ime_composition_end(void) {
+    printf("text fields: a long composition at the end of the line stays in view\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = ime_rect });
+    area_ctx a;
+    memset(&a, 0, sizeof a);
+    strcpy(a.buf, "a line of text that nearly fills");
+    strcpy(a.other, "a field nearly full of text");
+    run(ui, build_area, &a, 2);
+    cui_rect area = rect_of(ui, a.id);
+    click_at(ui, build_area, &a, area.x + 12, area.y + 10);
+    key(ui, build_area, &a, CUI_KEY_END, 0);
+    cui_rect before = g_ime_caret;
+    const char *pre = "\xe4\xb8\xad\xe6\x96\x87\xe8\xbe\x93\xe5\x85\xa5\xe6\xb3\x95\xe7\x9a\x84\xe9\xa2\x84\xe7\xbc\x96"
+                      "\xe8\xbe\x91\xe6\x96\x87\xe5\xad\x97\xe5\xbe\x88\xe9\x95\xbf";   /* 中文输入法的预编辑文字很长 */
+    cui_input_preedit(ui, pre, -1);
+    run(ui, build_area, &a, 2);
+    CHECK(g_ime_caret.y > before.y + 1);                       /* wrapped onto the next line */
+    CHECK(g_ime_caret.x >= area.x && g_ime_caret.x <= area.x + area.w);
+    CHECK(strcmp(a.buf, "a line of text that nearly fills") == 0);   /* not typed in */
+    cui_input_preedit(ui, "", 0);
+    run(ui, build_area, &a, 2);
+    CHECK_NEAR(g_ime_caret.y, before.y, 0.01);                 /* over: back where it was */
+    cui_rect field = rect_of(ui, a.other_id);
+    click_at(ui, build_area, &a, field.x + 12, field.y + field.h / 2);
+    key(ui, build_area, &a, CUI_KEY_END, 0);
+    cui_input_preedit(ui, pre, -1);
+    run(ui, build_area, &a, 2);
+    CHECK(g_ime_caret.x <= field.x + field.w);                 /* the line scrolled: its caret in the field */
+    cui_input_preedit(ui, "", 0);
+    run(ui, build_area, &a, 1);
+    cui_destroy(ui);
+}
+
 static void test_textarea_ime_caret(void) {
     printf("text area: the IME is told the caret's line, not the whole area\n");
     cui_ctx *ui = new_ctx();
@@ -1585,6 +1621,48 @@ static void test_nested_textarea_mixed_wheel(void) {
     run(ui, build_nested_textarea, &a, 1);
     CHECK(rect_of(ui, a.id).x < before_shift.x);
     CHECK_NEAR(rect_of(ui, a.id).y, before_shift.y, 0.01);
+    cui_destroy(ui);
+}
+
+/** A strip that scrolls only sideways (a wide code block) inside a page that scrolls down. */
+typedef struct { cui_id strip, below; } strip_ctx;
+static void build_strip_page(cui_ctx *ui, void *user) {
+    strip_ctx *c = user;
+    cui_scroll(ui, .id = "page", .height = CUI_PX(200), .width = CUI_PX(320)) {
+        cui_box(ui, .height = CUI_PX(40)) {}
+        cui_box(ui, .width = CUI_FILL, .radius = 8) {
+            cui_scroll(ui, .id = "strip", .width = CUI_FILL, .height = CUI_PX(60), .horizontal = true) {
+                cui_box(ui, .id = "wide", .width = CUI_PX(900), .height = CUI_PX(60)) {}
+            }
+        }
+        c->strip = cui_make_id(ui, "wide");
+        cui_box(ui, .id = "below", .height = CUI_PX(600)) {}
+        c->below = cui_make_id(ui, "below");
+    }
+}
+/** the plain wheel over the strip scrolls the page; Shift and the wheel scroll the strip */
+static void test_strip_in_page_wheel(void) {
+    printf("scroll: a sideways strip leaves the plain wheel to the page\n");
+    cui_ctx *ui = new_ctx();
+    strip_ctx c = { 0 };
+    run(ui, build_strip_page, &c, 3);
+    cui_rect s0 = rect_of(ui, c.strip);
+    cui_input_mouse_move(ui, 100, s0.y + 30);
+    run(ui, build_strip_page, &c, 1);
+    cui_input_scroll(ui, 0, -1);
+    run(ui, build_strip_page, &c, 20);
+    cui_rect s1 = rect_of(ui, c.strip);
+    CHECK(s1.y < s0.y - 1);            /* the page went down */
+    CHECK_NEAR(s1.x, s0.x, 0.01);      /* the strip stayed */
+    if (!(s1.y < s0.y - 1)) printf("    strip y %.1f -> %.1f\n", s0.y, s1.y);
+    cui_input_mouse_move(ui, 100, s1.y + 30);
+    cui_input_key(ui, CUI_KEY_NONE, false, CUI_MOD_SHIFT);
+    cui_input_scroll(ui, 0, -1);
+    run(ui, build_strip_page, &c, 20);
+    cui_input_key(ui, CUI_KEY_NONE, false, 0);
+    cui_rect s2 = rect_of(ui, c.strip);
+    CHECK(s2.x < s1.x - 1);            /* sideways */
+    CHECK_NEAR(s2.y, s1.y, 0.01);
     cui_destroy(ui);
 }
 
@@ -10897,6 +10975,7 @@ int main(void) {
     test_composer_trailing_newline();
     test_markdown_first_width();
     test_textarea_ime_caret();
+    test_ime_composition_end();
     test_nested_textarea_wheel();
     test_canvas_wheel();
     test_image_update();
@@ -10905,6 +10984,7 @@ int main(void) {
     test_focus_scope_canvas();
     test_nested_focus();
     test_nested_textarea_mixed_wheel();
+    test_strip_in_page_wheel();
     test_canvas_rail_wheel();
     test_number_edit_commit();
     test_searchable_select_reopen();

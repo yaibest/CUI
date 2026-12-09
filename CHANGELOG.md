@@ -134,6 +134,9 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Wheel input an app gives in the middle of a frame (a test driver's) goes to the innermost scroll area under the pointer that can move, not to one whose content fits it, such as a short sideways strip inside a page.
+- Text fields: an input method's composition is laid out with the text, at the caret: in a text area it wraps onto the next line and grows the area (the chat composer too), in a single-line field it scrolls into view, and the input method is told where the composition's caret is. A long composition at the end of a line was drawn past the field's edge and cut off. See [Text field](docs/components.md#text-field).
+
 - Text areas and the chat composer: a text ending in a new line (Shift+Enter at its end) had two empty lines after it, so the field grew a line too tall and the caret sat a line below where the next character goes, until one was typed. It has one.
 - `cui_markdown`: a new view wraps at the width inside the nearest box around it that was laid out, where it took min(window, 640) and wrapped again a frame later (a chat's reply that came in whole was one line for a frame).
 - `cui_scroll_stick_end` gives way in a frame where the person moved the scroll area up (the wheel, the scroll bar): their move stands, where it was taken back to the end, so a chat that follows its end lost the first wheel step. `cui_scroll_info.target_y` says where the offset is going. See [Scrolling](docs/layout.md#scrolling).

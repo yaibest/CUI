@@ -1088,7 +1088,11 @@ int cui_chat_composer_ex(cui_ctx *ui, const char *id_str, char *buf, size_t cap,
     int lines = 1;
     if (fr.w > 0) {
         cui_text_layout_line *wl = NULL;
-        lines = cui__edit_lines(ui, CUI_FONT_BODY, size, buf, (int)strlen(buf), fr.w, &wl);
+        /* with the input method's composition in it: a long one at the end grows the box a line, not cut off */
+        cui_edit_state *fe = cui_state(ui, ids.fid, sizeof *fe);
+        int shown_len, len = (int)strlen(buf);
+        const char *shown = cui__edit_shown(ui, ui->focus == ids.fid, buf, len, fe->cursor, &shown_len, NULL);
+        lines = cui__edit_lines(ui, CUI_FONT_BODY, size, shown, shown_len, fr.w, &wl);
     }
     int maxl = o->max_lines > 0 ? o->max_lines : 8;
     lines = CUI_CLAMP(lines, 1, maxl);
