@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- Dock: `cui_dock_opts.steady` measures the pointer's distance from where each icon is at rest, not from where it grew to, so an icon never grows itself away from under the pointer; `.max_width` keeps the dock within a width (the icons shrink to fit); `.scroll` makes a dock that would not fit even at the smallest icons scroll sideways. `cui_dock_item_opts.paint` (with `.paint_data`, `.paint_size`) draws an item yourself, as it grows. Zeroed, they leave the dock as it was. See [Dock](docs/components-more.md#dock).
 - `cui_syntax_kind` has twelve finer kinds for an app's spans (`CUI_SYNTAX_BUILTIN` … `CUI_SYNTAX_WARNING`) and `cui_theme.syntax` a slot for each (`CUI_SYNTAX_SLOTS`, 22); one without a color takes the color of the kind it refines, so spans and themes made for the ten kinds look the same. See [Code block](docs/components-more.md).
 - Windows & X11: `cui_app_desc.custom_titlebar`, `cui_app_drag_window` and `cui_app_titlebar_double_click` now remove the system title bar (`WM_NCCALCSIZE` + DWM shadows/Win11 rounded corners on Windows; `_MOTIF_WM_HINTS` + `_NET_WM_MOVERESIZE` edge resize and drag on X11) while keeping native resizing, moving and maximize/restore.
 - `cui_app_quit_asked` tells a quit of the application (macOS Cmd-Q, its menu, the Dock) from its window closed; `cui_app_keep_running` declines either; `cui_app_activate` brings the window to the front.

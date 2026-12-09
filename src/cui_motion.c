@@ -603,7 +603,7 @@ void cui_loader_ex(cui_ctx *ui, const cui_loader_opts *o) {
 /* Dock                                                                     */
 /* ------------------------------------------------------------------------ */
 
-struct cui_dock_build { cui_id id; float size, mag, gap; bool hot; int k, seps; struct cui_dock_build *prev; };
+struct cui_dock_build { cui_id id; float size, mag, gap; bool hot, steady, scrolls; float x0; int k, seps; struct cui_dock_build *prev; };
 typedef struct { int items, seps; } cui__dock_count;
 
 typedef struct { cui_spring s, press; float hover; } cui__dock_item_state;
@@ -620,17 +620,25 @@ void cui_dock_begin(cui_ctx *ui, const char *id_str, const cui_dock_opts *o) {
     /* on a narrow screen the icons get smaller so the whole dock stays on it */
     cui__dock_count *dc = cui_state(ui, b->id ^ 0xD0C5u, sizeof *dc);
     b->gap = 8;
+    float most = o->max_width > 0 ? CUI_MIN(ui->vw - 32, o->max_width) : ui->vw - 32;
+    bool scrolls = false;
     if (dc->items > 0) {
-        /* viewport less a page margin and the dock's own padding; tighter gaps on phones */
-        float gaps = (float)(dc->items + dc->seps - 1), room = ui->vw - 32 - 16 - (float)dc->seps;
+        /* viewport (or max_width) less a page margin and the dock's own padding; tighter gaps on phones */
+        float gaps = (float)(dc->items + dc->seps - 1), room = most - 16 - (float)dc->seps;
         float fit = floorf((room - 8.0f * gaps) / (float)dc->items);
         if (fit < 36) { b->gap = 4; fit = floorf((room - 4.0f * gaps) / (float)dc->items); }
         /* squeezed onto a narrow screen there is no room to magnify (and no hover on a phone) */
         if (fit < b->size) { b->size = CUI_MAX(24.0f, fit); b->mag = 1; }
+        scrolls = o->scroll && fit < 24;
     }
     b->prev = (struct cui_dock_build *)ui->building.dock;
     ui->building.dock = b;
     cui_rect pr = cui__prev_rect(ui, b->id);
+    b->steady = o->steady;
+    if (dc->items > 0) {   /* where the first icon's left is at rest: the dock is centered, so from its middle */
+        float w0 = 16 + (float)dc->items * b->size + (float)dc->seps + (float)(dc->items + dc->seps - 1) * b->gap;
+        b->x0 = pr.x + pr.w * 0.5f - w0 * 0.5f + 8;
+    }
     float reach = b->size * (b->mag - 1) + 16;
     b->hot = pr.w > 0 && ui->mx >= pr.x - 8 && ui->mx < pr.x + pr.w + 8 && ui->my >= pr.y - reach && ui->my < pr.y + pr.h + 4 && ui->mouse_inside;
     int n = cui__node_new(ui, b->id);
@@ -643,8 +651,12 @@ void cui_dock_begin(cui_ctx *ui, const char *id_str, const cui_dock_opts *o) {
     nd->elevation = CUI_ELEVATION_FLOATING; nd->elevation_alpha = 1;
     nd->self_align = CUI_ALIGN_CENTER;
     nd->h = CUI_PX(b->size + 20);
+    if (scrolls) nd->w = CUI_PX(most);
     cui__open(ui, n);
     cui_push_id(ui, id_str);
+    b->scrolls = scrolls;
+    if (scrolls)   /* the icons in a row of their own that scrolls sideways (the dock keeps its look around it) */
+        cui_row_begin(ui, &(cui_box){ .id = "dock-scroll", .width = CUI_FILL, .height = CUI_FILL, .scroll_x = true, .align = CUI_ALIGN_END, .gap = b->gap });
 }
 
 typedef struct { const char *icon; cui_color bg, fg; bool running; int badge; float hover; } cui__dock_paint;
@@ -670,6 +682,13 @@ static void cui__paint_dock_item(cui_ctx *ui, cui_node *n, void *data) {
     }
 }
 
+/* an item the app draws (cui_dock_item_opts.paint): its function given its rectangle and its copied data */
+typedef struct { void (*fn)(cui_ctx *ui, cui_rect rect, void *user); size_t size; } cui__dock_custom;
+static void cui__paint_dock_custom(cui_ctx *ui, cui_node *n, void *data) {
+    cui__dock_custom *c = data;
+    c->fn(ui, n->rect, c->size ? (void *)(c + 1) : NULL);
+}
+
 bool cui_dock_item_ex(cui_ctx *ui, const char *icon, const char *label, const cui_dock_item_opts *o) {
     cui_dock_item_opts d;
     memset(&d, 0, sizeof d);
@@ -683,7 +702,9 @@ bool cui_dock_item_ex(cui_ctx *ui, const char *icon, const char *label, const cu
     cui__dock_item_state *st = cui_state(ui, iid, sizeof *st);
     float target = 1;
     if (b->hot && pr.w > 0) {
-        float dist = (ui->mx - (pr.x + pr.w * 0.5f)) / (b->size * 2.4f);
+        /* steady: the icon's middle at rest (its place among the icons and separators before it) */
+        float mid = b->steady ? b->x0 + (float)k * (b->size + b->gap) + (float)b->seps * (1 + b->gap) + b->size * 0.5f : pr.x + pr.w * 0.5f;
+        float dist = (ui->mx - mid) / (b->size * 2.4f);
         if (fabsf(dist) < 1) target = 1 + (b->mag - 1) * (0.5f + 0.5f * cosf(dist * CUI_PI));
     }
     if (st->s.x <= 0 || b->mag <= 1) { st->s.x = 1; st->s.v = 0; }
@@ -694,12 +715,21 @@ bool cui_dock_item_ex(cui_ctx *ui, const char *icon, const char *label, const cu
     int n = cui__leaf(ui, iid, CUI_PX(sz), CUI_PX(sz));
     cui_node *nd = &ui->nodes[n];
     nd->scale = st->press.x;
-    cui__dock_paint *p = cui__frame_alloc(ui, sizeof *p);
-    if (cui__color_set(o->color)) { p->bg = cui_color_of(ui, o->color); p->fg = cui__rgba(255, 255, 255, 255); }
-    else { p->bg = ui->mode == CUI_THEME_DARK ? cui_mix(CUI_C(ui, SURFACE_RAISED), CUI_C(ui, FOREGROUND), 0.1f) : CUI_C(ui, SURFACE_MUTED); p->fg = CUI_C(ui, FOREGROUND); }
-    p->icon = icon; p->running = o->running; p->badge = o->badge; p->hover = st->hover;
-    nd->paint = cui__paint_dock_item;
-    nd->paint_data = p;
+    if (o->paint) {   /* the app draws it */
+        cui__dock_custom *c = cui__frame_alloc(ui, sizeof *c + o->paint_size);
+        c->fn = o->paint;
+        c->size = o->paint_size;
+        if (o->paint_size && o->paint_data) memcpy(c + 1, o->paint_data, o->paint_size);
+        nd->paint = cui__paint_dock_custom;
+        nd->paint_data = c;
+    } else {
+        cui__dock_paint *p = cui__frame_alloc(ui, sizeof *p);
+        if (cui__color_set(o->color)) { p->bg = cui_color_of(ui, o->color); p->fg = cui__rgba(255, 255, 255, 255); }
+        else { p->bg = ui->mode == CUI_THEME_DARK ? cui_mix(CUI_C(ui, SURFACE_RAISED), CUI_C(ui, FOREGROUND), 0.1f) : CUI_C(ui, SURFACE_MUTED); p->fg = CUI_C(ui, FOREGROUND); }
+        p->icon = icon; p->running = o->running; p->badge = o->badge; p->hover = st->hover;
+        nd->paint = cui__paint_dock_item;
+        nd->paint_data = p;
+    }
     cui__mark_interactive(ui, n, CUI_IF_FOCUSABLE);
     cui__focus_ring(ui, n, r.focus_visible ? 1.0f : 0.0f);
     ui->last_id = iid;
@@ -721,6 +751,7 @@ void cui_dock_separator(cui_ctx *ui) {
 void cui_dock_end(cui_ctx *ui) {
     struct cui_dock_build *b = (struct cui_dock_build *)ui->building.dock;
     if (!b) return;
+    if (b->scrolls) cui_box_end(ui);
     cui_pop_id(ui);
     cui__close(ui);
     cui__dock_count *dc = cui_state(ui, b->id ^ 0xD0C5u, sizeof *dc);

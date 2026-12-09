@@ -86,3 +86,4 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_scroll_hold` keeps its room for three seconds at most (fix) | a tool row folded by hand, or a running conversation reopened, no longer leaves a screen of empty room until the turn ends |
 | a trailing new line is one empty line in a text area, not two (fix) | Shift+Enter at the end of the composer no longer leaves a blank line above the caret |
 | `cui_app_quit_asked`, `cui_app_keep_running`, `cui_app_activate` | ⌘Q quits everything (the background too, asking first when it works) while closing the window only closes it; a second launch brings the window to the front |
+| `cui_dock_opts.steady` / `.max_width` / `.scroll`, `cui_dock_item_opts.paint` | the project Dock along the status bar (batch 14): icons that grow by their place at rest, within the window, scrolling past the smallest size, each a project tile ycode paints |

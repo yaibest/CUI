@@ -53,6 +53,52 @@ static cui_vec2 center(cui_rect r) { cui_vec2 c = { r.x + r.w / 2, r.y + r.h / 2
 
 /* ------------------------------------------------------------------------ */
 
+/* the dock's steady option: the pointer on an icon at rest makes it the biggest, its neighbours the same on both
+ * sides, the far ones not at all; away from the dock, all at rest; max_width shrinks the icons to fit */
+typedef struct { int n; bool steady; float max_width; cui_rect r[12]; int clicked; } dock_case;
+static void build_dock_case(cui_ctx *ui, void *user) {
+    dock_case *c = user;
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .justify = CUI_JUSTIFY_END) {
+        cui_dock(ui, "dock", .steady = c->steady, .max_width = c->max_width) {
+            for (int i = 0; i < c->n; i++) {
+                if (cui_dock_item(ui, CUI_ICON_FOLDER, NULL)) c->clicked = i;
+                c->r[i] = cui_last_rect(ui);
+            }
+        }
+    }
+}
+
+static void test_dock_steady(void) {
+    printf("dock steady\n");
+    cui_ctx *ui = new_ctx();
+    dock_case c = { .n = 9, .steady = true };
+    cui_input_mouse_move(ui, 10, 10);
+    run(ui, build_dock_case, &c, 3);
+    float rest = c.r[0].w;
+    CHECK(rest > 20);
+    for (int i = 0; i < c.n; i++) CHECK(fabsf(c.r[i].w - rest) < 0.01f);
+    cui_vec2 mid = center(c.r[4]);
+    cui_input_mouse_move(ui, mid.x, mid.y);
+    run(ui, build_dock_case, &c, 30);
+    CHECK(c.r[4].w > rest * 1.4f);
+    for (int i = 0; i < c.n; i++) if (i != 4) CHECK(c.r[i].w < c.r[4].w);
+    CHECK(fabsf(c.r[3].w - c.r[5].w) < 0.5f && fabsf(c.r[2].w - c.r[6].w) < 0.5f);   /* the same on both sides */
+    CHECK(c.r[3].w >= c.r[2].w && c.r[2].w >= c.r[1].w);
+    CHECK(fabsf(c.r[0].w - rest) < 0.5f && fabsf(c.r[8].w - rest) < 0.5f);   /* the far ones at rest */
+    run(ui, build_dock_case, &c, 30);   /* the pointer still: nothing moves on (no growing that moves it under the pointer) */
+    float w4 = c.r[4].w;
+    run(ui, build_dock_case, &c, 10);
+    CHECK(fabsf(c.r[4].w - w4) < 0.01f);
+    cui_input_mouse_move(ui, 10, 10);
+    run(ui, build_dock_case, &c, 30);
+    for (int i = 0; i < c.n; i++) CHECK(fabsf(c.r[i].w - rest) < 0.5f);
+    /* max_width: eight icons in 300 points (their padding 16): smaller than at rest, inside it */
+    dock_case w = { .n = 8, .steady = true, .max_width = 300 };
+    run(ui, build_dock_case, &w, 3);
+    CHECK(w.r[0].w < rest && w.r[7].x + w.r[7].w - w.r[0].x <= 300 - 16);
+    cui_destroy(ui);
+}
+
 static void test_color(void) {
     printf("color\n");
     cui_color w = cui_oklch(1, 0, 0, 1), b = cui_oklch(0, 0, 0, 1);
@@ -11031,6 +11077,7 @@ int main(void) {
     test_truncated_tooltip();
     test_tooltip_hover_delay();
     test_truncated_tooltip_covered();
+    test_dock_steady();
     test_number_roll();
     test_long_number_roll();
     test_stress();
