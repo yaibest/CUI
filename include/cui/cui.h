@@ -2584,12 +2584,20 @@ typedef struct cui_dock_opts {
     int _;
     float size;
     float magnify;             /* how much the icon under the pointer grows, default 1.55 */
+    float max_width;           /* the widest it gets (0: the window less a margin); the icons shrink to fit it */
+    bool steady;               /* the pointer's distance measured from where the icons are at rest, not where they grew to:
+                                  no growing that moves an icon and so changes how much it grows */
+    bool scroll;               /* past the smallest icons (24), it scrolls sideways instead of running out of its width
+                                  (the icons do not grow then) */
 } cui_dock_opts;
 typedef struct cui_dock_item_opts {
     int _;
     cui_color color;
     bool running;              /* a small dot under the icon */
     int badge;                 /* a count badge on the icon ("99+" above 99); 0 for none */
+    void (*paint)(cui_ctx *ui, cui_rect rect, void *user);   /* (a cui_paint_fn) draws the item itself in its rectangle, as it grows (in place of the icon, dot and badge) */
+    const void *paint_data;    /* copied, as for cui_canvas */
+    size_t paint_size;
 } cui_dock_item_opts;
 CUI_API void cui_dock_begin(cui_ctx *ui, const char *id, const cui_dock_opts *opts);
 CUI_API bool cui_dock_item_ex(cui_ctx *ui, const char *icon, const char *label, const cui_dock_item_opts *opts);
