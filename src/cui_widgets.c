@@ -1190,12 +1190,15 @@ cui_canvas_result cui_canvas_ex(cui_ctx *ui, const char *id_str, cui_size w, cui
         flags |= CUI_IF_FOCUSABLE;
         if (opts->component_input) flags |= CUI_IF_COMPONENT_INPUT | CUI_IF_TEXT;
     }
-    cui_interact r = cui__interact(ui, id, flags);
+    bool passive = opts && opts->no_input && !opts->focusable;   /* paint only: no hit, the pointer goes through */
     res.rect = cui__prev_rect(ui, id);
-    res.hovered = r.hovered; res.pressed = r.pressed; res.clicked = r.clicked;
+    if (!passive) {
+        cui_interact r = cui__interact(ui, id, flags);
+        res.hovered = r.hovered; res.pressed = r.pressed; res.clicked = r.clicked;
+    }
     res.mouse.x = ui->mx - res.rect.x; res.mouse.y = ui->my - res.rect.y;
     int i = cui__leaf(ui, id, w, h);
-    cui__mark_interactive(ui, i, flags);
+    if (!passive) cui__mark_interactive(ui, i, flags);
     if (paint) {
         cui__canvas_paint *p = cui__frame_alloc(ui, sizeof *p);
         p->fn = paint;

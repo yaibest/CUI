@@ -64,6 +64,18 @@ rectangle.
 cui_canvas_ex(ui, "guide", CUI_PX(1), CUI_FILL, paint_guide, NULL, 0, &(cui_canvas_opts){ .unclipped = true });
 ```
 
+A canvas takes the pointer over its rectangle. Pass `.no_input = true` for one that only
+paints: the pointer reaches what is under it. Stacked after another part in a `CUI_STACK`
+box, it draws over that part (a frame round a text box, a light running along its border)
+while the part still takes every click and key.
+
+```c
+cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL) {
+    cui_chat_composer(ui, "composer", buf, sizeof buf);
+    cui_canvas_ex(ui, "frame", CUI_FILL, CUI_FILL, paint_frame, NULL, 0, &(cui_canvas_opts){ .no_input = true });
+}
+```
+
 ### Keyboard focus
 
 Pass `cui_canvas_ex` the option `.focusable = true` to make the canvas a
@@ -124,6 +136,7 @@ All coordinates are in points; CUI handles the display scale.
 | `cui_draw_circle(ui, center, radius, color)` | |
 | `cui_draw_line(ui, a, b, thickness, color)` | Anti-aliased |
 | `cui_draw_polyline(ui, points, n, thickness, color, closed)` | With joins |
+| `cui_draw_polyline_colors(ui, points, colors, n, thickness, closed)` | A color at each point, blended along the line (a gradient stroke, one piece with no seams) |
 | `cui_draw_polygon(ui, points, n, color)` | Convex, anti-aliased |
 | `cui_draw_arc(ui, center, radius, a0, a1, thickness, color)` | Angles in radians |
 | `cui_draw_text(ui, font, size, pos, color, text, len)` | `len` -1 for the whole string |

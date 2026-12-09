@@ -5359,6 +5359,8 @@ CUI_API void cui_draw_rect_gradient(cui_ctx *ui, cui_rect r, cui_corners radius,
 CUI_API void cui_draw_shadow(cui_ctx *ui, cui_rect r, cui_corners radius, float blur, float spread, cui_vec2 offset, cui_color color);
 CUI_API void cui_draw_line(cui_ctx *ui, cui_vec2 a, cui_vec2 b, float thickness, cui_color color);
 CUI_API void cui_draw_polyline(cui_ctx *ui, const cui_vec2 *points, int count, float thickness, cui_color color, bool closed);
+/* the same line with a color at each point, blended along each segment: one stroke with no seams where the colors change */
+CUI_API void cui_draw_polyline_colors(cui_ctx *ui, const cui_vec2 *points, const cui_color *colors, int count, float thickness, bool closed);
 CUI_API void cui_draw_polygon(cui_ctx *ui, const cui_vec2 *points, int count, cui_color color);   /* convex */
 CUI_API void cui_draw_circle(cui_ctx *ui, cui_vec2 center, float radius, cui_color color);
 CUI_API void cui_draw_arc(cui_ctx *ui, cui_vec2 center, float radius, float a0, float a1, float thickness, cui_color color);
@@ -5392,6 +5394,8 @@ typedef struct cui_canvas_opts {
     bool component_input; /* requires focusable; the host routes keys instead of button activation */
     bool unclipped;       /* paint may reach past the canvas's own box (still inside its ancestors' clips):
                            * a guide line through the gap between rows; input stays on the box */
+    bool no_input;        /* paint only: the canvas takes no pointer input and the pointer reaches what is
+                           * under it (a frame drawn over another part in a CUI_STACK); not with focusable */
 } cui_canvas_opts;
 CUI_API cui_canvas_result cui_canvas_ex(cui_ctx *ui, const char *id, cui_size width, cui_size height, cui_paint_fn paint, const void *user, size_t user_size, const cui_canvas_opts *opts);
 /* Request focus for a submitted canvas with component_input enabled. The last

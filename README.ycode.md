@@ -89,4 +89,6 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_dock_opts.steady` / `.max_width` / `.scroll`, `cui_dock_item_opts.paint` | the project Dock along the status bar (batch 14): icons that grow by their place at rest, within the window, scrolling past the smallest size, each a project tile ycode paints |
 | a text field's input method composition wraps, grows the field and scrolls into view as typed text does; the input method is told the composition's caret (fix) | a Chinese composition at the end of a full composer line was drawn past the edge and cut off |
 | wheel input given in the middle of a frame goes to the innermost scroll area that can move, not to one that fits its content (fix) | the self tests' wheel over a conversation with a short code block in it (code blocks scroll sideways now) |
+| `cui_canvas_opts.no_input` (a canvas that only paints; the pointer goes through) | the light running round the composer while its agent works, drawn over the composer's border without taking its clicks |
+| `cui_draw_polyline_colors` | that light is one gradient stroke; lines drawn segment by segment left a darker tick at every joint |
 | `cui_strings.month_year`, `.prev_month`, `.next_month` (a calendar's title as the language writes it, its arrows' tooltips) | the usage page's period picker in Chinese: "2026年12月", "上个月" |

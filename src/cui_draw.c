@@ -261,14 +261,16 @@ static void cui__solid_vertex(cui_vertex *v, float x, float y, cui_color c) {
     v->x = x; v->y = y; v->mode = CUI_SHADE_SOLID; v->color = c;
 }
 
-static void cui__polyline_px(cui_ctx *ui, const cui_vec2 *pts, int n, float thick, cui_color col, bool closed) {
+/* cols: NULL, or a color a point (already resolved), blended along each segment; else col for all */
+static void cui__polyline_px(cui_ctx *ui, const cui_vec2 *pts, int n, float thick, cui_color col, const cui_color *cols, bool closed) {
     if (n < 2) return;
     cui__set_texture(ui, 0);
     int segs = closed ? n : n - 1;
     float aa = 1.0f;
     float hw = thick * 0.5f;
     bool thin = hw < 0.5f;
-    if (thin) { col.a = (uint8_t)(col.a * (thick > 0 ? thick : 1)); hw = 0.5f; }
+    float thin_k = thick > 0 ? thick : 1;
+    if (thin) { col.a = (uint8_t)(col.a * thin_k); hw = 0.5f; }
     cui_color trans = col; trans.a = 0;
     /* normals per point */
     cui_vec2 *nrm = cui__frame_alloc(ui, sizeof(cui_vec2) * (size_t)n);
@@ -291,10 +293,12 @@ static void cui__polyline_px(cui_ctx *ui, const cui_vec2 *pts, int n, float thic
         float d2 = mx * mx + my * my;
         if (d2 > 0.000001f) { float inv = 1.0f / d2; if (inv > 25.0f) inv = 25.0f; mx *= inv; my *= inv; }
         float p = hw, o = hw + aa;
-        cui__solid_vertex(&v[i * 4 + 0], pts[i].x + mx * o, pts[i].y + my * o, trans);
-        cui__solid_vertex(&v[i * 4 + 1], pts[i].x + mx * p, pts[i].y + my * p, col);
-        cui__solid_vertex(&v[i * 4 + 2], pts[i].x - mx * p, pts[i].y - my * p, col);
-        cui__solid_vertex(&v[i * 4 + 3], pts[i].x - mx * o, pts[i].y - my * o, trans);
+        cui_color ci = col, ti = trans;
+        if (cols) { ci = cols[i]; if (thin) ci.a = (uint8_t)(ci.a * thin_k); ti = ci; ti.a = 0; }
+        cui__solid_vertex(&v[i * 4 + 0], pts[i].x + mx * o, pts[i].y + my * o, ti);
+        cui__solid_vertex(&v[i * 4 + 1], pts[i].x + mx * p, pts[i].y + my * p, ci);
+        cui__solid_vertex(&v[i * 4 + 2], pts[i].x - mx * p, pts[i].y - my * p, ci);
+        cui__solid_vertex(&v[i * 4 + 3], pts[i].x - mx * o, pts[i].y - my * o, ti);
     }
     uint32_t *ix = cui__idx(ui, segs * 18 + caps * 18);
     for (int i = 0; i < segs; i++) {
@@ -313,7 +317,9 @@ static void cui__polyline_px(cui_ctx *ui, const cui_vec2 *pts, int n, float thic
             uint32_t a = base + (uint32_t)end * 4, c = base + (uint32_t)(n * 4 + e * 4);
             for (int k = 0; k < 4; k++) {
                 cui_vertex *src = &v[end * 4 + k];
-                cui__solid_vertex(&v[n * 4 + e * 4 + k], src->x + t.x, src->y + t.y, trans);
+                cui_color te = trans;
+                if (cols) { te = cols[end]; te.a = 0; }
+                cui__solid_vertex(&v[n * 4 + e * 4 + k], src->x + t.x, src->y + t.y, te);
             }
             uint32_t q[18] = { a + 0, c + 0, c + 1, a + 0, c + 1, a + 1,
                                a + 1, c + 1, c + 2, a + 1, c + 2, a + 2,
@@ -336,7 +342,16 @@ void cui_draw_polyline(cui_ctx *ui, const cui_vec2 *pts, int n, float thick, cui
     if (n < 2 || col.a == 0) return;
     cui_xform x = cui__xf(ui);
     col = cui__xa(col, x.alpha);
-    cui__polyline_px(ui, cui__xf_points(ui, pts, n), n, thick * ui->scale * x.scale, col, closed);
+    cui__polyline_px(ui, cui__xf_points(ui, pts, n), n, thick * ui->scale * x.scale, col, NULL, closed);
+}
+
+void cui_draw_polyline_colors(cui_ctx *ui, const cui_vec2 *pts, const cui_color *cols, int n, float thick, bool closed) {
+    if (n < 2 || !cols) return;
+    cui_xform x = cui__xf(ui);
+    cui_color *c = cui__frame_alloc(ui, sizeof(cui_color) * (size_t)n);
+    if (!c) return;
+    for (int i = 0; i < n; i++) c[i] = cui__xa(cui_color_of(ui, cols[i]), x.alpha);
+    cui__polyline_px(ui, cui__xf_points(ui, pts, n), n, thick * ui->scale * x.scale, c[0], c, closed);
 }
 
 void cui_draw_line(cui_ctx *ui, cui_vec2 a, cui_vec2 b, float thick, cui_color col) {
