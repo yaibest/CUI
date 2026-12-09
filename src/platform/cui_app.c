@@ -266,7 +266,7 @@ static void cui__app_begin(cui_app *app) {
     cui__plat_metrics(app, &w, &h, &s, &fw, &fh);
     cui_set_viewport(app->ui, w, h, s);
     double now = cui__plat_now();
-    float dt = (float)(now - app->last_time);
+    float dt = app->desc.fixed_dt > 0 ? app->desc.fixed_dt : (float)(now - app->last_time);
     app->last_time = now;
     if (dt <= 0) dt = 1.0f / 120.0f;
     cui_begin_frame(app->ui, dt);
@@ -291,7 +291,13 @@ bool cui_app_frame(cui_app *app) {
     if (!app->running) return false;
     cui_ctx *ui = app->ui;
     double timeout;
-    if (app->desc.continuous || cui_needs_redraw(ui) || !app->presented_once) {
+    if (app->desc.fixed_dt > 0) {
+        /* recording: one frame per fixed period, counted from when the last one began */
+        timeout = 0;
+        double until = app->last_time + app->desc.fixed_dt;
+        for (double left = until - cui__plat_now(); left > 0.0005 && app->running; left = until - cui__plat_now())
+            cui__plat_wait(app, left);
+    } else if (app->desc.continuous || cui_needs_redraw(ui) || !app->presented_once) {
         /* Animation frames come at the display's rate. With vsync the swap waits for it; the
          * software renderer, and drivers that ignore the swap interval (software GL, settings
          * that force vsync off), are paced by the clock instead of drawing frames nobody sees. */

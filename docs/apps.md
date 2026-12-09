@@ -37,6 +37,7 @@ cui_app_destroy(app);
 | `min_width`, `min_height` | The smallest size the user can resize to, default 360 by 280. |
 | `fixed_size` | The window cannot be resized. |
 | `continuous` | Draw every frame even when nothing changes, for games and video. |
+| `fixed_dt` | Recording a video: every frame advances `cui_time` by exactly this many seconds, and frames come at that rate, so a captured sequence plays animations at their true speed. 0 (the default) uses the clock. |
 | `no_vsync` | With OpenGL, do not wait for the display. Frames are still capped at 120 Hz or the refresh rate. |
 | `hidden` | Create the window without showing it, for tests. On macOS the app also stays out of the Dock and the app switcher and never takes the focus. Frames still render, so `cui_app_screenshot` works. |
 | `renderer` | `CUI_RENDERER_AUTO` (default), `CUI_RENDERER_OPENGL`, `CUI_RENDERER_SOFTWARE` or `CUI_RENDERER_GPU` (Direct3D 12, Vulkan or Metal, in builds that have it; OpenGL if it cannot start). |

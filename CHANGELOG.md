@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_app_desc.fixed_dt`: for recording a video, every frame advances `cui_time` by exactly that many seconds and frames come at that rate, so the animations in a captured frame sequence run at their true speed whatever a frame cost. See [Apps](docs/apps.md).
 - `cui_draw_border_beam`: the spotlight card's beam on any rectangle, for a part an app draws itself: the border lit near a point moving round the edge, fading out within a reach. The spotlight card draws its beam with it (no visible change).
 - `cui_popover_opts.bare`: a popover with no panel (no background, border or shadow, no clipping), for content that draws its own surface and may grow past it, such as a dock.
 - `cui_draw_polyline_colors`: a polyline with a color at each point, blended along each segment, drawn as one stroke, so a gradient line has no seams where short segments would overlap. See [Custom components](docs/custom-components.md).

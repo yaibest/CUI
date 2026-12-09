@@ -70,6 +70,12 @@ typedef struct cui_app_desc {
     bool continuous;            /* render every frame even when idle (games, video) */
     bool no_vsync;              /* OpenGL: do not wait for the display; frames are capped at 120 Hz or the refresh rate */
     bool hidden;                /* create the window hidden (tests) */
+    /* Recording a video: when > 0, every frame advances cui_time by exactly this many seconds and
+     * frames come at that rate (drawn every period, as continuous, paced by the clock), so the
+     * animations in a captured frame sequence run at their true speed whatever a frame cost.
+     * A frame that takes longer than the period only delays the next; nothing is skipped.
+     * Default 0: time is the clock's. */
+    float fixed_dt;
     cui_renderer_kind renderer;
     cui_theme_mode theme;
     cui_accent accent;
