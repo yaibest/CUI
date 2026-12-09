@@ -899,6 +899,8 @@ typedef struct cui_popover_opts {
      * its anchor. The card's text stays selectable and its buttons work. */
     bool hover;
     cui_color border;          /* a.a 0: the panel's own border; otherwise this color (a level's color on a problem) */
+    bool bare;                 /* no panel: no background, border or shadow, and it does not clip; for content that draws its
+                                  own surface and may reach past it (a dock's icons growing) */
 } cui_popover_opts;
 CUI_API bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *opts);
 /* Place popover `id` by a rectangle (window coordinates) instead of the part before it: for a

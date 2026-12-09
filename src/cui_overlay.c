@@ -69,6 +69,17 @@ static bool cui__layer_is_open_popup_after(cui_ctx *ui, cui_id layer, cui_popup 
     return false;
 }
 
+/* the layer is a popover opened from popover `id` (built inside it), or from one opened from that, and so on */
+static bool cui__layer_is_inside_popup(cui_ctx *ui, cui_id layer, cui_id id) {
+    for (int depth = 0; depth < 8 && layer && layer != id; depth++) {
+        cui_id up = 0;
+        for (int i = 0; i < ui->popup_count; i++)
+            if (ui->popups[i].id == layer && ui->popups[i].open) { up = ui->popups[i].parent_layer; break; }
+        layer = up;
+    }
+    return layer && layer == id;
+}
+
 void cui_popover_open(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui_make_id(ui, id), true); }
 void cui_popover_close(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui_make_id(ui, id), false); }
 void cui_popover_toggle(cui_ctx *ui, const char *id) {
@@ -98,10 +109,10 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     p->last_frame = ui->frame;
     p->parent_layer = ui->current_layer;
     if (p->open && cui__popup_is_topmost(ui, p) && cui_key_pressed(ui, CUI_KEY_ESCAPE)) { p->open = false; ui->kpressed[CUI_KEY_ESCAPE] = 0; }
-    if (p->open && p->hover) {   /* a hover card: stays while the pointer is on its anchor or on it, closes a moment after it leaves both */
+    if (p->open && p->hover) {   /* a hover card: stays while the pointer is on its anchor, on it or on a popover opened from it, closes a moment after it leaves them */
         bool over_anchor = p->fixed_anchor && ui->mx >= p->anchor_rect.x && ui->mx < p->anchor_rect.x + p->anchor_rect.w
                         && ui->my >= p->anchor_rect.y && ui->my < p->anchor_rect.y + p->anchor_rect.h;
-        if (over_anchor || ui->hot_layer == id) p->out_since = 0;
+        if (over_anchor || cui__layer_is_inside_popup(ui, ui->hot_layer, id)) p->out_since = 0;   /* (on a card opened from it: still on it) */
         else if (p->out_since <= 0) p->out_since = ui->time;
         else if (ui->time - p->out_since > 0.25) p->open = false;
         if (p->open && p->out_since > 0) cui__wakeup_after(ui, 0.27f);
@@ -223,6 +234,14 @@ bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *o) {
     if (shown && o->max_height > 0) {   /* the panel opened by cui__popup_begin is the current node */
         cui_node *n = &ui->nodes[cui__current(ui)];
         n->max_h = o->max_height;
+    }
+    if (shown && o->bare && !o->menu) {   /* the content is its own surface */
+        cui_node *n = &ui->nodes[cui__current(ui)];
+        n->bg = (cui_color){ 0 };
+        n->border = 0;
+        n->elevation = 0;
+        n->elevation_alpha = 0;
+        n->flags &= ~CUI_NF_CLIP;
     }
     return shown;
 }
