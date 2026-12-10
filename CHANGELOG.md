@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- Dock: `cui_dock_opts.hold` (with `.hold_x`) keeps the icons grown as if the pointer rested at `hold_x`, wherever it is, so a menu opened over an icon does not make the dock shrink back while the pointer is on it. Unset, the dock is as it was. See [Dock](docs/components-more.md#dock).
 - `cui_diff_opts.change_action`: a button with that label at the right end of a change's first row, shown on the change under the pointer and the selected one; `cui_diff_result.action` is the change whose button was clicked this frame (-1 otherwise). See [Diff viewer](docs/components-more.md#diff-viewer).
 - `cui_set_zoom` / `cui_zoom`: the whole interface larger or smaller, like a browser's zoom. The viewport given in points is divided by the zoom and the scale to pixels multiplied, so text and shapes are drawn sharp at the new size; pointer and drop positions are divided and the text input rectangle handed to the platform multiplied. It takes effect at the next `cui_set_viewport`. `cui_app_set_zoom` also zooms the window's minimum size (a smaller window grows to it) and, on macOS, places the window buttons in the zoomed title bar band. See [Apps](docs/apps.md).
 - `cui_app_desc.fixed_dt`: for recording a video, every frame advances `cui_time` by exactly that many seconds and frames come at that rate, so the animations in a captured frame sequence run at their true speed whatever a frame cost. See [Apps](docs/apps.md).

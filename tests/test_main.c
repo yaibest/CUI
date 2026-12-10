@@ -55,11 +55,11 @@ static cui_vec2 center(cui_rect r) { cui_vec2 c = { r.x + r.w / 2, r.y + r.h / 2
 
 /* the dock's steady option: the pointer on an icon at rest makes it the biggest, its neighbours the same on both
  * sides, the far ones not at all; away from the dock, all at rest; max_width shrinks the icons to fit */
-typedef struct { int n; bool steady; float max_width; cui_rect r[12]; int clicked; } dock_case;
+typedef struct { int n; bool steady, hold; float max_width, hold_x; cui_rect r[12]; int clicked; } dock_case;
 static void build_dock_case(cui_ctx *ui, void *user) {
     dock_case *c = user;
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .justify = CUI_JUSTIFY_END) {
-        cui_dock(ui, "dock", .steady = c->steady, .max_width = c->max_width) {
+        cui_dock(ui, "dock", .steady = c->steady, .max_width = c->max_width, .hold = c->hold, .hold_x = c->hold_x) {
             for (int i = 0; i < c->n; i++) {
                 if (cui_dock_item(ui, CUI_ICON_FOLDER, NULL)) c->clicked = i;
                 c->r[i] = cui_last_rect(ui);
@@ -96,6 +96,17 @@ static void test_dock_steady(void) {
     dock_case w = { .n = 8, .steady = true, .max_width = 300 };
     run(ui, build_dock_case, &w, 3);
     CHECK(w.r[0].w < rest && w.r[7].x + w.r[7].w - w.r[0].x <= 300 - 16);
+    /* hold: the icons stay grown about hold_x with the pointer far away (a menu open over one) */
+    dock_case h = { .n = 9, .steady = true };
+    cui_input_mouse_move(ui, 10, 10);
+    run(ui, build_dock_case, &h, 30);
+    h.hold = true;
+    h.hold_x = center(h.r[2]).x;
+    run(ui, build_dock_case, &h, 30);
+    CHECK(h.r[2].w > rest * 1.4f && h.r[6].w < rest + 0.5f);
+    h.hold = false;
+    run(ui, build_dock_case, &h, 30);
+    for (int i = 0; i < h.n; i++) CHECK(fabsf(h.r[i].w - rest) < 0.5f);
     cui_destroy(ui);
 }
 

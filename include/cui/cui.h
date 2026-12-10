@@ -2606,6 +2606,9 @@ typedef struct cui_dock_opts {
                                   no growing that moves an icon and so changes how much it grows */
     bool scroll;               /* past the smallest icons (24), it scrolls sideways instead of running out of its width
                                   (the icons do not grow then) */
+    bool hold;                 /* the icons grow as if the pointer rested at hold_x, wherever it is (a menu open over one
+                                  of them: the icons stay as they were when it opened) */
+    float hold_x;
 } cui_dock_opts;
 typedef struct cui_dock_item_opts {
     int _;
