@@ -143,6 +143,10 @@ CUI_API void cui_app_titlebar_double_click(cui_app *app);
  * edge, for laying the bar out beside them; 0 when they do not show over the
  * content (no custom title bar, full screen, other platforms). */
 CUI_API float cui_app_titlebar_buttons_end(cui_app *app);
+/* The whole interface larger or smaller (cui_set_zoom), with what the window holds to the
+ * app's points: the minimum size is desc's min_width and min_height zoomed (a smaller window
+ * grows to it), and the macOS window buttons are placed in the zoomed title bar band. */
+CUI_API void cui_app_set_zoom(cui_app *app, float zoom);
 /* Minimizes the window to the taskbar or the dock. Nothing happens where the window manager
  * does not support it. */
 CUI_API void cui_app_minimize(cui_app *app);

@@ -75,7 +75,8 @@ void cui__app_set_clipboard_cache(cui_app *app, const char *utf8);
 void cui__plat_maximize(cui_app *app);
 void cui__plat_drag_window(cui_app *app);           /* custom_titlebar: move the window with the pressed mouse */
 void cui__plat_titlebar_double_click(cui_app *app);
-float cui__plat_titlebar_buttons_end(cui_app *app); /* 0 when the window buttons are not over the content */
+float cui__plat_titlebar_buttons_end(cui_app *app); /* 0 when the window buttons are not over the content; window points, no zoom */
+void cui__plat_zoom_changed(cui_app *app);         /* cui_app_set_zoom: the minimum size (desc times the zoom) and the window buttons again */
 void cui__plat_minimize(cui_app *app);
 void cui__plat_restore(cui_app *app);
 void cui__plat_activate(cui_app *app);             /* brought to the front, unminimized, given the keyboard */

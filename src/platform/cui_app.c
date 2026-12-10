@@ -1,6 +1,7 @@
 /* The shared app loop: renderer selection, frame pacing, event driven
  * sleeping and screenshots. Backends supply windows and events. */
 #include "cui_platform.h"
+#include <math.h>
 
 static cui_app *cui__current_app;
 static void cui__app_set_clip(void *user, const char *utf8);
@@ -485,7 +486,25 @@ void cui_app_titlebar_double_click(cui_app *app) {
 
 float cui_app_titlebar_buttons_end(cui_app *app) {
     app = cui__app_or_current(app);
-    return app && app->desc.custom_titlebar ? cui__plat_titlebar_buttons_end(app) : 0;
+    return app && app->desc.custom_titlebar ? cui__plat_titlebar_buttons_end(app) / cui_zoom(app->ui) : 0;
+}
+
+void cui_app_set_zoom(cui_app *app, float zoom) {
+    app = cui__app_or_current(app);
+    if (!app) return;
+    float before = cui_zoom(app->ui);
+    cui_set_zoom(app->ui, zoom);
+    float z = cui_zoom(app->ui);
+    if (z == before) return;
+    cui__plat_zoom_changed(app);
+    /* the minimum size is the desc's in zoomed points: a window below it grows to it */
+    float w, h, s;
+    int fw, fh;
+    cui__plat_metrics(app, &w, &h, &s, &fw, &fh);
+    float mw = app->desc.min_width * z, mh = app->desc.min_height * z;
+    if (!app->desc.fixed_size && cui__plat_window_state(app) == CUI_WINDOW_NORMAL && (w < mw || h < mh))
+        cui__plat_set_size(app, (int)ceilf(w < mw ? mw : w), (int)ceilf(h < mh ? mh : h));
+    cui_request_redraw(app->ui);
 }
 
 void cui_app_minimize(cui_app *app) { app = cui__app_or_current(app); if (app) cui__plat_minimize(app); }

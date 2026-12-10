@@ -409,6 +409,7 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         MINMAXINFO *mm = (MINMAXINFO *)lp;
         float sc = w ? w->scale : cui__win32_window_scale(hwnd);
         RECT f = cui__win32_frame(hwnd, app->desc.custom_titlebar);
+        sc *= cui_zoom(app->ui);   /* the minimum is in the app's points, zoomed */
         mm->ptMinTrackSize.x = (LONG)(app->desc.min_width * sc) + (f.right - f.left);
         mm->ptMinTrackSize.y = (LONG)(app->desc.min_height * sc) + (f.bottom - f.top);
         return 0;
@@ -889,6 +890,7 @@ void cui__plat_titlebar_double_click(cui_app *app) {
 }
 
 float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
+void cui__plat_zoom_changed(cui_app *app) { (void)app; }   /* WM_GETMINMAXINFO reads the zoom */
 
 /* A CF_DIB bitmap (BITMAPINFOHEADER, then the masks for BI_BITFIELDS, then the rows, bottom-up when the
  * height is positive) as RGBA, then PNG; 24 and 32 bits a pixel only (what screenshots and browsers put) */

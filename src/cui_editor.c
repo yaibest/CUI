@@ -1315,7 +1315,7 @@ static cui_code_editor_result cui__code_editor_ex_body(cui_ctx *ui, const char *
     if (f.focused) cui__wakeup_after(ui, 0.53f);
     if (f.focused && ui->platform.set_text_input_rect) {
         cui_rect cr = { f.gx + CUI__ED_GAP - st->sx + (float)f.caret_col * f.cw, f.br.y + CUI__ED_INSET + (float)((double)f.caret_line * f.lh - st->sy), 1, f.lh };
-        ui->platform.set_text_input_rect(ui->platform.user, cr);
+        cui_set_text_input_rect(ui, cr);
     }
     if (f.focused) cui__focus_ring(ui, outer, ui->focus_visible ? 1.0f : 0.0f);
     cui__close(ui);   /* outer */

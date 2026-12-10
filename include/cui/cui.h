@@ -195,7 +195,17 @@ CUI_API void cui_set_renderer(cui_ctx *ui, const cui_renderer_iface *renderer);
  * (2.0 on a typical retina display). */
 CUI_API void cui_set_viewport(cui_ctx *ui, float width, float height, float scale);
 CUI_API cui_vec2 cui_viewport_size(cui_ctx *ui);
-CUI_API float cui_dpi_scale(cui_ctx *ui);
+CUI_API float cui_dpi_scale(cui_ctx *ui);   /* pixels a point, the zoom included */
+/* The whole interface larger or smaller, like a browser's zoom: the viewport given in
+ * points is divided by it, the scale to pixels multiplied, so text and shapes are drawn
+ * sharp at the new size. Pointer and drop positions from the platform are divided by it
+ * and the text input rectangle handed back multiplied. Clamped to CUI_ZOOM_MIN..MAX; it
+ * takes effect at the next cui_set_viewport (a frame being built keeps its size), and
+ * cui_zoom returns the one asked for. */
+#define CUI_ZOOM_MIN 0.5f
+#define CUI_ZOOM_MAX 3.0f
+CUI_API void cui_set_zoom(cui_ctx *ui, float zoom);
+CUI_API float cui_zoom(cui_ctx *ui);
 
 /* dt is the elapsed time since the previous frame in seconds.
  * Timers use the full interval (up to an hour). Animation steps are capped after idle. */

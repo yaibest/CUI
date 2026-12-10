@@ -530,7 +530,9 @@ struct cui_ctx {
     cui_platform_iface platform;
 
     /* viewport */
-    float vw, vh, scale;
+    float vw, vh, scale;      /* logical points and pixels a point, both with the zoom applied */
+    float zoom;               /* cui_set_zoom: the whole interface larger (> 1) or smaller; 1 none */
+    float zoom_next;          /* the one asked for, in use from the next cui_set_viewport (a frame's root has its size) */
     cui_direction direction;
 
     /* time */

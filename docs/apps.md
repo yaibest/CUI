@@ -71,6 +71,13 @@ if (cui_button(ui, "Minimize")) cui_app_minimize(NULL);
 if (cui_app_window_state(NULL) == CUI_WINDOW_MAXIMIZED && cui_button(ui, "Restore")) cui_app_restore(NULL);
 ```
 
+`cui_app_set_zoom` makes the whole interface larger or smaller, like a browser's zoom: at 1.2 the window holds 1.2 times fewer points and each point is 1.2 times more pixels, so text and icons are drawn sharp at the new size rather than stretched. Pointer and drop positions are converted for you. The window's minimum size is `min_width` and `min_height` zoomed, and a window smaller than that grows to it; on macOS the window buttons sit in the zoomed `titlebar_height`. The new zoom is used from the next frame. Without a `cui_app`, call `cui_set_zoom` and keep passing the window's own points to `cui_set_viewport`.
+
+```c
+if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_EQUAL)) cui_app_set_zoom(NULL, cui_zoom(ui) + 0.1f);
+if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_MINUS)) cui_app_set_zoom(NULL, cui_zoom(ui) - 0.1f);
+```
+
 ### Reopen where it was
 
 Save `cui_app_placement` before the window closes and hand it back as `cui_app_desc.placement`. The window then opens with the size and place it had, and maximized if it was:

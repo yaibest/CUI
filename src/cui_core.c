@@ -240,7 +240,7 @@ cui_ctx *cui_create(const cui_ctx_desc *desc) {
     ui->alloc = a;
     ui->renderer = d.renderer;
     ui->direction = d.direction;
-    ui->vw = 800; ui->vh = 600; ui->scale = 1;
+    ui->vw = 800; ui->vh = 600; ui->scale = 1; ui->zoom = ui->zoom_next = 1;
     ui->bucket_count = 1024;
     ui->state_buckets = cui__alloc(ui, sizeof(int) * (size_t)ui->bucket_count);
     for (int i = 0; i < ui->bucket_count; i++) ui->state_buckets[i] = -1;
@@ -306,9 +306,22 @@ const char *cui_get_clipboard_text(cui_ctx *ui) {
 
 void cui_set_viewport(cui_ctx *ui, float w, float h, float scale) {
     if (scale <= 0) scale = 1;
+    if (ui->zoom_next != ui->zoom) {   /* a new zoom: the pointer stays over the same pixel */
+        float k = ui->zoom / ui->zoom_next;
+        if (ui->mouse_inside) { ui->mx *= k; ui->my *= k; }
+        ui->zoom = ui->zoom_next;
+    }
+    w /= ui->zoom; h /= ui->zoom; scale *= ui->zoom;   /* fewer points, each more pixels */
     if (w != ui->vw || h != ui->vh || scale != ui->scale) ui->settle_frames = CUI_MAX(ui->settle_frames, 2);
     ui->vw = w; ui->vh = h; ui->scale = scale;
 }
+void cui_set_zoom(cui_ctx *ui, float zoom) {
+    zoom = CUI_CLAMP(zoom, CUI_ZOOM_MIN, CUI_ZOOM_MAX);
+    if (zoom == ui->zoom_next) return;
+    ui->zoom_next = zoom;
+    cui_request_redraw(ui);
+}
+float cui_zoom(cui_ctx *ui) { return ui->zoom_next; }
 cui_vec2 cui_viewport_size(cui_ctx *ui) { cui_vec2 v = { ui->vw, ui->vh }; return v; }
 float cui_dpi_scale(cui_ctx *ui) { return ui->scale; }
 double cui_time(cui_ctx *ui) { return ui->time; }
@@ -506,6 +519,7 @@ static bool cui__input_handled(cui_ctx *ui, const cui_input_event *event) {
     return true;
 }
 void cui_input_mouse_move(cui_ctx *ui, float x, float y) {
+    x /= ui->zoom; y /= ui->zoom;
     const cui_input_event event = { .kind = CUI_INPUT_MOUSE_MOVE, .position = {x, y} };
     if (cui__input_handled(ui, &event)) return;
     if (x != ui->mx || y != ui->my || !ui->mouse_inside) cui__poke(ui);
@@ -612,6 +626,7 @@ void cui_input_key(cui_ctx *ui, cui_key key, bool down, int mods) {
 }
 
 void cui_input_file_hover(cui_ctx *ui, bool hovering, float x, float y) {
+    x /= ui->zoom; y /= ui->zoom;
     ui->drag_hover = hovering;
     ui->drag_x = x; ui->drag_y = y;
     if (hovering) { ui->mx = x; ui->my = y; ui->mouse_inside = true; }
@@ -619,6 +634,7 @@ void cui_input_file_hover(cui_ctx *ui, bool hovering, float x, float y) {
 }
 
 void cui_input_file_drop(cui_ctx *ui, const char *const *paths, int count, float x, float y) {
+    x /= ui->zoom; y /= ui->zoom;
     ui->drag_hover = false;
     for (int i = 0; i < count && ui->drop_count < 64; i++) {
         if (!paths[i]) continue;
@@ -663,6 +679,8 @@ const char *cui_preedit_text(cui_ctx *ui, int *caret) {
 }
 
 void cui_set_text_input_rect(cui_ctx *ui, cui_rect caret) {
+    float z = ui->zoom;   /* the platform's points, without the zoom */
+    caret.x *= z; caret.y *= z; caret.w *= z; caret.h *= z;
     if (ui->platform.set_text_input_rect) ui->platform.set_text_input_rect(ui->platform.user, caret);
 }
 

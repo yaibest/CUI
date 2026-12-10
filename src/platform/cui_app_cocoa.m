@@ -305,7 +305,7 @@ static void cui__mac_wake(void) {
     if (!b[0] || !b[1] || !b[2]) { self.buttonsEnd = 0; return; }
     NSView *container = b[0].superview;
     while (container && ![NSStringFromClass([container class]) hasSuffix:@"TitlebarContainerView"]) container = container.superview;
-    CGFloat bar = app->desc.titlebar_height, left = app->desc.titlebar_buttons_left;
+    CGFloat z = cui_zoom(app->ui), bar = app->desc.titlebar_height * z, left = app->desc.titlebar_buttons_left * z;   /* the app's points, zoomed */
     if (container && bar > 0) {
         NSRect f = container.frame;
         f.size.height = bar;
@@ -570,6 +570,13 @@ void cui__plat_titlebar_double_click(cui_app *app) {
 }
 
 float cui__plat_titlebar_buttons_end(cui_app *app) { return (float)cui__p(app).buttonsEnd; }
+
+void cui__plat_zoom_changed(cui_app *app) {
+    CUIPlat *p = cui__p(app);
+    float z = cui_zoom(app->ui);
+    p.window.contentMinSize = NSMakeSize(app->desc.min_width * z, app->desc.min_height * z);
+    [p placeButtons];
+}
 
 static NSArray *cui__mac_clip_file_urls(void) {
     return [[NSPasteboard generalPasteboard] readObjectsForClasses:@[ [NSURL class] ] options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];

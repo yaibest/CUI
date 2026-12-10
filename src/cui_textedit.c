@@ -666,7 +666,7 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
             cr.h = c->line_h;
         }
         cr.w = 1;
-        ui->platform.set_text_input_rect(ui->platform.user, cr);
+        cui_set_text_input_rect(ui, cr);
     }
 }
 

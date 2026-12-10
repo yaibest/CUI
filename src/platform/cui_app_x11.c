@@ -1239,6 +1239,21 @@ void cui__plat_titlebar_double_click(cui_app *app) {
 
 float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
 
+void cui__plat_zoom_changed(cui_app *app) {
+    cui__x11 *x = cui__x(app);
+    if (app->desc.fixed_size) return;
+    XSizeHints *hints = XAllocSizeHints();
+    if (!hints) return;
+    long supplied = 0;
+    XGetWMNormalHints(x->dpy, x->win, hints, &supplied);
+    float z = cui_zoom(app->ui);
+    hints->flags |= PMinSize;
+    hints->min_width = (int)(app->desc.min_width * x->scale * z);
+    hints->min_height = (int)(app->desc.min_height * x->scale * z);
+    XSetWMNormalHints(x->dpy, x->win, hints);
+    XFree(hints);
+}
+
 /* The clipboard converted to a target (image/png, text/uri-list), waited for as the text is (0.5 s);
  * an owner that sends it in pieces (INCR) is not read */
 static unsigned char *cui__x11_clip_target(cui_app *app, const char *target, size_t max_bytes, size_t *len) {
