@@ -72,6 +72,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | `cui_menu_keep_check_column` | the composer's model menu builds only its rows in view: its labels stay in place when the checked one scrolls away |
 | `cui_menu_item_opts.icon_paint` | the composer's agent menus show each agent's mark before its name |
 | `cui_diff_opts.notes` (`cui_diff_note`, `CUI_DIFF_ROW_NOTE`) | review notes shown under their lines in the diff tab (F8) |
+| `cui_diff_opts.change_action` / `cui_diff_result.action` (a button on a change's first row); diff tokens that start with spaces drawn (fix) | staging one change from the diff tab; indented plain text no longer blank in the diff |
 | `cui_markdown_opts.inline_image` (`cui_md_picture`) | pictures among words in the Markdown preview (badges, icons in a sentence; F10) |
 | `cui_animate_ease` (a set time on the standard ease) | maximizing and restoring the C panel and the terminal moved most of the way in two frames and read as a hitch |
 | text drawn before the glyph atlas grew in the same frame stays right (fix) | opening a file or the Markdown preview made the whole window flash once |

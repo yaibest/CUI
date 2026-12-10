@@ -2140,6 +2140,8 @@ typedef struct cui_diff_opts {
     int old_span_count, new_span_count;
     const cui_diff_note *notes;  /* rows under their lines (see cui_diff_note); the view keeps no copy: pass them each frame */
     int note_count;
+    const char *change_action;  /* a button with this label at the right end of a change's first row (e.g. "Stage"), shown on
+                                 * the change under the pointer and the selected one; r.action says which was clicked */
 } cui_diff_opts;
 typedef struct cui_diff_result {
     int added, removed;         /* lines */
@@ -2150,6 +2152,7 @@ typedef struct cui_diff_result {
     int folds, hidden;          /* folded rows shown, and the unchanged lines they hide */
     bool recomputed;            /* a text changed and was diffed this frame */
     bool approximate;           /* the search hit its limit: correct, maybe not the shortest */
+    int action;                 /* the change whose change_action button was clicked this frame, -1 none */
 } cui_diff_result;
 CUI_API cui_diff_result cui_diff_view_ex(cui_ctx *ui, const char *id, const char *old_text, const char *new_text, const cui_diff_opts *opts);
 #define cui_diff_view(ui, id, old_text, new_text, ...) cui_diff_view_ex((ui), (id), (old_text), (new_text), CUI__OPTS(cui_diff_opts, __VA_ARGS__))

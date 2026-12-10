@@ -801,6 +801,8 @@ typedef struct {
     bool split, syntax;
     cui_color fg, muted, sign_c[2], num_c[2], tint[2], gut[2], word[2], filler, fold, hover, marker, line, bg;
     cui_color colors[CUI__TK_COUNT];
+    const char *action; float action_w;   /* cui_diff_opts.change_action (frame memory) and its button's width */
+    cui_color action_bg, action_on, action_fg;
 } cui__diff_common;
 
 typedef struct {
@@ -816,6 +818,7 @@ typedef struct {
     const cui__diff_common *c;
     uint8_t kind;
     bool current;
+    uint8_t action;                   /* the change's button on this row: 0 none, 1 shown, 2 under the pointer */
     float hover;
     int hidden;
     const char *note;                 /* a note row's text (its first line), frame memory */
@@ -846,6 +849,12 @@ static void cui__diff_side_cols(const cui__diff_common *c, float w, int side, cu
     o->text = o->sign + c->cw + 8;
 }
 
+/* the button of cui_diff_opts.change_action on a change's first row: at the right end of the view, whatever the
+ * sideways scroll (x0 and w: the view's left edge and width) */
+static cui_rect cui__diff_action_rect(float row_h, float action_w, float x0, float w, float y) {
+    return (cui_rect){ x0 + w - action_w - 14, y + 2, action_w, row_h - 4 };
+}
+
 static void cui__diff_paint_text(cui_ctx *ui, const cui__diff_common *c, const cui__diff_side *sd, float x, float ty, float y) {
     float size = c->size;
     for (int m = 0; m < sd->nmarks; m++) {
@@ -858,7 +867,11 @@ static void cui__diff_paint_text(cui_ctx *ui, const cui__diff_common *c, const c
         for (int k = 0; k < sd->ntok; k++) {
             const char *s = sd->text + sd->toks[k].start;
             int len = sd->toks[k].len;
-            if (s[0] != ' ') cui__draw_text_line(ui, CUI_FONT_MONO, size, px, ty, c->colors[sd->toks[k].kind], s, len, true);
+            int lead = 0;   /* a token may start with spaces (plain text's one token for a whole indented line): drawn after them */
+            while (lead < len && s[lead] == ' ') lead++;
+            if (lead < len)
+                cui__draw_text_line(ui, CUI_FONT_MONO, size, px + (lead ? cui__text_width(ui, CUI_FONT_MONO, size, s, lead, true) : 0), ty,
+                                    c->colors[sd->toks[k].kind], s + lead, len - lead, true);
             px += cui__text_width(ui, CUI_FONT_MONO, size, s, len, true);
         }
         /* text past the last token (more tokens than the tokenizer keeps) */
@@ -944,6 +957,13 @@ static void cui__paint_diff_row(cui_ctx *ui, cui_node *n, void *data) {
         }
     }
     if (p->current) cui_draw_rect(ui, (cui_rect){ x0, y, 2, h }, CUI_CORNERS(0), c->marker);
+    if (p->action && c->action) {
+        cui_rect b = cui__diff_action_rect(h, c->action_w, x0, w, y);
+        cui_draw_rect(ui, b, CUI_CORNERS(ui->theme.radius_control), p->action == 2 ? c->marker : c->action_bg);
+        float ls = c->size * 0.95f;
+        float lfh = cui__font_line_height(ui, CUI_FONT_BODY, ls);
+        cui__draw_text_line(ui, CUI_FONT_BODY, ls, b.x + 8, b.y + (b.h - lfh) * 0.5f, p->action == 2 ? c->action_on : c->action_fg, c->action, -1, false);
+    }
 }
 
 /* the line between the sides, under the rows */
@@ -1156,6 +1176,9 @@ typedef struct {
     float header_h, content_h, height, view_h, view_w;
     cui_interact lr;
     int hover_row;
+    int hover_change;                   /* the change under the pointer, -1 none */
+    bool action_hot;                    /* the pointer on that change's button */
+    float action_w;                     /* the change_action button's width, 0 without one */
     bool rebuild;                       /* a fold opened or closed: rebuild the rows */
 } cui__dvf;
 
@@ -1233,11 +1256,21 @@ static void cui__dvf_pointer(cui__dvf *f) {
         int ri = (int)floorf(fy);
         if (fy >= 0 && ri < f->nrows) f->hover_row = ri;
     }
-    if (f->hover_row >= 0 && c->rows[f->hover_row].kind == CUI_DIFF_ROW_FOLD) cui__set_cursor(ui, CUI_CURSOR_HAND);
+    f->hover_change = f->hover_row >= 0 ? c->rows[f->hover_row].change : -1;
+    f->action_hot = false;
+    if (f->action_w > 0 && f->hover_change >= 0 && f->hover_row == cui__diff_row_of_change(c, f->hover_change)) {
+        cui_rect v = cui__prev_rect(ui, f->sid);
+        cui_rect b = cui__diff_action_rect(f->row_h, f->action_w, v.x, v.w, cr.y + CUI__DIFF_INSET + (float)f->hover_row * f->row_h);
+        f->action_hot = ui->mx >= b.x && ui->mx < b.x + b.w && ui->my >= b.y && ui->my < b.y + b.h;
+    }
+    if (f->action_hot || (f->hover_row >= 0 && c->rows[f->hover_row].kind == CUI_DIFF_ROW_FOLD)) cui__set_cursor(ui, CUI_CURSOR_HAND);
     if (f->lr.clicked && f->hover_row >= 0) {
         const cui__drow *r = &c->rows[f->hover_row];
         if (r->kind == CUI_DIFF_ROW_FOLD && r->gap >= 0 && r->gap < c->nexpanded) { c->expanded[r->gap] = 1; f->rebuild = true; }
-        else if (r->change >= 0) f->s->current = r->change;
+        else if (r->change >= 0) {
+            f->s->current = r->change;
+            if (f->action_hot) f->res->action = r->change;
+        }
     }
 }
 
@@ -1336,6 +1369,13 @@ static cui__diff_common *cui__dvf_common(cui__dvf *f, cui_color bg, bool dark) {
     cm->marker = ui->accent == CUI_ACCENT_NEUTRAL ? fg : CUI_C(ui, ACCENT);
     cm->line = CUI_C(ui, BORDER);
     cm->bg = bg;
+    if (f->action_w > 0) {
+        cm->action = cui__frame_strdup(ui, f->o->change_action, -1);
+        cm->action_w = f->action_w;
+        cm->action_bg = cui_mix(bg, fg, dark ? 0.16f : 0.10f);
+        cm->action_fg = fg;
+        cm->action_on = ui->accent == CUI_ACCENT_NEUTRAL ? CUI_C(ui, BACKGROUND) : CUI_C(ui, ACCENT_FOREGROUND);
+    }
     if (f->lang) cui__syntax_colors(ui, cm->colors);
     return cm;
 }
@@ -1368,6 +1408,8 @@ static void cui__dvf_build_row(cui__dvf *f, cui__diff_common *cm, int i) {
     p->current = r->change >= 0 && r->change == s->current;
     p->hidden = r->hidden;
     p->hover = i == f->hover_row ? s->hover : 0;
+    if (f->action_w > 0 && r->change >= 0 && i == cui__diff_row_of_change(f->c, r->change) && (r->change == f->hover_change || r->change == s->current))
+        p->action = r->change == f->hover_change && f->action_hot ? 2 : 1;
     if (r->kind == CUI_DIFF_ROW_NOTE) {   /* its first line */
         const char *t = r->hidden >= 0 && r->hidden < f->o->note_count && f->o->notes[r->hidden].text ? f->o->notes[r->hidden].text : "";
         p->note = cui__frame_printf(ui, "%.*s", (int)strcspn(t, "\n"), t);
@@ -1453,6 +1495,7 @@ static cui_diff_result cui__diff_view_ex_body(cui_ctx *ui, const char *id_str, c
     cui_diff_result res;
     memset(&res, 0, sizeof res);
     res.current = -1;
+    res.action = -1;
     cui__dvf f;
     memset(&f, 0, sizeof f);
     f.ui = ui; f.o = o; f.res = &res;
@@ -1493,6 +1536,8 @@ static cui_diff_result cui__diff_view_ex_body(cui_ctx *ui, const char *id_str, c
     f.split = o->mode == CUI_DIFF_SPLIT && (!f.known || f.prev.w >= split_min);
     f.context = o->context > 0 ? o->context : 3;
     f.nofold = o->no_fold;
+    if (o->change_action && o->change_action[0])
+        f.action_w = cui__text_width(ui, CUI_FONT_BODY, f.size * 0.95f, o->change_action, -1, false) + 16;
 
     f.ss = cui_state(ui, f.sid, sizeof *f.ss);
     cui__dvf_rows(&f);
@@ -1517,7 +1562,8 @@ static cui_diff_result cui__diff_view_ex_body(cui_ctx *ui, const char *id_str, c
         cui__dr_build(ui, c, f.split, f.context, f.nofold, o->notes, o->notes ? o->note_count : 0);
         f.nrows = c->nrows;
         f.content_h = (float)f.nrows * f.row_h + 2 * CUI__DIFF_INSET;
-        f.hover_row = -1;
+        f.hover_row = f.hover_change = -1;
+        f.action_hot = false;
     }
     cui__dvf_goto(&f);
     cui__tween(ui, &s->hover, f.hover_row >= 0 && c->rows[f.hover_row].kind == CUI_DIFF_ROW_FOLD ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);

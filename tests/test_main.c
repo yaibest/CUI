@@ -9340,6 +9340,12 @@ static void build_diff_notes(cui_ctx *ui, void *u) {
         d->r = cui_diff_view(ui, "dvn", d->a, d->b, .mode = d->mode, .height = 300, .notes = test_notes, .note_count = 2);
     }
 }
+static void build_diff_action(cui_ctx *ui, void *u) {
+    diff_ctx *d = u;
+    cui_column(ui, .pad = 10) {
+        d->r = cui_diff_view(ui, "dva", d->a, d->b, .mode = d->mode, .current = d->current, .height = 300, .change_action = "Stage");
+    }
+}
 static void diff_key(cui_ctx *ui, diff_ctx *d, cui_key k, int mods) {
     cui_input_key(ui, k, true, mods);
     run(ui, build_diff, d, 1);
@@ -9542,6 +9548,32 @@ static void test_diff(void) {
         CHECK(at39 + 1 < nn && nrows[at39 + 1].kind == CUI_DIFF_ROW_NOTE && nrows[at39 + 1].hidden == 1);
         CHECK(dn.r.folds == 2);   /* the first stretch's fold gone (line 5 in it), the other two kept */
         cui_destroy(u2);
+    }
+
+    {   /* change_action: a click on the button of a change's first row reports that change; a click elsewhere only selects */
+        cui_ctx *u3 = new_ctx();
+        int c3 = -1;
+        diff_ctx da = { va, vb, CUI_DIFF_SPLIT, &c3, false, 0, { 0 } };
+        run(u3, build_diff_action, &da, 3);
+        CHECK(da.r.action == -1);
+        static cui_diff_row arows[128];
+        int na = cui_diff_view_rows(u3, "dva", arows, 0, 128), first0 = -1;
+        for (int i = 0; i < na; i++) if (arows[i].change == 0) { first0 = i; break; }
+        CHECK(first0 > 0);
+        cui_rect ar = rect_of(u3, cui_make_id(u3, "dva"));
+        float rh = roundf(12 * 1.75f), ry = ar.y + 1 + 4 + rh * ((float)first0 + 0.5f);
+        click_at(u3, build_diff_action, &da, ar.x + 200, ry);
+        CHECK(da.r.action == -1 && c3 == 0);
+        cui_input_mouse_move(u3, ar.x + ar.w - 20, ry);
+        run(u3, build_diff_action, &da, 1);
+        cui_input_mouse_button(u3, CUI_MOUSE_LEFT, true);
+        run(u3, build_diff_action, &da, 1);
+        cui_input_mouse_button(u3, CUI_MOUSE_LEFT, false);
+        run(u3, build_diff_action, &da, 1);
+        CHECK(da.r.action == 0);
+        run(u3, build_diff_action, &da, 1);
+        CHECK(da.r.action == -1);
+        cui_destroy(u3);
     }
 
     /* click the first fold row: it opens */
