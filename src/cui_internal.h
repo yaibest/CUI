@@ -362,6 +362,7 @@ typedef struct cui_scroll_state {
     float drag_grab;
     bool hover_bar;
     cui_color fade;             /* edge fade color, alpha 0 for none */
+    bool strip;                 /* cui_scroll_opts.strip: the vertical wheel moves it sideways, no bar */
     float user_dy;              /* what the wheel or the scroll bar moved the target by, the latest frame */
     cui_id anchor_want;         /* cui_scroll_anchor this frame, 0 none */
     bool end_want;              /* cui_scroll_stick_end this frame */

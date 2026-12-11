@@ -239,7 +239,7 @@ cui_scroll(ui, .id = "messages", .gap = 8) {
 }
 ```
 
-A scroll area fills the remaining height of its parent by default, scrolls smoothly with the wheel or trackpad, and shows a thin scrollbar while scrolling or when hovered near the edge. The thumb can be dragged. Set `.horizontal = true` to scroll both ways. A vertical-only area leaves horizontal wheel input available to its children. Shift with the wheel scrolls sideways. A sideways-only strip inside a page leaves the plain wheel to the page. Jump with `cui_scroll_to(ui, "messages", 0)`. `cui_scroll_get(ui, "messages")` reads where it is: the offset and the content and view sizes from the latest layout, which a long list uses to build only the rows in view.
+A scroll area fills the remaining height of its parent by default, scrolls smoothly with the wheel or trackpad, and shows a thin scrollbar while scrolling or when hovered near the edge. The thumb can be dragged. Set `.horizontal = true` to scroll both ways. A vertical-only area leaves horizontal wheel input available to its children. Shift with the wheel scrolls sideways. A sideways-only strip inside a page leaves the plain wheel to the page, unless it sets `.strip = true` (a row of tabs): then the plain wheel moves it sideways too, and it draws no scroll bar. `cui_scroll_to_x(ui, id, x)` glides it sideways. Jump with `cui_scroll_to(ui, "messages", 0)`. `cui_scroll_get(ui, "messages")` reads where it is: the offset and the content and view sizes from the latest layout, which a long list uses to build only the rows in view.
 
 Over a wheel picker or ruler, vertical wheel input changes its value while it has room to move in that direction. At its limit the surrounding scroll area can receive the wheel.
 

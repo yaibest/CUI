@@ -1229,7 +1229,7 @@ int cui__scroll_begin_ex(cui_ctx *ui, cui_id id, const cui_box *box, bool horizo
     if (ui->scroll_target == id && (ui->scroll_dy != 0 || ui->scroll_dx != 0)) {
         float line = 44;
         float dy = ui->scroll_dy, dx = ui->scroll_dx;
-        bool sideways = (ui->mods & CUI_MOD_SHIFT) && horizontal && dx == 0;
+        bool sideways = ((ui->mods & CUI_MOD_SHIFT) || (st->strip && max_y <= 0)) && horizontal && dx == 0;
         if (sideways) { dx = dy; dy = 0; }
         if (dy != 0 && max_y > 0) {
             st->ty -= dy * line;
@@ -1357,7 +1357,7 @@ void cui__paint_scrollbars(cui_ctx *ui, cui_node *n, cui_rect clip) {
             cui_draw_rect(ui, th, CUI_CORNERS(w * 0.5f), c);
         }
     }
-    if ((n->flags & CUI_NF_SCROLL_X) && max_x > 0.5f && st->bar_t > 0.01f) {
+    if ((n->flags & CUI_NF_SCROLL_X) && max_x > 0.5f && st->bar_t > 0.01f && !st->strip) {
         float thumb_w = CUI_MAX(28.0f, r.w * r.w / st->content_w);
         float track = r.w - thumb_w - 6;
         float x = r.x + 3 + cui__clampf(n->rtl ? 1 - st->x / max_x : st->x / max_x, 0, 1) * track;
@@ -1379,6 +1379,7 @@ void cui_scroll_begin(cui_ctx *ui, const cui_scroll_opts *o) {
     b.gap = o->gap;
     cui_scroll_state *st = cui_state(ui, id, sizeof *st);
     st->fade = o->fade_edges ? (cui__color_set(o->fade_color) ? cui_color_of(ui, o->fade_color) : cui__backdrop(ui)) : cui__rgba(0, 0, 0, 0);
+    st->strip = o->strip && o->horizontal;
     cui__scroll_begin_ex(ui, id, &b, o->horizontal);
 }
 
@@ -1394,6 +1395,11 @@ void cui_scroll_end(cui_ctx *ui) { cui__scroll_end_ex(ui); }
 void cui_scroll_to(cui_ctx *ui, const char *scroll_id, float y) {
     cui_scroll_state *st = cui_state(ui, cui_make_id(ui, scroll_id), sizeof *st);
     st->ty = y < 0 ? 0 : y;
+}
+
+void cui_scroll_to_x(cui_ctx *ui, const char *scroll_id, float x) {
+    cui_scroll_state *st = cui_state(ui, cui_make_id(ui, scroll_id), sizeof *st);
+    st->tx = x < 0 ? 0 : x;
 }
 
 void cui_scroll_jump(cui_ctx *ui, const char *scroll_id, float y) {

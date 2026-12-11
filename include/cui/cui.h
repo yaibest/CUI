@@ -611,12 +611,16 @@ typedef struct cui_scroll_opts {
     float pad, gap;
     bool fade_edges;            /* content fades out at an edge with more to scroll */
     cui_color fade_color;       /* what it fades into (default: the nearest opaque box around it) */
+    bool strip;                 /* a sideways strip (a row of tabs): with horizontal, the up and down wheel moves it
+                                 * sideways too (it has no height to scroll), and no scroll bar is drawn */
 } cui_scroll_opts;
 CUI_API void cui_scroll_begin(cui_ctx *ui, const cui_scroll_opts *opts);
 CUI_API void cui_scroll_end(cui_ctx *ui);
 CUI_API void cui_scroll_to(cui_ctx *ui, const char *scroll_id, float y);
 /* as cui_scroll_to, without the animation: there in the next layout */
 CUI_API void cui_scroll_jump(cui_ctx *ui, const char *scroll_id, float y);
+/* as cui_scroll_to, sideways: the offset from the left glides to x */
+CUI_API void cui_scroll_to_x(cui_ctx *ui, const char *scroll_id, float x);
 /* Where a scroll area is, from its latest layout: the offset (points scrolled
  * from the top and left), the size of its content and of the visible part.
  * For virtualized lists that build only the rows in view. Call it from the

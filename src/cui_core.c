@@ -796,7 +796,8 @@ static void cui__compute_hot(cui_ctx *ui) {
         if ((h->flags & (CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y)) && !fits) {
             cui_scroll_state *ss = cui_state(ui, h->id, sizeof *ss);
             bool can = (want_x && (h->flags & CUI_NF_SCROLL_X) && ss->content_w > ss->view_w + 0.5f) ||
-                       (want_y && (h->flags & CUI_NF_SCROLL_Y) && ss->content_h > ss->view_h + 0.5f);
+                       (want_y && (h->flags & CUI_NF_SCROLL_Y) && ss->content_h > ss->view_h + 0.5f) ||
+                       (want_y && ss->strip && ss->content_w > ss->view_w + 0.5f);   /* a strip takes the up and down wheel sideways */
             /* no wheel yet (input the app gives in the middle of a frame): the innermost area that can move at all, not one
              * that fits its content (a short code block in a conversation) */
             if (!want_x && !want_y)
