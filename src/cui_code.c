@@ -443,11 +443,23 @@ static void cui__paint_code(cui_ctx *ui, cui_node *n, void *data) {
         for (int k = 0; k < nt; k++) {
             const char *s = p->code + i + toks[k].start;
             int len = toks[k].len;
-            /* tabs become four spaces */
-            if (len > 0 && s[0] == '\t') { x += cui__text_width(ui, CUI_FONT_MONO, p->size, "    ", 4, true) * (float)len; continue; }
-            if (toks[k].kind != TK_TEXT || s[0] != ' ')
-                cui__draw_text_line(ui, CUI_FONT_MONO, p->size, x, ty, p->colors[toks[k].kind], s, len, true);
-            x += cui__text_width(ui, CUI_FONT_MONO, p->size, s, len, true);
+            /* runs of blanks advance (tabs four spaces), the rest is drawn: a token may hold both
+             * (a plain language's whole line is one, "  llm.h  ..." included) */
+            for (int a = 0; a < len;) {
+                int b = a;
+                if (s[a] == '\t') {
+                    while (b < len && s[b] == '\t') b++;
+                    x += cui__text_width(ui, CUI_FONT_MONO, p->size, "    ", 4, true) * (float)(b - a);
+                } else if (s[a] == ' ') {
+                    while (b < len && s[b] == ' ') b++;
+                    x += cui__text_width(ui, CUI_FONT_MONO, p->size, s + a, b - a, true);
+                } else {
+                    while (b < len && s[b] != '\t') b++;
+                    cui__draw_text_line(ui, CUI_FONT_MONO, p->size, x, ty, p->colors[toks[k].kind], s + a, b - a, true);
+                    x += cui__text_width(ui, CUI_FONT_MONO, p->size, s + a, b - a, true);
+                }
+                a = b;
+            }
         }
         y += p->lh;
         line++;
