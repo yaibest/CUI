@@ -608,7 +608,7 @@ void cui_loader_ex(cui_ctx *ui, const cui_loader_opts *o) {
 /* Dock                                                                     */
 /* ------------------------------------------------------------------------ */
 
-struct cui_dock_build { cui_id id; float size, mag, gap; bool hot, steady, scrolls; float x0; int k, seps; struct cui_dock_build *prev; };
+struct cui_dock_build { cui_id id; float size, mag, gap, mx; bool hot, steady, scrolls; float x0; int k, seps; struct cui_dock_build *prev; };
 typedef struct { int items, seps; } cui__dock_count;
 
 typedef struct { cui_spring s, press; float hover; } cui__dock_item_state;
@@ -646,6 +646,8 @@ void cui_dock_begin(cui_ctx *ui, const char *id_str, const cui_dock_opts *o) {
     }
     float reach = b->size * (b->mag - 1) + 16;
     b->hot = pr.w > 0 && ui->mx >= pr.x - 8 && ui->mx < pr.x + pr.w + 8 && ui->my >= pr.y - reach && ui->my < pr.y + pr.h + 4 && ui->mouse_inside;
+    b->mx = ui->mx;
+    if (o->hold) { b->hot = pr.w > 0; b->mx = o->hold_x; }   /* as if the pointer rested there */
     int n = cui__node_new(ui, b->id);
     cui_node *nd = &ui->nodes[n];
     nd->dir = CUI_ROW; nd->align = CUI_ALIGN_END; nd->gap = b->gap;
@@ -709,7 +711,7 @@ bool cui_dock_item_ex(cui_ctx *ui, const char *icon, const char *label, const cu
     if (b->hot && pr.w > 0) {
         /* steady: the icon's middle at rest (its place among the icons and separators before it) */
         float mid = b->steady ? b->x0 + (float)k * (b->size + b->gap) + (float)b->seps * (1 + b->gap) + b->size * 0.5f : pr.x + pr.w * 0.5f;
-        float dist = (ui->mx - mid) / (b->size * 2.4f);
+        float dist = (b->mx - mid) / (b->size * 2.4f);
         if (fabsf(dist) < 1) target = 1 + (b->mag - 1) * (0.5f + 0.5f * cosf(dist * CUI_PI));
     }
     if (st->s.x <= 0 || b->mag <= 1) { st->s.x = 1; st->s.v = 0; }
