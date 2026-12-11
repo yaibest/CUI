@@ -1,0 +1,129 @@
+/* The Markdown view's own parts that its two files share: cui_markdown.c (blocks, inline Markdown, layout) and
+ * cui_markdown_html.c (the HTML a README writes, cui_markdown_opts.html). Nothing here is the library's API. */
+#ifndef CUI_MARKDOWN_H
+#define CUI_MARKDOWN_H
+#include "cui_internal.h"
+
+#define MD_MAX_COLS 32       /* table columns beyond this are dropped */
+
+/* ---- lines ---- */
+typedef struct { const char *s; int len, off; } md_line;   /* off: byte offset of s in the text */
+
+static inline bool md_sp(char c) { return c == ' ' || c == '\t'; }
+
+static inline int md_indent(md_line L, int *bytes) {
+    int col = 0, i = 0;
+    while (i < L.len && md_sp(L.s[i])) { col = L.s[i] == '\t' ? (col / 4 + 1) * 4 : col + 1; i++; }
+    if (bytes) *bytes = i;
+    return col;
+}
+static inline bool md_blank(md_line L) {
+    for (int i = 0; i < L.len; i++) if (!md_sp(L.s[i])) return false;
+    return true;
+}
+static inline md_line md_skip(md_line L, int bytes) {
+    if (bytes > L.len) bytes = L.len;
+    L.s += bytes; L.len -= bytes; L.off += bytes;
+    return L;
+}
+static inline md_line md_strip_cols(md_line L, int cols) {
+    int col = 0, i = 0;
+    while (i < L.len && col < cols && md_sp(L.s[i])) { col = L.s[i] == '\t' ? (col / 4 + 1) * 4 : col + 1; i++; }
+    return md_skip(L, i);
+}
+static inline md_line md_trim(md_line L) {
+    int b;
+    md_indent(L, &b);
+    L = md_skip(L, b);
+    while (L.len > 0 && md_sp(L.s[L.len - 1])) L.len--;
+    return L;
+}
+static inline bool md_has(md_line L, char c) { return L.len > 0 && memchr(L.s, c, (size_t)L.len) != NULL; }
+
+/* ---- inline tokens ---- */
+typedef struct { const char *url; int len; bool www, pending, autolink, image; } md_link;
+static inline bool md_ws(unsigned char c) { return c == 0 || c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+enum { TK_TXT, TK_DELIM, TK_CODE, TK_BR, TK_LOPEN, TK_LCLOSE, TK_AUTO, TK_TAG, TK_IMG };   /* TK_TAG, TK_IMG: HTML's */
+typedef struct {
+    const char *p; int len;
+    uint8_t kind, ch, can_open, can_close, hidden, image;
+    int16_t count, orig;
+    int8_t pre[4], post[4];   /* strong, em, strike, code (an HTML tag's): closes before / opens after this token */
+    int link;
+} md_tok;
+
+typedef struct { md_tok *t; int n, cap; } md_toks;
+static inline md_tok *md_add(md_toks *T, int kind, const char *p, int len) {
+    if (T->n >= T->cap) return NULL;
+    md_tok *t = &T->t[T->n++];
+    memset(t, 0, sizeof *t);
+    t->kind = (uint8_t)kind; t->p = p; t->len = len; t->link = -1;
+    return t;
+}
+
+/* ---- a view's build ---- */
+typedef struct {
+    cui_font reg, bold, mono;
+    float size, mono_size, lh;   /* points, scaled */
+    float pad;                   /* inline code: padding inside its tint */
+} md_font;
+typedef struct { int kind; int depth; cui_color c; const char *num; md_font f; } md_mark_paint;   /* kind 0 bullet, 1 number */
+
+typedef struct {
+    cui_ctx *ui;
+    cui_id id;
+    const char *src;
+    int len, content_end;
+    bool streaming, compact, fit, custom_color;
+    float body;                  /* unscaled body size */
+    float u;                     /* spacing unit: body / 13 */
+    cui_color fg, fg2, link_c, code_bg, marker_c, rule_c, rail_c;
+    int link_seq, code_seq, table_seq;
+    int *blk_off, *blk_node, nblk;   /* the top-level blocks: first byte, first node (when asked, MD_MAX_BLOCKS) */
+    cui_markdown_result *res;
+    cui_code_spans_fn code_spans;
+    void *code_spans_user;
+    cui_code_block_fn code_block;
+    void *code_block_user;
+    cui_md_image_fn image;
+    void *image_user;
+    cui_md_inline_image_fn inline_image;
+    void *inline_image_user;
+    bool html;                   /* HTML's blocks and tags (cui_markdown_opts.html) */
+    long html_scan;              /* bytes left to look through for closing tags (MD_HTML_SCAN) */
+} md_ctx;
+
+/* align: its text's (HTML's align=); strong: its paragraphs bold (a <th>'s) */
+typedef struct { float w; int depth; bool tight; cui_color fg; uint8_t align; bool strong; } md_box;
+
+/* ---- HTML ---- */
+#define MD_TAG_MAX 1024          /* bytes one tag may take; a longer one is text */
+#define MD_HTML_SCAN (8 << 20)   /* bytes looked through for closing tags in one view; past it an element ends at its blank line */
+#define MD_HTML_ROWS 256         /* a table's rows past this are not shown */
+
+enum { HT_NONE, HT_HIDE, HT_B, HT_I, HT_S, HT_CODE, HT_A, HT_IMG, HT_BR, HT_BLOCK };   /* HT_B..HT_CODE: in pre/post's order */
+typedef struct { char name[12]; uint8_t kind; bool close, self, comment; const char *attrs; int alen; } md_tag;
+typedef struct { int li, col; } md_pos;                 /* a byte of a line list: its line, its byte in that line */
+
+/* cui_markdown.c */
+float cui__md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b);
+float cui__md_heading(md_ctx *c, const md_box *b, int level, const char *s, int len, bool tail);
+float cui__md_inline_block(md_ctx *c, const char *s, int n, const md_font *f, cui_color fg, bool tail, float W, int align);
+float cui__md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang);
+const char *cui__md_join(md_ctx *c, const md_line *L, int n, int *out_len);
+md_font cui__md_make_font(md_ctx *c, float size, cui_font reg, cui_font bold, float lh_mul);
+md_font cui__md_body(md_ctx *c);
+void cui__md_paint_marker(cui_ctx *ui, cui_node *n, void *data);
+void cui__md_paint_rail(cui_ctx *ui, cui_node *n, void *data);
+
+/* cui_markdown_html.c */
+int cui__md_tag_at(const char *s, int n, int i, md_tag *t, int *no_end);
+void cui__md_inline_tag(md_toks *T, const md_tag *g, const char *at, md_link *links, int *nl, int cap, int *open, int *a);
+bool cui__md_html_start(md_line T);
+bool cui__md_html_shows(md_line T);
+float cui__md_html_block(md_ctx *c, const md_box *b, const md_line *L, int n, int i, int col, md_pos *end);
+bool cui__md_picture_box(md_ctx *c, const md_box *b, const char *src, int sl, const char *alt, int al, float max_w);
+bool cui__md_html_picture(md_ctx *c, const md_box *b, const md_line *L, int n);
+
+#endif

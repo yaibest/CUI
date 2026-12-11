@@ -472,6 +472,7 @@ typedef struct cui_strings {
     const char *today;              /* "Today" */
     const char *month_year;         /* a calendar's title: "%M" the month's name, "%Y" the year; NULL "%M %Y" ("2026年%M") */
     const char *prev_month, *next_month;   /* the calendars' arrow tooltips: "Previous month", "Next month" */
+    const char *details;            /* a markdown <details> with no <summary> (cui_markdown_opts.html): "Details" */
 } cui_strings;
 CUI_API void cui_set_strings(cui_ctx *ui, const cui_strings *strings);
 CUI_API const cui_strings *cui_get_strings(cui_ctx *ui);   /* what was set, or NULL */
@@ -1951,6 +1952,9 @@ typedef struct cui_markdown_opts {
     void *image_user;
     cui_md_inline_image_fn inline_image;   /* a picture inside a line of text, drawn in the line (none: its alt text) */
     void *inline_image_user;
+    bool html;                 /* the HTML a README writes, as GitHub shows it: <div>/<p> align=, <table> cells side by side,
+                                  <details>, <h1>-<h6>, <img width=> (to image), <b> <i> <code> <kbd> <a href> <br>; comments
+                                  and other tags hidden. Off: tags other than <br> are text */
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
     const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL; frame memory */

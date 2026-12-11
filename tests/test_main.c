@@ -8378,6 +8378,86 @@ static void test_markdown_images(void) {
     cui_destroy(ui);
 }
 
+/* cui_markdown_opts.html: a README's HTML. Pictures in <img> alone go to the app (width= its most), a <table>'s cells sit
+ * side by side (one under another when narrow), tags among words style them and are not shown, comments show nothing,
+ * an <a href> is a link; with html off a tag is text, and "Vec<T>" stays text either way */
+typedef struct { const char *text; float width; bool html; int calls; float max_w[4]; char src[4][16]; cui_markdown_result res; } md_html_ctx;
+static bool md_html_image(cui_ctx *ui, void *user, const char *src, int slen, const char *alt, int alen, float max_w) {
+    md_html_ctx *c = user;
+    (void)alt; (void)alen;
+    if (c->calls < 4) { c->max_w[c->calls] = max_w; snprintf(c->src[c->calls], 16, "%.*s", slen, src); }
+    c->calls++;
+    cui_box(ui, .width = CUI_PX(max_w < 80 ? max_w : 80), .height = CUI_PX(40)) {}
+    return true;
+}
+static void build_md_html(cui_ctx *ui, void *u) {
+    md_html_ctx *c = u;
+    c->calls = 0;
+    cui_column(ui, .pad = 20, .width = CUI_PX(c->width + 40)) {
+        c->res = cui_markdown(ui, "md", c->text, .html = c->html, .image = md_html_image, .image_user = c);
+    }
+}
+static float md_html_height(cui_ctx *ui, md_html_ctx *c, const char *text, bool html) {
+    c->text = text;
+    c->html = html;
+    run(ui, build_md_html, c, 3);
+    return md_rect(ui).h;
+}
+static void test_markdown_html(void) {
+    printf("markdown: HTML (a README's): pictures, tables, styles, comments, links\n");
+    cui_ctx *ui = new_ctx();
+    static md_html_ctx c;
+    memset(&c, 0, sizeof c);
+    c.width = 600;
+    float line = md_html_height(ui, &c, "plain words", true);
+    CHECK(line > 5);
+    CHECK(md_html_height(ui, &c, "<!-- a comment -->\n\n<!--\nover\nlines -->\n", true) < 1);   /* nothing shown */
+    CHECK(fabsf(md_html_height(ui, &c, "<b>bold</b> and <kbd>K</kbd> <span>s</span>", true) - line) < 0.5f);   /* one line */
+    /* a picture alone: the app's, at most its width; in a centered <p> too */
+    md_html_height(ui, &c, "<div align=\"center\">\n\n<img src=\"a.png\" width=\"96\" alt=\"A\">\n\n# Title\n\n</div>\n\n<p align=\"center\"><img src=\"b.png\" width=\"50%\"></p>\n", true);
+    CHECK(c.calls == 2 && !strcmp(c.src[0], "a.png") && fabsf(c.max_w[0] - 96) < 0.5f && !strcmp(c.src[1], "b.png") && fabsf(c.max_w[1] - 300) < 0.5f);
+    md_html_height(ui, &c, "<img src=\"a.png\">\n", false);   /* off: text */
+    CHECK(c.calls == 0);
+    /* a table: two cells side by side, each about half; narrow, one under another at the whole width */
+    const char *table = "<table>\n<tr>\n<td width=\"50%\" valign=\"top\">\n\n### Cell\n\nWords.\n\n</td>\n<td width=\"50%\"><img src=\"c.png\"></td>\n</tr>\n"
+                        "<tr><td><img src=\"d.png\"></td><td>x</td></tr>\n</table>\n";
+    float wide = md_html_height(ui, &c, table, true);
+    CHECK(c.calls == 2 && !strcmp(c.src[0], "c.png") && !strcmp(c.src[1], "d.png") && c.max_w[0] > 200 && c.max_w[0] < 300);
+    c.width = 260;
+    float narrow = md_html_height(ui, &c, table, true);
+    CHECK(c.calls == 2 && c.max_w[0] > 200);
+    CHECK(narrow > wide);
+    c.width = 600;
+    /* <a href>: a link that is followed */
+    md_html_height(ui, &c, "<a href=\"https://x.example/a\">a link</a> Vec<T>", true);
+    cui_rect r = md_rect(ui);
+    bool found = false;
+    for (float x = r.x + 2; x < r.x + r.w && !found; x += 3) {
+        cui_input_mouse_move(ui, x, r.y + line / 2);
+        run(ui, build_md_html, &c, 1);
+        found = c.res.hovered_link && !strcmp(c.res.hovered_link, "https://x.example/a");
+    }
+    CHECK(found);
+    /* <details>: shut at first (its picture not built), open once its summary is clicked; open= open at first */
+    const char *details = "<details>\n<summary>More</summary>\n\n<img src=\"e.png\">\n\n</details>\n";
+    float shut = md_html_height(ui, &c, details, true);
+    CHECK(c.calls == 0 && shut > 5 && shut < line * 1.5f);
+    r = md_rect(ui);
+    cui_input_mouse_move(ui, r.x + 30, r.y + line / 2);
+    run(ui, build_md_html, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_md_html, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_md_html, &c, 3);
+    CHECK(c.calls == 1 && !strcmp(c.src[0], "e.png") && md_rect(ui).h > shut + 30);
+    md_html_height(ui, &c, "<details open>\n<summary>Open</summary>\n\n<img src=\"f.png\">\n\n</details>\n", true);
+    CHECK(c.calls == 1 && !strcmp(c.src[0], "f.png"));
+    /* <ol>: a row each item; a table with a <th> row and a <td> row: two rows */
+    CHECK(md_html_height(ui, &c, "<ol start=\"3\"><li>one</li><li>two</li></ol>", true) > line * 1.8f);
+    CHECK(md_html_height(ui, &c, "<table><tr><th>Head</th></tr><tr><td>cell</td></tr></table>", true) > line * 2);
+    cui_destroy(ui);
+}
+
 /* cui_markdown_blocks: the top-level blocks' first bytes and places from the latest layout */
 typedef struct { const char *text; int n; cui_markdown_block b[8]; } md_blocks_ctx;
 static void build_md_blocks(cui_ctx *ui, void *u) {
@@ -11113,6 +11193,7 @@ int main(void) {
     test_markdown();
     test_markdown_blocks();
     test_markdown_images();
+    test_markdown_html();
     test_selectable_code_table();
     test_selectable_table_press_canvas();
     test_code_editor();

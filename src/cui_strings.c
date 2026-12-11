@@ -31,6 +31,7 @@ const char *cui__weekday_min(cui_ctx *ui, int d) { CUI__STR(weekday_min, 7, d); 
 const char *cui__today_text(cui_ctx *ui) { return ui->strings && ui->strings->today ? ui->strings->today : cui__english.today; }
 const char *cui__prev_month_text(cui_ctx *ui) { return ui->strings && ui->strings->prev_month ? ui->strings->prev_month : "Previous month"; }
 const char *cui__next_month_text(cui_ctx *ui) { return ui->strings && ui->strings->next_month ? ui->strings->next_month : "Next month"; }
+const char *cui__details_text(cui_ctx *ui) { return ui->strings && ui->strings->details ? ui->strings->details : "Details"; }
 
 /* "%M %Y" with the month's name and the year put in, or the app's month_year */
 const char *cui__month_title(cui_ctx *ui, int m, int year) {

@@ -1653,6 +1653,30 @@ static void scene_markdown(cui_ctx *ui, int f) {
     if (f < 0) return;
     frame_wrap(ui, body_markdown);
 }
+/* markdown view with .html: a README's HTML. Pictures are the app's: here a tinted box of the size it may take */
+static bool mdh_picture(cui_ctx *ui, void *user, const char *src, int slen, const char *alt, int alen, float max_w) {
+    (void)user; (void)src; (void)slen; (void)alt; (void)alen;
+    float w = max_w < 260 ? max_w : 260;
+    cui_box(ui, .width = CUI_PX(w), .height = CUI_PX(w < 80 ? w : 72), .bg = CUI_COLOR_ACCENT_SUBTLE, .radius = 8) {}
+    return true;
+}
+SCENE(markdown_html) {
+    static const char *readme =
+        "<div align=\"center\">\n\n<img src=\"logo.png\" width=\"56\" alt=\"Tern\">\n\n# Tern\n\n"
+        "**Sync that waits for nobody.** <kbd>⌘K</kbd> opens everything.<br>\nOffline first, <a href=\"https://tern.dev\">open source</a>.\n\n</div>\n\n"
+        "<!-- badges go here -->\n\n"
+        "<table>\n<tr>\n<td width=\"50%\" valign=\"top\">\n\n### Batched writes\n\n"
+        "A 2,000 item import takes **3.1 s** instead of 14 s.\n\n</td>\n"
+        "<td width=\"50%\"><img src=\"import.png\" alt=\"Import\"></td>\n</tr>\n"
+        "<tr>\n<td><img src=\"offline.png\" alt=\"Offline\"></td>\n<td valign=\"top\">\n\n### Offline banner\n\n"
+        "- waits 2 s before it shows\n- keeps your scroll\n\n</td>\n</tr>\n</table>\n\n"
+        "<details open>\n<summary>Platforms</summary>\n\n<table>\n<tr><th>Platform</th><th>Cold start</th></tr>\n"
+        "<tr><td>macOS</td><td>412 ms</td></tr>\n</table>\n\n<ol start=\"3\"><li>Install</li><li>Run <code>tern migrate</code></li></ol>\n\n</details>\n\n"
+        "<details>\n<summary>Older notes</summary>\n\nHidden until opened.\n\n</details>\n";
+    cui_column(ui, .gap = 16, UPTO(640)) {
+        cui_markdown(ui, "readme", readme, .html = true, .image = mdh_picture);
+    }
+}
 /* diff viewer: two versions of a config loader. The mode toggle and the
  * selected change are static and wired to the view, so the live page keeps
  * them; folds open on a click and stay open. */
@@ -4617,7 +4641,7 @@ int main(int argc, char **argv) {
         { "undo-toast", scene_undo, 460, 200, true },
         { "data-grid", scene_data_grid, 760, 312, true }, { "code-block", scene_code_block, 720, 340, true },
         { "tree-table", scene_tree_table, 760, 576, true }, { "path-bar", scene_path_bar, 680, 330, true },
-        { "json-view", scene_json_view, 560, 330, true }, { "markdown", scene_markdown, 700, 850, true },
+        { "json-view", scene_json_view, 560, 330, true }, { "markdown", scene_markdown, 700, 850, true }, { "markdown-html", scene_markdown_html, 700, 760, true },
         { "code-editor", scene_code_editor, 760, 446, true },
         { "code-editor-text", scene_code_editor_text, 620, 264, true },
         { "diff-view", scene_diff_view, 900, 480, true },
