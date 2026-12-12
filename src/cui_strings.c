@@ -33,6 +33,15 @@ const char *cui__prev_month_text(cui_ctx *ui) { return ui->strings && ui->string
 const char *cui__next_month_text(cui_ctx *ui) { return ui->strings && ui->strings->next_month ? ui->strings->next_month : "Next month"; }
 const char *cui__details_text(cui_ctx *ui) { return ui->strings && ui->strings->details ? ui->strings->details : "Details"; }
 
+/* a diff's folded row: "1 unchanged line", "%d unchanged lines" (the app's, its first "%d" the count), in frame memory */
+const char *cui__unchanged_text(cui_ctx *ui, int n) {
+    if (n == 1) return ui->strings && ui->strings->unchanged_line ? ui->strings->unchanged_line : "1 unchanged line";
+    const char *f = ui->strings && ui->strings->unchanged_lines ? ui->strings->unchanged_lines : "%d unchanged lines";
+    const char *at = strstr(f, "%d");
+    if (!at) return f;
+    return cui__frame_printf(ui, "%.*s%d%s", (int)(at - f), f, n, at + 2);
+}
+
 /* "%M %Y" with the month's name and the year put in, or the app's month_year */
 const char *cui__month_title(cui_ctx *ui, int m, int year) {
     const char *f = ui->strings && ui->strings->month_year ? ui->strings->month_year : "%M %Y";

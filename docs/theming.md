@@ -105,6 +105,20 @@ t->menu = (cui_menu_look){
 
 A context menu opened at the pointer is as wide as its items (at least `min_w`); a menu opened from a button is at least as wide as the button.
 
+### Code
+
+`t->code` (`cui_code_look`) sets the surfaces code is shown on. A color with alpha 0 keeps CUI's: in dark mode `SURFACE` a little toward `BACKGROUND`, in light mode `SURFACE_MUTED`. An app whose theme has an editor color of its own sets them, so a diff looks like its editor:
+
+```c
+t->code = (cui_code_look){
+    .editor_bg = editor,      /* where code is worked on: cui_code_editor, cui_diff_view, cui_hex_view */
+    .block_bg = group,        /* code among other content: cui_code_block (and markdown's), cui_json_view */
+    .inline_bg = chip,        /* markdown's `inline code`, also when the markdown has a color of its own */
+};
+```
+
+The colors ease with the rest of the theme when it changes. The lines a diff adds and removes keep their tints of `SUCCESS` and `DANGER` over the surface.
+
 ## Typography
 
 | Role | Font | Used for |

@@ -744,6 +744,12 @@ static inline float cui__fs(cui_ctx *ui, float size) { return size * ui->theme.f
 static inline cui_color cui__emphasis(cui_ctx *ui) {
     return ui->accent == CUI_ACCENT_NEUTRAL ? CUI_C(ui, FOREGROUND) : CUI_C(ui, ACCENT);
 }
+/* the surface code is shown on (cui_code_look): the app's, else SURFACE a little toward BACKGROUND (dark), SURFACE_MUTED (light) */
+static inline cui_color cui__code_bg(cui_ctx *ui, bool block) {
+    cui_color c = block ? ui->theme.code.block_bg : ui->theme.code.editor_bg;
+    if (c.a) return c;
+    return ui->mode == CUI_THEME_DARK ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, BACKGROUND), 0.4f) : CUI_C(ui, SURFACE_MUTED);
+}
 
 /* ---- user-facing text (cui_strings.c): the app's table (cui_set_strings) or English ---- */
 const char *cui__month_name(cui_ctx *ui, int m);      /* m 0..11, January first */
@@ -756,6 +762,7 @@ const char *cui__month_title(cui_ctx *ui, int m, int year);   /* m 0..11: "Decem
 const char *cui__prev_month_text(cui_ctx *ui);
 const char *cui__next_month_text(cui_ctx *ui);
 const char *cui__details_text(cui_ctx *ui);                /* "Details": a markdown <details> with no <summary> */
+const char *cui__unchanged_text(cui_ctx *ui, int n);       /* a diff's folded row: "3 unchanged lines" (frame memory) */
 const char *cui__size_text(cui_ctx *ui, double bytes);   /* "4.2 KB" */
 const char *cui__mmss(cui_ctx *ui, float seconds);        /* a play time, "3:07"; negative reads as 0 */
 int cui__utc_offset(int64_t t);                           /* minutes east of UTC of the local zone at t */

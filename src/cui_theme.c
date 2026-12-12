@@ -350,6 +350,10 @@ void cui__theme_update(cui_ctx *ui) {
     if (mf->bg.a && mt->bg.a) next.menu.bg = cui_mix(mf->bg, mt->bg, t);
     if (mf->highlight.a && mt->highlight.a) next.menu.highlight = cui_mix(mf->highlight, mt->highlight, t);
     if (mf->highlight_fg.a && mt->highlight_fg.a) next.menu.highlight_fg = cui_mix(mf->highlight_fg, mt->highlight_fg, t);
+    const cui_color *cf = &from->code.editor_bg, *ct = &to->code.editor_bg;
+    cui_color *cn = &next.code.editor_bg;   /* (cui_code_look: colors only) */
+    for (int i = 0; i < (int)(sizeof to->code / sizeof(cui_color)); i++)
+        if (cf[i].a && ct[i].a) cn[i] = cui_mix(cf[i], ct[i], t);
     ui->theme = next;
     if (ui->theme_t < 1) ui->animating = true;
 }

@@ -670,7 +670,7 @@ static cui_hex_result cui__hex_view_ex_body(cui_ctx *ui, const char *id_str, con
     on->radius = CUI_CORNERS(ui->theme.radius_control);
     on->border = 1; on->border_color = CUI_C(ui, BORDER);
     bool dark = ui->mode == CUI_THEME_DARK;
-    cui_color bg = dark ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, BACKGROUND), 0.4f) : CUI_C(ui, SURFACE_MUTED);
+    cui_color bg = cui__code_bg(ui, false);
     on->bg = bg;   /* the code block's surface */
     on->flags |= CUI_NF_CLIP;
     cui__open(ui, outer);

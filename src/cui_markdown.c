@@ -1438,6 +1438,7 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
         c.rule_c = CUI_C(ui, BORDER);
         c.rail_c = cui_mix(CUI_C(ui, BORDER), CUI_C(ui, BORDER_STRONG), 0.45f);
     }
+    if (ui->theme.code.inline_bg.a) c.code_bg = ui->theme.code.inline_bg;   /* the theme's (cui_code_look), with either color */
 
     /* wrap at the width of the latest layout (exact when the width is fixed) */
     float W;

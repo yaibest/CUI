@@ -408,6 +408,15 @@ typedef struct cui_menu_look {
                              * menus have, instead of the tick at the right end */
 } cui_menu_look;
 
+/* The surfaces code is shown on. A color with alpha 0 keeps CUI's (dark: SURFACE a little toward
+ * BACKGROUND; light: SURFACE_MUTED), so an app whose theme has its own editor color sets these in its
+ * theme builder and code looks the same in every component. */
+typedef struct cui_code_look {
+    cui_color editor_bg;    /* where code is worked on: the code editor, the diff viewer, the hex view */
+    cui_color block_bg;     /* code shown among other content: the code block, the JSON view */
+    cui_color inline_bg;    /* markdown's inline code (ACTIVE; with markdown's own color, 14% of it) */
+} cui_code_look;
+
 #define CUI_SYNTAX_SLOTS 22   /* cui_syntax_kind's count (CUI_SYNTAX_COUNT, declared further on) */
 
 typedef struct cui_theme {
@@ -431,6 +440,7 @@ typedef struct cui_theme {
     cui_color syntax[CUI_SYNTAX_SLOTS];
 
     cui_menu_look menu;     /* menus; all 0: CUI's look */
+    cui_code_look code;     /* code's surfaces; all 0: CUI's */
 
     float motion;           /* 1 = normal, 0 = reduced motion (no travel), >1 slow motion */
     float font_scale;       /* user text scale multiplier (default 1) */
@@ -473,6 +483,9 @@ typedef struct cui_strings {
     const char *month_year;         /* a calendar's title: "%M" the month's name, "%Y" the year; NULL "%M %Y" ("2026年%M") */
     const char *prev_month, *next_month;   /* the calendars' arrow tooltips: "Previous month", "Next month" */
     const char *details;            /* a markdown <details> with no <summary> (cui_markdown_opts.html): "Details" */
+    const char *unchanged_line;     /* a diff's folded row hiding one line: "1 unchanged line" */
+    const char *unchanged_lines;    /* hiding more: "%d unchanged lines", its first "%d" the count (the only thing
+                                     * replaced, so the text is never a printf format) */
 } cui_strings;
 CUI_API void cui_set_strings(cui_ctx *ui, const cui_strings *strings);
 CUI_API const cui_strings *cui_get_strings(cui_ctx *ui);   /* what was set, or NULL */

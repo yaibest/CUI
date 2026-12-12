@@ -30,6 +30,8 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 | composer `.focus` | "continue" after reviewing a turn puts the caret in the message box |
 | `cui_hovered_id` | hover known before a canvas is built |
 | `cui_theme.menu` (`cui_menu_look`, with `check_left`); context menus as wide as their items | compact menus with no motion, ticks in a left column |
+| `cui_theme.code` (`cui_code_look`: `editor_bg`, `block_bg`, `inline_bg`) | the diff, code blocks and inline code on the theme's own colors, not a mix of CUI's |
+| `cui_strings.unchanged_line(s)` | a diff's folded rows in the interface language |
 | a menu opened with the pointer starts with nothing highlighted (fix) | the first item no longer looks chosen |
 | `cui_paint_overlay` | a cut row shown whole over its neighbours |
 | `cui_input_opts.bare` | fields inside the app's own boxes |

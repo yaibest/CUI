@@ -1302,7 +1302,7 @@ static cui_code_editor_result cui__code_editor_ex_body(cui_ctx *ui, const char *
     on->h = o->height < 0 ? CUI_FILL : CUI_PX(f.height);
     on->min_h = 80;
     on->radius = CUI_CORNERS(ui->theme.radius_control);
-    cui_color bg = dark ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, BACKGROUND), 0.4f) : CUI_C(ui, SURFACE_MUTED);
+    cui_color bg = cui__code_bg(ui, false);
     on->bg = bg;   /* the code block's surface */
     on->border = 1;
     cui__tween(ui, &st->focus_t, (ui->focus == f.lid || ui->focus == f.fid || ui->focus == f.gid) ? 1.0f : 0.0f, CUI__T_FOCUS);

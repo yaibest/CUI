@@ -926,7 +926,7 @@ static void cui__paint_diff_row(cui_ctx *ui, cui_node *n, void *data) {
         cui__diff_side_cols(c, w, 0, &cl);
         float is = 12;
         cui_draw_icon(ui, CUI_ICON_CHEVRONS_UP_DOWN, (cui_rect){ x0 + cl.sign + c->cw * 0.5f - is * 0.5f, y, is, h }, is, c->muted);
-        const char *label = cui__frame_printf(ui, "%d unchanged line%s", p->hidden, p->hidden == 1 ? "" : "s");
+        const char *label = cui__unchanged_text(ui, p->hidden);
         float ls = c->size * 0.95f;
         float lfh = cui__font_line_height(ui, CUI_FONT_BODY, ls);
         cui__draw_text_line(ui, CUI_FONT_BODY, ls, x0 + cl.text, y + (h - lfh) * 0.5f, c->muted, label, -1, false);
@@ -1577,7 +1577,7 @@ static cui_diff_result cui__diff_view_ex_body(cui_ctx *ui, const char *id_str, c
     on->h = o->height < 0 ? CUI_FILL : CUI_PX(f.height);
     on->radius = CUI_CORNERS(ui->theme.radius_control);
     on->border = 1; on->border_color = CUI_C(ui, BORDER);
-    cui_color bg = dark ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, BACKGROUND), 0.4f) : CUI_C(ui, SURFACE_MUTED);
+    cui_color bg = cui__code_bg(ui, false);
     on->bg = bg;   /* the code block's surface */
     on->flags |= CUI_NF_CLIP;
     cui__open(ui, outer);

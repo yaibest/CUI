@@ -510,7 +510,7 @@ static void cui__code_block_ex_body(cui_ctx *ui, const char *id_str, const char 
     cui_node *on = &ui->nodes[outer];
     on->w = CUI_FILL;
     on->radius = CUI_CORNERS(ui->theme.radius_control);
-    on->bg = ui->mode == CUI_THEME_DARK ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, BACKGROUND), 0.4f) : CUI_C(ui, SURFACE_MUTED);
+    on->bg = cui__code_bg(ui, true);
     on->border = 1; on->border_color = CUI_C(ui, BORDER);
     on->flags |= CUI_NF_CLIP;   /* the outline is drawn over the title bar */
     cui__open(ui, outer);
@@ -813,7 +813,7 @@ static bool cui__json_view_ex_body(cui_ctx *ui, const char *id_str, const char *
     cui_node *on = &ui->nodes[outer];
     on->w = CUI_FILL;
     on->radius = CUI_CORNERS(ui->theme.radius_control);
-    on->bg = ui->mode == CUI_THEME_DARK ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, BACKGROUND), 0.4f) : CUI_C(ui, SURFACE_MUTED);
+    on->bg = cui__code_bg(ui, true);
     on->border = 1; on->border_color = CUI_C(ui, BORDER);
     on->flags |= CUI_NF_CLIP;   /* the outline is drawn over the title bar */
     cui__open(ui, outer);
