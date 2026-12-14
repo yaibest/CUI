@@ -661,6 +661,10 @@ const char *cui_dropped_file(cui_ctx *ui, int index) {
     return ui->drop_buf + ui->drop_off[index];
 }
 bool cui_file_drag_active(cui_ctx *ui) { return ui->drag_hover; }
+cui_vec2 cui_file_drag_pos(cui_ctx *ui) {
+    return ui->drop_count ? (cui_vec2){ ui->drop_x, ui->drop_y } : (cui_vec2){ ui->drag_x, ui->drag_y };
+}
+void cui_claim_dropped_files(cui_ctx *ui) { ui->drop_claimed = true; }
 
 void cui_input_preedit(cui_ctx *ui, const char *utf8, int caret) {
     int n = utf8 ? (int)strlen(utf8) : 0;

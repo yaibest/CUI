@@ -343,6 +343,11 @@ CUI_API void cui_input_file_drop(cui_ctx *ui, const char *const *paths, int coun
 CUI_API int cui_dropped_file_count(cui_ctx *ui);
 CUI_API const char *cui_dropped_file(cui_ctx *ui, int index);
 CUI_API bool cui_file_drag_active(cui_ctx *ui);   /* files are being dragged over the window */
+/* Where files are dragged over the window (cui_file_drag_active), or were dropped this frame. */
+CUI_API cui_vec2 cui_file_drag_pos(cui_ctx *ui);
+/* This frame's drop taken by the caller (a file tree, a list of its own): cui_dropped_file_count is 0 for the rest of
+ * the frame, as after a dropzone took it; cui_dropped_file still reads the files. */
+CUI_API void cui_claim_dropped_files(cui_ctx *ui);
 
 /* Platform services. The built-in backends set these. */
 typedef struct cui_platform_iface {

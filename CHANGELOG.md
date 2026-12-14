@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_file_drag_pos` (where files from the OS are dragged over the window, or were dropped this frame) and `cui_claim_dropped_files` (a drop taken by a target of the app's own, so a dropzone or a later reader does not take it too).
 - `cui_theme.code` (`cui_code_look`): the surfaces code is shown on, set by an app's theme builder: `editor_bg` for the code editor, the diff viewer and the hex view, `block_bg` for code blocks and the JSON view, `inline_bg` for markdown's inline code. Colors left at alpha 0 keep CUI's, so nothing changes for an app that does not set them. See [Theming](docs/theming.md#code).
 - `cui_strings.unchanged_line` / `.unchanged_lines`: a diff's folded rows ("1 unchanged line", "%d unchanged lines") in the app's language; the first "%d" is replaced by the count, and nothing else is read as a format.
 - `cui_scroll_opts.strip`: with `.horizontal`, a sideways strip such as a row of tabs: the up and down wheel moves it sideways when it has no height to scroll, and no scroll bar is drawn. `cui_scroll_to_x` glides the offset from the left to a point, as `cui_scroll_to` does downward. See [Layout](docs/layout.md).

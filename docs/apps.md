@@ -156,7 +156,7 @@ Ask for a shortcut in the frame function, and skip it while the user is typing:
 if (!cui_wants_keyboard(ui) && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_S)) save();
 ```
 
-`CUI_MOD_PRIMARY` is Command on macOS and Ctrl elsewhere. `cui_key_pressed`, `cui_key_down`, `cui_mouse_pos`, `cui_mouse_down` and `cui_mouse_clicked` read the raw state, and `cui_wants_mouse` is true while the pointer is over a component or held by one. Files dropped on the window arrive through `cui_dropped_file_count` and `cui_dropped_file`.
+`CUI_MOD_PRIMARY` is Command on macOS and Ctrl elsewhere. `cui_key_pressed`, `cui_key_down`, `cui_mouse_pos`, `cui_mouse_down` and `cui_mouse_clicked` read the raw state, and `cui_wants_mouse` is true while the pointer is over a component or held by one. Files dropped on the window arrive through `cui_dropped_file_count` and `cui_dropped_file`; `cui_file_drag_pos` says where they are dragged (while `cui_file_drag_active`) or were dropped, and a target of your own that takes them calls `cui_claim_dropped_files` so the rest of the frame sees none.
 
 ## Shipping
 
