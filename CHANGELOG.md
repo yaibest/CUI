@@ -148,6 +148,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Composer: attachment chips that do not fit on one line go on to the next, instead of all being squeezed (their names cut to one character) and the last ones drawn past the composer's edge.
 - The code block draws a token that starts with spaces or tabs after them; it skipped the whole token, so in a block with no language (one token a line) every indented line showed blank.
 - The diff viewer draws a syntax token that starts with spaces after them; it skipped the whole token, so an indented line of plain text (one token) showed blank.
 - A hover popover (`cui_popover_opts.hover`) stays open while the pointer is on a popover opened from inside it, such as a hover card over one of its items; moving onto that card used to close it.
