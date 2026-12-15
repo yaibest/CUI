@@ -3115,6 +3115,9 @@ typedef struct cui_hover_card_opts {
     float delay;               /* seconds the pointer must rest on the component before the card shows, default 0.45 */
 } cui_hover_card_opts;
 CUI_API bool cui_hover_card_begin(cui_ctx *ui, const char *id, const cui_hover_card_opts *opts);
+/* The same for a rectangle (window coordinates) instead of the part before it: something painted inside a canvas,
+ * such as one part of a status bar. Call it every frame; it opens while the pointer rests in the rectangle. */
+CUI_API bool cui_hover_card_rect_begin(cui_ctx *ui, const char *id, cui_rect r, const cui_hover_card_opts *opts);
 CUI_API void cui_hover_card_end(cui_ctx *ui);
 
 /* Confirm popover: a small question anchored to the previous component.
@@ -5676,6 +5679,7 @@ CUI_API const cui_draw_data *cui_get_draw_data(cui_ctx *ui);
 #define cui_code_block(ui, id, code, ...)   cui_code_block_ex((ui), (id), (code), CUI__OPTS(cui_code_opts, __VA_ARGS__))
 #define cui_json_view(ui, id, json, ...)    cui_json_view_ex((ui), (id), (json), CUI__OPTS(cui_json_opts, __VA_ARGS__))
 #define cui_hover_card(ui, id, ...)         CUI__SCOPE_IF(cui_hover_card_begin((ui), (id), CUI__OPTS(cui_hover_card_opts, __VA_ARGS__)), cui_hover_card_end(ui))
+#define cui_hover_card_rect(ui, id, r, ...) CUI__SCOPE_IF(cui_hover_card_rect_begin((ui), (id), (r), CUI__OPTS(cui_hover_card_opts, __VA_ARGS__)), cui_hover_card_end(ui))
 #define cui_confirm_popover(ui, id, ...)    cui_confirm_popover_ex((ui), (id), CUI__OPTS(cui_confirm_popover_opts, __VA_ARGS__))
 #define cui_expandable_text(ui, id, text, ...) cui_expandable_text_ex((ui), (id), (text), CUI__OPTS(cui_expandable_text_opts, __VA_ARGS__))
 #define cui_expandable_card(ui, title, open, ...) CUI__SCOPE_IF(cui_expandable_card_begin((ui), (title), (open), CUI__OPTS(cui_expandable_card_opts, __VA_ARGS__)), cui_expandable_card_end(ui))

@@ -10,17 +10,16 @@
 typedef struct { double enter_t, leave_t; cui_id anchor; bool dismissed; } cui__hc_state;
 
 /** Keep a dismissed card closed until the pointer leaves its anchor. */
-bool cui_hover_card_begin(cui_ctx *ui, const char *id_str, const cui_hover_card_opts *o) {
+/* the card's opening and closing, for an anchor the pointer is on or not (a component's id, or a rectangle's) */
+static bool cui__hover_card_run(cui_ctx *ui, const char *id_str, cui_id anchor, bool on_anchor, const cui_hover_card_opts *o) {
     cui_hover_card_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
     float delay = o->delay > 0 ? o->delay : 0.45f;
     cui_id pid = cui_make_id(ui, id_str) ^ 0x4C4Du;
     cui__hc_state *st = cui_state(ui, pid ^ 0x1u, sizeof *st);
-    cui_id anchor = ui->last_id;
     cui_popup *p = cui__popup_get(ui, pid, true);
     if (!p) return false;
-    bool on_anchor = anchor && ui->hot == anchor;
     bool on_card = p->open && (ui->hot_layer == pid);
     if (!on_anchor) st->dismissed = false;
     if (on_anchor || on_card) {
@@ -45,6 +44,23 @@ bool cui_hover_card_begin(cui_ctx *ui, const char *id_str, const cui_hover_card_
     bool built = cui__popup_begin(ui, pid, anchor, o->placement, o->width > 0 ? o->width : 300, 16, 10, false);
     if (on_anchor && was_open && !p->open) st->dismissed = true;
     return built;
+}
+
+bool cui_hover_card_begin(cui_ctx *ui, const char *id_str, const cui_hover_card_opts *o) {
+    cui_id anchor = ui->last_id;
+    return cui__hover_card_run(ui, id_str, anchor, anchor && ui->hot == anchor, o);
+}
+
+/* the anchor a rectangle (something painted in a canvas: a status bar's part), as cui_tooltip_rect's: the pointer in
+ * it, on this layer, no button held */
+bool cui_hover_card_rect_begin(cui_ctx *ui, const char *id_str, cui_rect r, const cui_hover_card_opts *o) {
+    cui_id anchor = cui_make_id(ui, id_str) ^ 0x4C4D2Au;
+    cui_state_entry *e = cui__state_entry(ui, anchor);
+    e->rect = r;
+    e->has_rect = true;
+    bool on = r.w > 0 && r.h > 0 && ui->mx >= r.x && ui->mx < r.x + r.w && ui->my >= r.y && ui->my < r.y + r.h
+              && ui->hot_layer == ui->current_layer && ui->active == 0;
+    return cui__hover_card_run(ui, id_str, anchor, on, o);
 }
 
 void cui_hover_card_end(cui_ctx *ui) { cui__popup_end(ui); }
