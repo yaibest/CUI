@@ -850,7 +850,7 @@ typedef struct { cui_id id, fid, sid, mic, cancel; } cui__cmp_ids;
 
 static void cui__composer_attachments(cui_ctx *ui, const cui_composer_opts *o, int *result) {
     int row = cui__node_new(ui, 0);
-    ui->nodes[row].dir = CUI_ROW; ui->nodes[row].gap = 6; ui->nodes[row].flags |= CUI_NF_WRAP; ui->nodes[row].w = CUI_FILL;
+    ui->nodes[row].dir = CUI_ROW; ui->nodes[row].gap = 6; ui->nodes[row].flags |= CUI_NF_ROW_WRAP; ui->nodes[row].w = CUI_FILL;   /* many files: more lines, not squeezed past the box */
     ui->nodes[row].pad[1] = ui->nodes[row].pad[3] = 2; ui->nodes[row].pad[2] = 4;
     cui__open(ui, row);
     for (int k = 0; k < o->attachment_count; k++) {

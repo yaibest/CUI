@@ -7588,6 +7588,34 @@ static void build_ai(cui_ctx *ui, void *u) {
     }
 }
 
+/* the composer's attachment chips: more than fit on a line go on to the next (the box grows), not squeezed past it */
+typedef struct { const char *files[8]; int n; char draft[16]; cui_id id; } chips_ctx;
+static void build_chips(cui_ctx *ui, void *u) {
+    chips_ctx *c = u;
+    cui_column(ui, .pad = 20, .width = CUI_PX(360)) {
+        cui_chat_composer(ui, "chips", c->draft, sizeof c->draft, .attachments = c->files, .attachment_count = c->n);
+        c->id = cui_last_id(ui);
+    }
+}
+
+static void test_composer_chips_wrap(void) {
+    printf("composer: attachment chips wrap onto more lines\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 400, 800, 1);
+    chips_ctx c;
+    memset(&c, 0, sizeof c);
+    for (int k = 0; k < 8; k++) c.files[k] = "picture.png";
+    c.n = 1;
+    run(ui, build_chips, &c, 3);
+    float one = rect_of(ui, c.id).h;
+    c.n = 8;
+    run(ui, build_chips, &c, 3);
+    cui_rect r = rect_of(ui, c.id);
+    CHECK(r.h > one + 40);        /* eight chips of ~120 px in 340: at least three lines */
+    CHECK(r.x + r.w <= 380.5f);   /* the box stays its width */
+    cui_destroy(ui);
+}
+
 static void test_ai(void) {
     printf("ai: reasoning folds, tool call opens, plan, citation, actions, suggestions, model picker, composer, orb\n");
     cui_ctx *ui = new_ctx();
@@ -11248,6 +11276,7 @@ int main(void) {
     test_running_job_motion();
     test_tab_step();
     test_ai();
+    test_composer_chips_wrap();
     test_text_capacity();
     test_dialog();
     test_dialog_escape_after_edit();
