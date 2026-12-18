@@ -10617,6 +10617,31 @@ static void test_files_pending(void) {
     cui_destroy(ui);
 }
 
+/* the app's places (place_list): labels and groups of its own, a click goes there */
+typedef struct { char path[256]; cui_file_browser_result r; cui_rect lr; } fbl_ctx;
+static void build_fbl(cui_ctx *ui, void *u) {
+    fbl_ctx *c = u;
+    static const cui_file_place pl[] = { { "/w", "Work", CUI_ICON_HOUSE, "Places" }, { "/w/Alpha", NULL, NULL, NULL }, { "/", "Disk", CUI_ICON_MONITOR, "Volumes" } };
+    c->r = cui_file_browser(ui, "fbl", c->path, sizeof c->path, .list = fb_list, .place_list = pl, .place_list_count = 3, .no_size = true,
+                            .width = CUI_PX(700), .height = CUI_PX(300));
+    c->lr = cui_last_rect(ui);
+}
+static void test_files_place_list(void) {
+    printf("file browser: the app's places\n");
+    cui_ctx *ui = new_ctx();
+    fbl_ctx c = { "/w/beta" };
+    run(ui, build_fbl, &c, 3);
+    CHECK(c.lr.w > 0);
+    /* the sidebar at the left of the list: "Places", Work, Alpha, "Volumes", Disk; Alpha's row (its label its last part) */
+    bool went = false;
+    for (float y = c.lr.y; y < c.lr.y + 120 && !went; y += 4) {
+        click_at(ui, build_fbl, &c, c.lr.x - 100, y);
+        went = !strcmp(c.path, "/w/Alpha");
+    }
+    CHECK(went);
+    cui_destroy(ui);
+}
+
 /* a names buffer filled exactly by the first entry: on Windows the next
  * conversion only measured, and the entry after it pointed past the buffer */
 static void test_fs_list_full_names(void) {
@@ -11303,6 +11328,7 @@ int main(void) {
     test_wheel_in_moved_node();
     test_files();
     test_files_pending();
+    test_files_place_list();
     test_fs_list_full_names();
     test_terminal();
     test_emoji();

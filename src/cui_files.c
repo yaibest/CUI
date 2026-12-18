@@ -546,27 +546,29 @@ static void cui__fb_build_places(cui__fb_frame *f) {
     cui_ctx *ui = f->ui;
     const cui_file_browser_opts *o = f->o;
     cui__fb_state *s = f->s;
-    const char *const *places = o->places;
-    if (!places && !s->places_init) cui__fb_default_places(ui, s);
-    int np = places ? o->place_count : s->places_n;
+    const cui_file_place *list = o->place_list && o->place_list_count > 0 ? o->place_list : NULL;
+    const char *const *places = list ? NULL : o->places;
+    if (!list && !places && !s->places_init) cui__fb_default_places(ui, s);
+    int np = list ? o->place_list_count : places ? o->place_count : s->places_n;
     int selected_place = -1;
     size_t longest = 0;
-    if (!places) for (int k = 0; k < np; k++) {
-        const cui__fb_place *p = &s->places[k];
-        size_t len = strlen(p->path);
-        if (len > longest && cui__fb_below(f->path, p->path)) { selected_place = k; longest = len; }
+    if (!places) for (int k = 0; k < np; k++) {   /* the most specific place the folder is in */
+        const char *pp = list ? list[k].path : s->places[k].path;
+        size_t len = pp ? strlen(pp) : 0;
+        if (len > longest && cui__fb_below(f->path, pp)) { selected_place = k; longest = len; }
     }
     cui_scroll_opts so;
     memset(&so, 0, sizeof so);
     so.id = "places"; so.width = CUI_PX(180); so.height = CUI_FILL; so.gap = 1;
     cui_scroll_begin(ui, &so);
     bool volumes = false;
-    if (np > 0 && (places || !s->places[0].volume)) cui__fb_places_heading(ui, "Places");
+    if (np > 0 && !list && (places || !s->places[0].volume)) cui__fb_places_heading(ui, "Places");
     for (int k = 0; k < np; k++) {
-        const char *pp = places ? places[k] : s->places[k].path;
+        const char *pp = list ? list[k].path : places ? places[k] : s->places[k].path;
+        if (list && list[k].group && *list[k].group) cui__fb_places_heading(ui, list[k].group);
         if (!pp || !*pp) continue;
-        const char *label = places ? pp : s->places[k].label;
-        if (!places && s->places[k].volume && !volumes) {
+        const char *label = list ? (list[k].label && *list[k].label ? list[k].label : pp) : places ? pp : s->places[k].label;
+        if (!list && !places && s->places[k].volume && !volumes) {
 #if defined(_WIN32)
             cui__fb_places_heading(ui, "Drives");
 #elif defined(__APPLE__)
@@ -576,7 +578,7 @@ static void cui__fb_build_places(cui__fb_frame *f) {
 #endif
             volumes = true;
         }
-        if (places) { const char *sl = pp + strlen(pp); while (sl > pp && !cui__is_sep(sl[-1])) sl--; if (*sl) label = sl; }
+        if (places || (list && !(list[k].label && *list[k].label))) { const char *sl = pp + strlen(pp); while (sl > pp && !cui__is_sep(sl[-1])) sl--; if (*sl) label = sl; }
         cui_id pid = cui__hash_str(pp, f->id ^ 0x91ACu);
         cui_interact pr2 = cui__interact(ui, pid, CUI_IF_FOCUSABLE);
         bool here = places ? !strcmp(pp, f->path) : k == selected_place;
@@ -591,7 +593,7 @@ static void cui__fb_build_places(cui__fb_frame *f) {
         cui__focus_ring(ui, row, pr2.focus_visible ? 1.0f : 0.0f);
         if (pr2.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
         cui__open(ui, row);
-        const char *icon = places ? CUI_ICON_FOLDER : s->places[k].icon;
+        const char *icon = list ? (list[k].icon ? list[k].icon : CUI_ICON_FOLDER) : places ? CUI_ICON_FOLDER : s->places[k].icon;
         cui__icon_node(ui, icon, 15, here ? CUI_C(ui, FOREGROUND) : CUI_C(ui, TEXT_SECONDARY));
         int t = cui__text_node(ui, label, -1, here ? CUI_FONT_MEDIUM : CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, FOREGROUND), false);
         ui->nodes[t].w = CUI_FILL; ui->nodes[t].line_height = 1.3f;
@@ -611,7 +613,7 @@ static void cui__fb_build_header(cui__fb_frame *f) {
     cui__open(ui, head);
     const char *titles[3] = { CUI__WORD(ui, files_name, "Name"), CUI__WORD(ui, files_modified, "Date modified"), CUI__WORD(ui, files_size, "Size") };
     for (int k = 0; k < 3; k++) {
-        if ((k == 1 && (f->narrow || f->o->names_only)) || (k == 2 && (f->tiny || f->o->names_only))) continue;
+        if ((k == 1 && (f->narrow || f->o->names_only)) || (k == 2 && (f->tiny || f->o->names_only || f->o->no_size))) continue;
         cui_id hid = f->id ^ (0x4EAD0u + (unsigned)k);
         cui_interact hr = cui__interact(ui, hid, 0);
         if (hr.clicked) { if (s->sort == k) s->desc = !s->desc; else { s->sort = k; s->desc = false; } }
@@ -747,7 +749,7 @@ static void cui__fb_build_rows(cui__fb_frame *f) {
             int dt = cui__text_node(ui, cui__file_date(ui, e->modified, now), -1, CUI_FONT_BODY, f->fx, CUI_C(ui, TEXT_SECONDARY), false);
             ui->nodes[dt].w = CUI_PX(150); ui->nodes[dt].flags |= CUI_NF_TABULAR;
         }
-        if (!f->tiny && !f->o->names_only) {
+        if (!f->tiny && !f->o->names_only && !f->o->no_size) {
             int sz = cui__text_node(ui, cui__file_size(ui, e), -1, CUI_FONT_BODY, f->fx, CUI_C(ui, TEXT_SECONDARY), false);
             ui->nodes[sz].w = CUI_PX(76); ui->nodes[sz].text_align = CUI_TEXT_RIGHT; ui->nodes[sz].flags |= CUI_NF_TABULAR;
         }

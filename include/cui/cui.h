@@ -1813,6 +1813,11 @@ typedef struct cui_file_entry {
 typedef int (*cui_file_list_fn)(void *user, const char *path, cui_file_entry *out, int cap, char *names, size_t names_cap, bool hidden);
 CUI_API int cui_fs_list(void *user, const char *path, cui_file_entry *out, int cap, char *names, size_t names_cap, bool hidden);
 
+/* A place in the file browser's sidebar given by the app (cui_file_browser_opts.place_list): a folder, its label, its
+ * icon (NULL a folder's), and the heading of the group it starts (NULL: it goes on in the group before). */
+typedef struct cui_file_place {
+    const char *path, *label, *icon, *group;
+} cui_file_place;
 typedef struct cui_file_browser_opts {
     int _;
     cui_size width, height;    /* default fill and 380 */
@@ -1822,10 +1827,14 @@ typedef struct cui_file_browser_opts {
     bool no_places;            /* the sidebar of places */
     const char *const *places; /* full paths for the scrollable sidebar, each shown by its last part */
     int place_count;           /* entries in `places`; when places is NULL: home, desktop, documents, downloads and native drives/mounts */
+    const cui_file_place *place_list;   /* in place of `places`: each with its label, icon and group (another machine's,
+                                         * a lister's own); the one the folder is in is marked */
+    int place_list_count;
     cui_file_list_fn list;     /* function that lists a folder; set it to browse something other than the local disk */
     void *list_user;           /* passed to `list` as its first argument; `list` defaults to cui_fs_list, the local disk */
     int max_entries;           /* default 20,000 */
     bool names_only;           /* only the Name column (a lister that gives no dates or sizes) */
+    bool no_size;              /* no Size column (folders only, a lister that gives no sizes) */
     /* builds the list's placeholder while a lister answers CUI_FILE_LIST_PENDING, in place of the rows (default:
      * skeleton rows); since: when the wait began (cui_time), first: nothing was shown before it (the first folder) */
     void (*waiting)(cui_ctx *ui, void *user, double since, bool first);
