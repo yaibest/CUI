@@ -377,6 +377,13 @@ void cui_app_set_low_latency(cui_app *app, bool on) {
 #endif
 }
 
+void cui_app_set_key_hook(cui_app *app, cui_app_key_fn fn, void *user) {
+    app = cui__app_or_current(app);
+    if (!app) return;
+    app->key_hook = fn;
+    app->key_hook_user = user;
+}
+
 double cui_app_last_present(cui_app *app) {
     app = cui__app_or_current(app);
     return app ? app->last_present : 0;

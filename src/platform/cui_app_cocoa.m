@@ -194,6 +194,7 @@ static NSCursor *cui__mac_cursor(cui_cursor c) {
 - (void)keyDown:(NSEvent *)e {
     cui_key k = cui__mac_key(e);
     int mods = cui__mac_mods(e.modifierFlags);
+    if (self.app->key_hook && !self.markedLength && self.app->key_hook(self.app->key_hook_user, e.keyCode, true, mods)) return;
     /* while the input method composes, Enter, Backspace, arrows and Esc are its own */
     if (self.markedLength) { [self interpretKeyEvents:@[ e ]]; return; }
     if (k) cui_input_key(self.app->ui, k, true, mods);
@@ -201,9 +202,24 @@ static NSCursor *cui__mac_cursor(cui_cursor c) {
 }
 - (void)keyUp:(NSEvent *)e {
     cui_key k = cui__mac_key(e);
+    if (self.app->key_hook && self.app->key_hook(self.app->key_hook_user, e.keyCode, false, cui__mac_mods(e.modifierFlags))) return;
     if (k) cui_input_key(self.app->ui, k, false, cui__mac_mods(e.modifierFlags));
 }
 - (void)flagsChanged:(NSEvent *)e {
+    if (self.app->key_hook) {
+        /* a modifier key on its own: down when its flag is now set (Caps Lock: its state) */
+        NSEventModifierFlags f = e.modifierFlags, bit = 0;
+        switch (e.keyCode) {
+        case 56: case 60: bit = NSEventModifierFlagShift; break;
+        case 59: case 62: bit = NSEventModifierFlagControl; break;
+        case 58: case 61: bit = NSEventModifierFlagOption; break;
+        case 55: case 54: bit = NSEventModifierFlagCommand; break;
+        case 57: bit = NSEventModifierFlagCapsLock; break;
+        case 63: bit = NSEventModifierFlagFunction; break;
+        default: break;
+        }
+        if (bit && self.app->key_hook(self.app->key_hook_user, e.keyCode, (f & bit) != 0, cui__mac_mods(f))) return;
+    }
     /* modifiers alone: forward state with no key */
     cui_input_key(self.app->ui, CUI_KEY_NONE, false, cui__mac_mods(e.modifierFlags));
 }

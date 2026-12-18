@@ -229,6 +229,12 @@ CUI_API double cui_app_last_present(cui_app *app);
 /* While a video is on screen: frames go to the display as soon as they are drawn (no vsync on the GPU renderers that
  * have the choice, fewer drawables in line), animation frames paced by the clock. Off again: as the app was created */
 CUI_API void cui_app_set_low_latency(cui_app *app, bool on);
+/* Every key as the system gives it, before CUI: code is the system's key code (macOS: the virtual key code of
+ * NSEvent.keyCode; a modifier key on its own too), down, the modifiers (CUI_MOD_*). Return true to take it: CUI then
+ * does not see it (no shortcut, no text). For a remote screen that sends the keys on as they are. NULL removes it.
+ * macOS only for now. */
+typedef bool (*cui_app_key_fn)(void *user, int code, bool down, int mods);
+CUI_API void cui_app_set_key_hook(cui_app *app, cui_app_key_fn fn, void *user);
 
 /* Renders the entire current UI into an RGBA buffer (any backend).
  * The buffer can be empty or reused. Returns false when it is too small. */
