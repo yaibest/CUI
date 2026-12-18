@@ -251,7 +251,7 @@ if(CUI_METAL)
     target_sources(cui PRIVATE src/render/cui_render_metal.m)
     set_source_files_properties(src/render/cui_render_metal.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     target_compile_definitions(cui PUBLIC CUI_METAL)
-    target_link_libraries(cui PUBLIC "-framework Cocoa" "-framework Metal" "-framework QuartzCore")
+    target_link_libraries(cui PUBLIC "-framework Cocoa" "-framework Metal" "-framework QuartzCore" "-framework CoreVideo" "-framework IOSurface")
 endif()
 
 # A minor release adds fields to option and description structs, which changes their size, so a

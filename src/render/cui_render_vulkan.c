@@ -832,6 +832,8 @@ cui_gpu_renderer *cui_gpu_create(void *window, bool vsync) {
     return r;
 }
 
+void cui_gpu_set_vsync(cui_gpu_renderer *r, bool vsync) { (void)r; (void)vsync; }   /* (not yet here: Metal has it) */
+
 cui_renderer_iface cui_gpu_iface(cui_gpu_renderer *r) {
     cui_renderer_iface i;
     memset(&i, 0, sizeof i);

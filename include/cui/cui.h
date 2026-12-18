@@ -162,6 +162,9 @@ typedef struct cui_renderer_iface {
     cui_texture (*texture_create)(void *user, int w, int h, cui_texture_format fmt, const void *pixels);
     void (*texture_update)(void *user, cui_texture tex, int x, int y, int w, int h, const void *pixels, int stride);
     void (*texture_destroy)(void *user, cui_texture tex);
+    /* optional: a texture over an image the system already holds (macOS: a CVPixelBufferRef backed by an IOSurface,
+     * BGRA), no copy; *w, *h get its size. 0 when the renderer cannot. Destroyed as any other */
+    cui_texture (*texture_wrap)(void *user, void *native, int *w, int *h);
 } cui_renderer_iface;
 
 typedef struct cui_allocator {
@@ -1356,6 +1359,10 @@ CUI_API int cui_pattern_meter_ex(cui_ctx *ui, const char *id, const cui_meter_pa
 
 /* Images */
 CUI_API cui_texture cui_image_create(cui_ctx *ui, int w, int h, const void *rgba);
+/* A picture the system already holds as an image (a video decoder's output: macOS a CVPixelBufferRef backed by an
+ * IOSurface, BGRA), shown without a copy; it is kept for as long as the texture. 0 when the renderer cannot (then copy
+ * its pixels with cui_image_create). *w, *h get its size. cui_image_destroy as any image */
+CUI_API cui_texture cui_image_wrap(cui_ctx *ui, void *native, int *w, int *h);
 /* Update a rectangle within an existing RGBA8 texture and request a redraw. stride is
  * the byte distance between source rows: at least w * 4, or 0 for tightly packed. */
 CUI_API void cui_image_update(cui_ctx *ui, cui_texture tex, int x, int y, int w, int h, const void *rgba, int stride);

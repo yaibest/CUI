@@ -1108,6 +1108,16 @@ cui_texture cui_image_create(cui_ctx *ui, int w, int h, const void *rgba) {
     return ui->renderer.texture_create(ui->renderer.user, w, h, CUI_TEXTURE_RGBA8, rgba);
 }
 
+cui_texture cui_image_wrap(cui_ctx *ui, void *native, int *w, int *h) {
+    if (!ui || !native || !ui->renderer.texture_wrap) return 0;
+    int tw = 0, th = 0;
+    cui_texture t = ui->renderer.texture_wrap(ui->renderer.user, native, &tw, &th);
+    if (w) *w = tw;
+    if (h) *h = th;
+    if (t) cui_request_redraw(ui);
+    return t;
+}
+
 void cui_image_update(cui_ctx *ui, cui_texture tex, int x, int y, int w, int h, const void *rgba, int stride) {
     if (!ui || !tex || !rgba || w <= 0 || w > INT_MAX / 4 || h <= 0 || !ui->renderer.texture_update) return;
     int packed = w * 4;

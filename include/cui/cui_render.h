@@ -95,6 +95,10 @@ typedef struct cui_x11_window {
 CUI_API cui_gpu_renderer *cui_gpu_create(void *window, bool vsync);
 CUI_API void cui_gpu_destroy(cui_gpu_renderer *r);
 CUI_API cui_renderer_iface cui_gpu_iface(cui_gpu_renderer *r);
+/* Whether presents wait for the display (as cui_gpu_create's vsync). Off: a frame goes as soon as it is drawn and fewer
+ * drawables wait in line (Metal: 2, not 3): a video's latency, at the price of frames the display may never show.
+ * Backends without it do nothing */
+CUI_API void cui_gpu_set_vsync(cui_gpu_renderer *r, bool vsync);
 /* Draws and presents. */
 CUI_API void cui_gpu_render(cui_gpu_renderer *r, const cui_draw_data *dd);
 /* Draws, reads the frame back into rgba (width_px * height_px * 4, top-down) and presents. */

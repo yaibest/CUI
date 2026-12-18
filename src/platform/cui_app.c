@@ -309,7 +309,7 @@ bool cui_app_frame(cui_app *app) {
             app->hz = hz >= 24 && hz <= 1000 ? hz : 60;
             app->hz_checked = now;
         }
-        if ((app->gl || app->gpu) && !app->desc.no_vsync && !app->vsync_off && !app->present_fast) {
+        if ((app->gl || app->gpu) && !app->desc.no_vsync && !app->vsync_off && !app->present_fast && !app->low_latency) {
             /* two runs of 20 frames in a row faster than the display: the swap does not wait
              * (one is not enough: after a pause a driver may queue a few frames without waiting) */
             if (app->pace_frames++ == 0) app->pace_start = app->last_present;
@@ -320,7 +320,7 @@ bool cui_app_frame(cui_app *app) {
                 app->pace_frames = 0;
             }
         }
-        if ((!app->gl && !app->gpu) || app->desc.no_vsync || app->vsync_off || app->present_fast) {
+        if ((!app->gl && !app->gpu) || app->desc.no_vsync || app->vsync_off || app->present_fast || app->low_latency) {
             /* one frame per period, counted from when the last one began; events that come
              * in the meantime are taken in but do not start the frame early */
             double until = app->last_time + 1.0 / (app->desc.no_vsync && app->hz < 120 ? 120 : app->hz);
@@ -366,6 +366,20 @@ int cui_app_run(const cui_app_desc *desc, void (*frame)(cui_ctx *ui, void *user)
     }
     cui_app_destroy(app);
     return 0;
+}
+
+void cui_app_set_low_latency(cui_app *app, bool on) {
+    app = cui__app_or_current(app);
+    if (!app || app->low_latency == on) return;
+    app->low_latency = on;
+#if CUI__APP_GPU
+    if (app->gpu) cui_gpu_set_vsync(app->gpu, !on && !app->desc.no_vsync);
+#endif
+}
+
+double cui_app_last_present(cui_app *app) {
+    app = cui__app_or_current(app);
+    return app ? app->last_present : 0;
 }
 
 /** Renders a complete screenshot of the current UI. */

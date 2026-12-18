@@ -18,6 +18,8 @@
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <CoreVideo/CoreVideo.h>
+#import <IOSurface/IOSurface.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -111,6 +113,13 @@ static const char cui__mtl_msl[] =
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, id<MTLTexture>> *textures;
 @property (nonatomic, assign) int slot;
 @property (nonatomic, strong) id<MTLCommandBuffer> last;   /* the frame committed last */
+/* The frame that last sampled each texture, by handle, and the ones the frame being encoded samples:
+ * an update waits for that frame only, so a texture no frame in flight reads (a video's next one of
+ * a few) is written at once */
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, id<MTLCommandBuffer>> *readers;
+@property (nonatomic, strong) NSMutableSet<NSNumber *> *sampled;
+/* the system images wrapped (cui_image_wrap), kept while their texture is: a decoder's pool must not reuse one shown */
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, id> *natives;
 @end
 @implementation CUIMetalWindow
 @end
@@ -154,8 +163,11 @@ static void cui__mtl_tex_update(void *user, cui_texture tex, int x, int y, int w
         id<MTLTexture> t = cui__mtl_win(user).textures[@((uintptr_t)tex)];
         if (!t) return;
         /* replaceRegion writes at once, and is not ordered after frames on the GPU: a frame still
-         * drawing may sample this texture, so the copy waits for the last one (no wait if it is done) */
-        [cui__mtl_win(user).last waitUntilCompleted];
+         * drawing may sample this texture, so the copy waits for the last one that did (no wait if it
+         * is done, or if no frame sampled it) */
+        CUIMetalWindow *win = cui__mtl_win(user);
+        id<MTLCommandBuffer> reader = win.readers[@((uintptr_t)tex)];
+        if (reader) [reader waitUntilCompleted];
         NSUInteger bpp = t.pixelFormat == MTLPixelFormatR8Unorm ? 1 : 4;
         [t replaceRegion:MTLRegionMake2D((NSUInteger)x, (NSUInteger)y, (NSUInteger)w, (NSUInteger)h) mipmapLevel:0
                withBytes:pixels bytesPerRow:stride ? (NSUInteger)stride : (NSUInteger)w * bpp];
@@ -165,7 +177,11 @@ static void cui__mtl_tex_update(void *user, cui_texture tex, int x, int y, int w
 static void cui__mtl_tex_destroy(void *user, cui_texture tex) {
     if (!tex) return;
     /* frames in flight that sample it keep it alive until they are done */
-    @autoreleasepool { [cui__mtl_win(user).textures removeObjectForKey:@((uintptr_t)tex)]; }
+    @autoreleasepool {
+        [cui__mtl_win(user).textures removeObjectForKey:@((uintptr_t)tex)];
+        [cui__mtl_win(user).readers removeObjectForKey:@((uintptr_t)tex)];
+        [cui__mtl_win(user).natives removeObjectForKey:@((uintptr_t)tex)];
+    }
 }
 
 /* ---- the device ---- */
@@ -269,9 +285,45 @@ cui_gpu_renderer *cui_gpu_create(void *window, bool vsync) {
         nsw.contentView.wantsLayer = YES;
         w.layer = layer;
         w.textures = [NSMutableDictionary dictionary];
+        w.readers = [NSMutableDictionary dictionary];
+        w.sampled = [NSMutableSet set];
+        w.natives = [NSMutableDictionary dictionary];
         w.slots = @[ [[CUIMetalSlot alloc] init], [[CUIMetalSlot alloc] init], [[CUIMetalSlot alloc] init] ];
         r->win = (__bridge_retained void *)w;
         return r;
+    }
+}
+
+/* a CVPixelBufferRef over an IOSurface (BGRA): a texture on the same memory */
+static cui_texture cui__mtl_tex_wrap(void *user, void *native, int *w, int *h) {
+    @autoreleasepool {
+        CVPixelBufferRef pb = (CVPixelBufferRef)native;
+        if (CFGetTypeID(pb) != CVPixelBufferGetTypeID() || CVPixelBufferGetPixelFormatType(pb) != kCVPixelFormatType_32BGRA) return 0;
+        IOSurfaceRef surf = CVPixelBufferGetIOSurface(pb);
+        if (!surf) return 0;
+        CUIMetalWindow *win = cui__mtl_win(user);
+        NSUInteger tw = CVPixelBufferGetWidth(pb), th = CVPixelBufferGetHeight(pb);
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                     width:tw height:th mipmapped:NO];
+        d.usage = MTLTextureUsageShaderRead;
+        d.storageMode = MTLStorageModeShared;
+        id<MTLTexture> t = [win.device newTextureWithDescriptor:d iosurface:surf plane:0];
+        if (!t) return 0;
+        cui_texture handle = (cui_texture)(uintptr_t)(__bridge void *)t;
+        win.textures[@((uintptr_t)handle)] = t;
+        win.natives[@((uintptr_t)handle)] = (__bridge id)pb;   /* (retained by the dictionary) */
+        *w = (int)tw;
+        *h = (int)th;
+        return handle;
+    }
+}
+
+void cui_gpu_set_vsync(cui_gpu_renderer *r, bool vsync) {
+    if (!r) return;
+    @autoreleasepool {
+        CUIMetalWindow *w = cui__mtl_win(r);
+        w.layer.displaySyncEnabled = vsync;
+        w.layer.maximumDrawableCount = vsync ? 3 : 2;
     }
 }
 
@@ -283,6 +335,7 @@ cui_renderer_iface cui_gpu_iface(cui_gpu_renderer *r) {
     i.texture_create = cui__mtl_tex_create;
     i.texture_update = cui__mtl_tex_update;
     i.texture_destroy = cui__mtl_tex_destroy;
+    i.texture_wrap = cui__mtl_tex_wrap;
     return i;
 }
 
@@ -368,6 +421,7 @@ static void cui__mtl_draw(CUIMetalWindow *w, id<MTLRenderCommandEncoder> enc, CU
             id<MTLTexture> live = tex ? w.textures[@((uintptr_t)tex)] : nil;
             [enc setFragmentTexture:live ? live : w.none atIndex:0];
             bound = tex;
+            if (tex) [w.sampled addObject:@((uintptr_t)tex)];
             first = false;
         }
         [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:c->index_count indexType:MTLIndexTypeUInt32
@@ -427,6 +481,8 @@ static bool cui__mtl_render(cui_gpu_renderer *r, const cui_draw_data *dd, void *
         [cmd commit];
         slot.reader = cmd;
         w.last = cmd;
+        for (NSNumber *k in w.sampled) w.readers[k] = cmd;
+        [w.sampled removeAllObjects];
         if (!readback) return !rgba;
         [cmd waitUntilCompleted];
         /* (a capture of a frame that was not drawn, or that the GPU did not finish, is none) */

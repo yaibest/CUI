@@ -222,6 +222,14 @@ CUI_API unsigned char *cui_clipboard_image_png(int format, const unsigned char *
  * X11 text/uri-list (file:// ones). */
 CUI_API char *cui_app_clipboard_files(cui_app *app);
 
+/* When the last frame was handed to the display (its present or swap returned), in seconds of
+ * the platform's monotonic clock (macOS: systemUptime). For a video's latency: a frame drawn in
+ * one cui_app_frame is presented at the start of the next. 0 before the first. */
+CUI_API double cui_app_last_present(cui_app *app);
+/* While a video is on screen: frames go to the display as soon as they are drawn (no vsync on the GPU renderers that
+ * have the choice, fewer drawables in line), animation frames paced by the clock. Off again: as the app was created */
+CUI_API void cui_app_set_low_latency(cui_app *app, bool on);
+
 /* Renders the entire current UI into an RGBA buffer (any backend).
  * The buffer can be empty or reused. Returns false when it is too small. */
 CUI_API bool cui_app_screenshot(cui_app *app, void *rgba, int width, int height);
