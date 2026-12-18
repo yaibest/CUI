@@ -232,6 +232,8 @@ typedef struct {
     char hist[CUI__FB_HIST][CUI__FB_PATH]; int hn, hpos;
     char typed[32]; int typed_n; double typed_at;
     bool error, init, reload, scroll_to_sel;
+    bool pending, hidden_loaded;    /* the lister has not answered yet (CUI_FILE_LIST_PENDING); `hidden` as last read */
+    double pending_since;
     cui__fb_place *places;
     int places_n, places_cap;
     bool places_init;
@@ -251,6 +253,14 @@ static void cui__fb_load(cui_ctx *ui, cui__fb_state *s, const char *path, const 
     if (s->ncap < ncap) { cui__free(ui, s->names); s->names = cui__alloc(ui, ncap); s->ncap = s->names ? ncap : 0; }
     cui_file_list_fn fn = o->list ? o->list : cui_fs_list;
     int n = s->ent && s->names ? fn(o->list_user, path, s->ent, s->cap, s->names, s->ncap, o->hidden) : -1;
+    if (n == CUI_FILE_LIST_PENDING) {   /* asked again next frame; what was shown stays meanwhile */
+        if (!s->pending) s->pending_since = ui->time;
+        s->pending = true;
+        cui_request_wakeup(ui, 0.05f);
+        return;
+    }
+    s->pending = false;
+    s->hidden_loaded = o->hidden;
     s->error = n < 0;
     s->n = n < 0 ? 0 : n;
     snprintf(s->loaded, sizeof s->loaded, "%s", path);
@@ -483,11 +493,11 @@ static void cui__fb_build_toolbar(cui__fb_frame *f) {
     cui_button_opts bo;
     memset(&bo, 0, sizeof bo);
     bo.size = CUI_SIZE_SM; bo.variant = CUI_BUTTON_GHOST;
-    bo.tooltip = "Back"; bo.disabled = s->hpos <= 0;
+    bo.tooltip = CUI__WORD(ui, files_back, "Back"); bo.disabled = s->hpos <= 0;
     f->go_back = cui_icon_button_ex(ui, CUI_ICON_ARROW_LEFT, &bo);
-    bo.tooltip = "Forward"; bo.disabled = s->hpos >= s->hn - 1;
+    bo.tooltip = CUI__WORD(ui, files_forward, "Forward"); bo.disabled = s->hpos >= s->hn - 1;
     f->go_fwd = cui_icon_button_ex(ui, CUI_ICON_ARROW_RIGHT, &bo);
-    bo.tooltip = "Up"; bo.disabled = false;
+    bo.tooltip = CUI__WORD(ui, files_up, "Up"); bo.disabled = false;
     f->go_up = cui_icon_button_ex(ui, CUI_ICON_ARROW_UP, &bo);
     /* the path as segments; the root is its own segment */
     const char *segs[64];
@@ -513,10 +523,10 @@ static void cui__fb_build_toolbar(cui__fb_frame *f) {
     if (!f->tiny) {
         cui_input_opts io;
         memset(&io, 0, sizeof io);
-        io.placeholder = "Filter"; io.icon = CUI_ICON_SEARCH; io.width = CUI_PX(f->narrow ? 120 : 180); io.clearable = true; io.size = CUI_SIZE_SM;
+        io.placeholder = CUI__WORD(ui, files_filter, "Filter"); io.icon = CUI_ICON_SEARCH; io.width = CUI_PX(f->narrow ? 120 : 180); io.clearable = true; io.size = CUI_SIZE_SM;
         cui_input_ex(ui, "filter", s->query, sizeof s->query, &io);
     }
-    bo.tooltip = "Reload (F5)";
+    bo.tooltip = CUI__WORD(ui, files_reload, "Reload (F5)");
     f->reload = cui_icon_button_ex(ui, CUI_ICON_REFRESH_CW, &bo);
     cui__close(ui);
 }
@@ -599,9 +609,9 @@ static void cui__fb_build_header(cui__fb_frame *f) {
     ui->nodes[head].pad[1] = 12; ui->nodes[head].pad[3] = 12; ui->nodes[head].gap = 12;
     ui->nodes[head].bg = CUI_C(ui, SURFACE_MUTED);
     cui__open(ui, head);
-    static const char *titles[3] = { "Name", "Date modified", "Size" };
+    const char *titles[3] = { CUI__WORD(ui, files_name, "Name"), CUI__WORD(ui, files_modified, "Date modified"), CUI__WORD(ui, files_size, "Size") };
     for (int k = 0; k < 3; k++) {
-        if ((k == 1 && f->narrow) || (k == 2 && f->tiny)) continue;
+        if ((k == 1 && (f->narrow || f->o->names_only)) || (k == 2 && (f->tiny || f->o->names_only))) continue;
         cui_id hid = f->id ^ (0x4EAD0u + (unsigned)k);
         cui_interact hr = cui__interact(ui, hid, 0);
         if (hr.clicked) { if (s->sort == k) s->desc = !s->desc; else { s->sort = k; s->desc = false; } }
@@ -682,11 +692,28 @@ static void cui__fb_keys(cui__fb_frame *f) {
 static void cui__fb_build_rows(cui__fb_frame *f) {
     cui_ctx *ui = f->ui;
     cui__fb_state *s = f->s;
+    if (s->pending && (!s->loaded[0] || f->ui->time - s->pending_since >= 0.15)) {   /* a quick answer shows no flash */
+        bool first = !s->loaded[0];
+        if (f->o->waiting) { f->o->waiting(ui, f->o->waiting_user, s->pending_since, first); return; }
+        int col = cui__node_new(ui, 0);
+        ui->nodes[col].w = CUI_FILL; ui->nodes[col].pad[0] = 8; ui->nodes[col].pad[1] = ui->nodes[col].pad[3] = 12; ui->nodes[col].gap = 0;
+        cui__open(ui, col);
+        static const float widths[6] = { 0.42f, 0.30f, 0.55f, 0.36f, 0.48f, 0.26f };
+        for (int k = 0; k < 6; k++) {
+            int row = cui__node_new(ui, 0);
+            ui->nodes[row].dir = CUI_ROW; ui->nodes[row].w = CUI_FILL; ui->nodes[row].h = CUI_PX(CUI__FB_ROW); ui->nodes[row].align = CUI_ALIGN_CENTER;
+            cui__open(ui, row);
+            cui_skeleton(ui, CUI_PCT(widths[k] * 100), 8);
+            cui__close(ui);
+        }
+        cui__close(ui);
+        return;
+    }
     if (s->error || s->norder == 0) {
         int e = cui__node_new(ui, 0);
         ui->nodes[e].w = CUI_FILL; ui->nodes[e].h = CUI_FILL; ui->nodes[e].align = CUI_ALIGN_CENTER; ui->nodes[e].justify = CUI_JUSTIFY_CENTER;
         cui__open(ui, e);
-        const char *msg = s->error ? "This folder could not be read" : s->query[0] ? "Nothing matches the filter" : "This folder is empty";
+        const char *msg = s->error ? CUI__WORD(ui, files_unreadable, "This folder could not be read") : s->query[0] ? CUI__WORD(ui, files_no_match, "Nothing matches the filter") : CUI__WORD(ui, files_empty, "This folder is empty");
         cui__text_node(ui, msg, -1, CUI_FONT_BODY, f->fs, CUI_C(ui, TEXT_MUTED), false);
         cui__close(ui);
         return;
@@ -716,11 +743,11 @@ static void cui__fb_build_rows(cui__fb_frame *f) {
         int t = cui__text_node(ui, e->name, -1, CUI_FONT_BODY, f->fs, CUI_C(ui, FOREGROUND), false);
         ui->nodes[t].w = CUI_FILL; ui->nodes[t].line_height = 1.3f;
         cui__close(ui);
-        if (!f->narrow) {
+        if (!f->narrow && !f->o->names_only) {
             int dt = cui__text_node(ui, cui__file_date(ui, e->modified, now), -1, CUI_FONT_BODY, f->fx, CUI_C(ui, TEXT_SECONDARY), false);
             ui->nodes[dt].w = CUI_PX(150); ui->nodes[dt].flags |= CUI_NF_TABULAR;
         }
-        if (!f->tiny) {
+        if (!f->tiny && !f->o->names_only) {
             int sz = cui__text_node(ui, cui__file_size(ui, e), -1, CUI_FONT_BODY, f->fx, CUI_C(ui, TEXT_SECONDARY), false);
             ui->nodes[sz].w = CUI_PX(76); ui->nodes[sz].text_align = CUI_TEXT_RIGHT; ui->nodes[sz].flags |= CUI_NF_TABULAR;
         }
@@ -737,7 +764,7 @@ static void cui__fb_navigate(cui__fb_frame *f, cui_file_browser_result *res) {
     size_t path_cap = f->path_cap;
     char target[CUI__FB_PATH];
     target[0] = 0;
-    if (f->picked >= 0) {
+    if (f->picked >= 0 && !s->pending) {
         const cui_file_entry *e = &s->ent[f->picked];
         cui__path_join(target, sizeof target, path, e->name);
         if (e->dir) cui__fb_go(s, path, path_cap, target, true);
@@ -772,7 +799,10 @@ cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, cha
     char before[CUI__FB_PATH];
     snprintf(before, sizeof before, "%s", path);
     if (s->reload) s->places_init = false;
-    if (s->reload || strcmp(s->loaded, path) != 0) { cui__fb_load(ui, s, path, o); s->reload = false; }
+    if (s->reload || s->pending || strcmp(s->loaded, path) != 0 || (s->loaded[0] && s->hidden_loaded != o->hidden)) {
+        cui__fb_load(ui, s, path, o);   /* (and every frame while the lister has not answered) */
+        s->reload = false;
+    }
     cui__fb_order(ui, s, o);
     cui_push_id(ui, id_str ? id_str : "files");
     f.pr = cui__prev_rect(ui, f.id);
@@ -815,12 +845,13 @@ cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, cha
     cui__fb_navigate(&f, &res);
     res.navigated = strcmp(before, path) != 0;
     if (res.navigated) s->query[0] = 0;
-    if (s->sel >= 0 && s->sel < s->n && !res.navigated) {
+    if (s->sel >= 0 && s->sel < s->n && !res.navigated && !s->pending) {
         char target[CUI__FB_PATH];
         cui__path_join(target, sizeof target, path, s->ent[s->sel].name);
         res.selected = cui__frame_strdup(ui, target, -1);
     }
-    res.error = s->error;
+    res.error = s->error && !s->pending;
+    res.pending = s->pending;
     ui->last_id = f.lid;
     return res;
 }

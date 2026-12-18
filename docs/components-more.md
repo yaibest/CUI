@@ -774,6 +774,8 @@ A folder's contents with name, date modified and size, folders first and names i
 
 A folder is read when you enter it or reload, not every frame, and only the rows in view are built, so a folder of 20,000 files scrolls and filters without slowing down. Reading goes through `list`, which defaults to `cui_fs_list` (POSIX or Windows; nothing in a browser build), so the same browser can show a zip file, a remote bucket or an asset database.
 
+A lister whose answer comes later, from another process or over the network, returns `CUI_FILE_LIST_PENDING` instead of blocking. The browser asks it again every frame until it answers. Meanwhile the folder shown before stays for 150 ms, so a quick answer shows no flash, and then placeholder rows take its place; the first folder shows them at once. Nothing is opened or selected from the rows held meanwhile, and `r.pending` is true. `.waiting` builds your own placeholder in place of the default skeleton rows (it gets when the wait began and whether anything was shown before). `.names_only` keeps only the Name column, for a lister that has no dates or sizes. Changing `.hidden` reads the folder again. The browser's words (its buttons' tooltips, the filter, the columns, the empty messages) come from `cui_strings` (`files_back` … `files_empty`).
+
 The default sidebar groups Home, Desktop, Documents and Downloads under Places.
 Windows adds Drives with volume labels and drive letters, including mapped network
 drives. Linux adds Devices with the file-system root and mounted data locations;

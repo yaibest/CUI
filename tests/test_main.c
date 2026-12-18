@@ -10561,6 +10561,62 @@ static void test_files(void) {
     cui_destroy(ui);
 }
 
+/* a lister that answers later (CUI_FILE_LIST_PENDING): asked again each frame, the folder shown
+ * before held meanwhile and not picked from, the waiting hook, `hidden` changed reads again */
+typedef struct { bool ready; int calls, waits; bool first_wait; bool hidden; char path[256]; cui_file_browser_result r; cui_rect lr; } fbp_ctx;
+static int fbp_list(void *user, const char *path, cui_file_entry *out, int cap, char *names, size_t names_cap, bool hidden) {
+    fbp_ctx *c = user;
+    (void)names; (void)names_cap;
+    c->calls++;
+    if (!c->ready) return CUI_FILE_LIST_PENDING;
+    int n = 0;
+    if (!strcmp(path, "/w") && cap >= 3) { out[n++] = (cui_file_entry){ "a", true, 0, 0 }; out[n++] = (cui_file_entry){ "b", true, 0, 0 }; if (hidden) out[n++] = (cui_file_entry){ ".h", true, 0, 0 }; }
+    else if (!strcmp(path, "/w/a") && cap >= 1) out[n++] = (cui_file_entry){ "inner", true, 0, 0 };
+    return n;
+}
+static void fbp_wait(cui_ctx *ui, void *user, double since, bool first) { (void)ui; (void)since; fbp_ctx *c = user; c->waits++; c->first_wait = first; }
+static void build_fbp(cui_ctx *ui, void *u) {
+    fbp_ctx *c = u;
+    c->r = cui_file_browser(ui, "fbp", c->path, sizeof c->path, .list = fbp_list, .list_user = c, .no_places = true, .names_only = true,
+                            .hidden = c->hidden, .waiting = fbp_wait, .waiting_user = c, .height = CUI_PX(300));
+    c->lr = cui_last_rect(ui);
+}
+static void test_files_pending(void) {
+    printf("file browser: a lister that answers later\n");
+    cui_ctx *ui = new_ctx();
+    fbp_ctx c = { .path = "/w" };
+    run(ui, build_fbp, &c, 3);
+    CHECK(c.r.pending && !c.r.error && c.calls == 3);   /* asked every frame */
+    CHECK(c.waits > 0 && c.first_wait);                 /* nothing shown before: the placeholder at once */
+    c.ready = true;
+    run(ui, build_fbp, &c, 2);
+    CHECK(!c.r.pending && c.calls == 4);                /* answered once, then not asked again */
+    float row0 = c.lr.y + 31 + 15;
+    click_at(ui, build_fbp, &c, c.lr.x + 40, row0);
+    CHECK(c.r.selected && !strcmp(c.r.selected, "/w/a"));
+    /* into a folder whose answer is late: the old rows held (no placeholder for 150 ms), nothing picked from them */
+    c.ready = false; c.waits = 0;
+    key(ui, build_fbp, &c, CUI_KEY_ENTER, 0);
+    CHECK(!strcmp(c.path, "/w/a"));
+    run(ui, build_fbp, &c, 1);
+    CHECK(c.r.pending && c.waits == 0 && !c.r.selected);
+    key(ui, build_fbp, &c, CUI_KEY_ENTER, 0);
+    CHECK(!strcmp(c.path, "/w/a") && !c.r.picked);
+    run(ui, build_fbp, &c, 12);                          /* (1/60 s a frame: past 150 ms) */
+    CHECK(c.waits > 0 && !c.first_wait);
+    c.ready = true;
+    run(ui, build_fbp, &c, 1);
+    CHECK(!c.r.pending);
+    /* `hidden` changed: read again */
+    key(ui, build_fbp, &c, CUI_KEY_BACKSPACE, 0);
+    run(ui, build_fbp, &c, 1);
+    int before = c.calls;
+    c.hidden = true;
+    run(ui, build_fbp, &c, 2);
+    CHECK(c.calls == before + 1);
+    cui_destroy(ui);
+}
+
 /* a names buffer filled exactly by the first entry: on Windows the next
  * conversion only measured, and the entry after it pointed past the buffer */
 static void test_fs_list_full_names(void) {
@@ -11246,6 +11302,7 @@ int main(void) {
     test_photo();
     test_wheel_in_moved_node();
     test_files();
+    test_files_pending();
     test_fs_list_full_names();
     test_terminal();
     test_emoji();

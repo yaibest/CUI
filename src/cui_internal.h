@@ -758,6 +758,7 @@ const char *cui__weekday_name(cui_ctx *ui, int d);    /* d 0..6, Monday first */
 const char *cui__weekday_short(cui_ctx *ui, int d);   /* "Mon" */
 const char *cui__weekday_min(cui_ctx *ui, int d);     /* "Mo" */
 const char *cui__today_text(cui_ctx *ui);
+#define CUI__WORD(ui, field, english) ((ui)->strings && (ui)->strings->field ? (ui)->strings->field : (english))   /* an app's word (cui_set_strings), else the English */
 const char *cui__month_title(cui_ctx *ui, int m, int year);   /* m 0..11: "December 2026" or the app's month_year, frame memory */
 const char *cui__prev_month_text(cui_ctx *ui);
 const char *cui__next_month_text(cui_ctx *ui);
