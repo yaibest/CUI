@@ -604,7 +604,7 @@ static bool cui__no_break_before(uint32_t c) {
 }
 
 static int cui__text_wrap_greedy(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
-                                 cui_text_layout_line *lines, int max_lines) {
+                                 cui_text_layout_line *lines, int max_lines, int free_from, int free_to) {
     font = cui__resolve_font(ui, font);
     if (font < 0) return 0;
     int count = 0;
@@ -631,7 +631,11 @@ static int cui__text_wrap_greedy(cui_ctx *ui, cui_font font, float size, const c
             continue;
         }
         bool cjk = cui__is_cjk(it.cp);
-        if ((cjk || prev_cjk) && it.start > line_start && !cui__no_break_before(it.cp)) {   /* a break before it, as at a space */
+        /* inside [free_from, free_to) (an input method's composition: pinyin is one long run of letters until it is
+         * turned into characters) a line may break before any character, or the whole composition would jump to the
+         * next line at once, and back when part of it became characters */
+        bool free = it.start > free_from && it.start < free_to;
+        if ((cjk || prev_cjk || free) && it.start > line_start && !cui__no_break_before(it.cp)) {   /* a break before it, as at a space */
             last_break = it.start;
             width_at_break = it.gx - base_x;
         }
@@ -679,6 +683,11 @@ static int cui__span_spaces(const char *text, int s, int e) {
  * comes down with it. The line count never changes, so neither does the height. */
 int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
                    cui_text_layout_line *lines, int max_lines) {
+    return cui__text_wrap_ex(ui, font, size, text, len, width, lines, max_lines, -1, -1);
+}
+
+int cui__text_wrap_ex(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
+                      cui_text_layout_line *lines, int max_lines, int free_from, int free_to) {
 #ifdef CUI_TEXT_SHAPING
     if (cui__text_needs_shaping(ui, text, len)) {
         font = cui__resolve_font(ui, font);
@@ -730,7 +739,7 @@ int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int
 #endif
     enum { CAP = 96 };
     cui_text_layout_line tmp[CAP];
-    int n = cui__text_wrap_greedy(ui, font, size, text, len, width, tmp, CAP);
+    int n = cui__text_wrap_greedy(ui, font, size, text, len, width, tmp, CAP, free_from, free_to);
     bool orphan = false;
     if (n >= 2 && n <= CAP) {
         const cui_text_layout_line *a = &tmp[n - 2], *b = &tmp[n - 1];
@@ -749,11 +758,11 @@ int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int
             float lo = width * 0.5f, hi = width, best = width;
             for (int k = 0; k < 9; k++) {
                 float mid = (lo + hi) * 0.5f;
-                if (cui__text_wrap_greedy(ui, font, size, text, len, mid, alt, CAP) == n) { best = mid; hi = mid; }
+                if (cui__text_wrap_greedy(ui, font, size, text, len, mid, alt, CAP, free_from, free_to) == n) { best = mid; hi = mid; }
                 else lo = mid;
             }
             if (best < width) {
-                int m = cui__text_wrap_greedy(ui, font, size, text, len, best + 0.5f, alt, CAP);
+                int m = cui__text_wrap_greedy(ui, font, size, text, len, best + 0.5f, alt, CAP, free_from, free_to);
                 if (m == n) {
                     if (lines) for (int i = 0; i < m && i < max_lines; i++) lines[i] = alt[i];
                     return m;
@@ -765,7 +774,7 @@ int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int
         cui_text_layout_line alt[CAP];
         for (int k = 1; k <= 10; k++) {
             float w = width * (1.0f - 0.03f * (float)k);
-            int m = cui__text_wrap_greedy(ui, font, size, text, len, w, alt, CAP);
+            int m = cui__text_wrap_greedy(ui, font, size, text, len, w, alt, CAP, free_from, free_to);
             if (m != n) break;   /* would add a line: keep the original */
             if (cui__span_has_space(text, alt[m - 1].start, alt[m - 1].end)) {
                 if (lines) for (int i = 0; i < m && i < max_lines; i++) lines[i] = alt[i];
@@ -774,7 +783,7 @@ int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int
         }
     }
     if (lines) for (int i = 0; i < n && i < max_lines && i < CAP; i++) lines[i] = tmp[i];
-    if (n > CAP && lines) return cui__text_wrap_greedy(ui, font, size, text, len, width, lines, max_lines);
+    if (n > CAP && lines) return cui__text_wrap_greedy(ui, font, size, text, len, width, lines, max_lines, free_from, free_to);
     return n;
 }
 

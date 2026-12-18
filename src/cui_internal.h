@@ -173,6 +173,9 @@ int cui__text_hit(cui_ctx *ui, cui_font font, float size, const char *text, int 
 /* Word wrap into lines. Returns line count; writes up to max lines. */
 int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
                    cui_text_layout_line *lines, int max_lines);
+/* The same, and a line may also break before any character inside [free_from, free_to) (an input method's composition) */
+int cui__text_wrap_ex(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
+                      cui_text_layout_line *lines, int max_lines, int free_from, int free_to);
 float cui__text_min_width(cui_ctx *ui, cui_font font, float size, const char *text, int len);
 /* Draw single line text with top-left at pos (points). */
 void cui__draw_text_line(cui_ctx *ui, cui_font font, float size, float x, float y, cui_color color,
@@ -810,6 +813,8 @@ int cui__initials(const char *name, char *out);   /* up to two initials of a nam
 bool cui__toolbar_reserve(cui_ctx *ui, float w);
 int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_input_opts *o, bool multiline, int style, const char *trailing_icon_default);
 int cui__edit_lines(cui_ctx *ui, cui_font f, float size, const char *buf, int len, float width, cui_text_layout_line **out);   /* wrapped lines of an edit buffer */
+/* the same for the text as shown while composing (cui__edit_shown): the composition at [at, at + n) breaks anywhere */
+int cui__edit_lines_composing(cui_ctx *ui, cui_font f, float size, const char *buf, int len, float width, int at, int n, cui_text_layout_line **out);
 void cui__label_text(cui_ctx *ui, const char *label, cui_font font, float size, cui_color color);
 void cui__icon_node(cui_ctx *ui, const char *icon, float size, cui_color color);
 void cui__field_label(cui_ctx *ui, const char *label);

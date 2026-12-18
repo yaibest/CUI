@@ -345,11 +345,16 @@ const char *cui__edit_shown(cui_ctx *ui, bool composing, const char *buf, int le
 
 /* Lines for a multi-line layout at the given width. */
 int cui__edit_lines(cui_ctx *ui, cui_font f, float size, const char *buf, int len, float width, cui_text_layout_line **out) {
+    return cui__edit_lines_composing(ui, f, size, buf, len, width, -1, 0, out);
+}
+
+int cui__edit_lines_composing(cui_ctx *ui, cui_font f, float size, const char *buf, int len, float width, int at, int nc, cui_text_layout_line **out) {
     if (width <= 0) width = 1;
-    int n = cui__text_wrap(ui, f, size, buf, len, width, NULL, 0);
+    int fa = at >= 0 ? at : -1, fb = at >= 0 ? at + nc : -1;
+    int n = cui__text_wrap_ex(ui, f, size, buf, len, width, NULL, 0, fa, fb);
     if (n < 1) n = 1;
     cui_text_layout_line *lines = cui__frame_alloc(ui, sizeof(cui_text_layout_line) * (size_t)(n + 1));
-    cui__text_wrap(ui, f, size, buf, len, width, lines, n);
+    cui__text_wrap_ex(ui, f, size, buf, len, width, lines, n, fa, fb);
     /* text wrap trims trailing spaces; keep lines contiguous for caret math */
     for (int k = 0; k < n - 1; k++) if (lines[k].end < lines[k + 1].start && buf[lines[k].end] != '\n') lines[k].end = lines[k + 1].start;
     /* a text ending in a new line has an empty last line for the caret: the wrap makes it; added only when it did not
@@ -640,9 +645,9 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
             if (full - e->scroll_x < area.w - 2) e->scroll_x = CUI_MAX(0, full - area.w + 2);
         }
     } else if (area.h > 0) {
-        int shown_len;
-        const char *shown = cui__edit_shown(ui, composing, c->buf, len, e->cursor, &shown_len, NULL);
-        if (res->changed || composing) c->nlines = cui__edit_lines(ui, c->font, c->size, shown, shown_len, area.w, &c->lines);
+        int shown_len, at;
+        const char *shown = cui__edit_shown(ui, composing, c->buf, len, e->cursor, &shown_len, &at);
+        if (res->changed || composing) c->nlines = cui__edit_lines_composing(ui, c->font, c->size, shown, shown_len, area.w, at, ui->preedit.len, &c->lines);
         if (res->changed || c->moved || e->selecting || composing) {   /* follow the caret only when it moved (or composes) */
             int ln = cui__line_of(c->lines, c->nlines, caret);
             float cy = ln * c->line_h;
@@ -911,7 +916,8 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
                 p->cursor = p->anchor = at + p->preedit_caret;
             } else p->preedit = NULL;
         }
-        p->line_count = cui__edit_lines(ui, font, size, p->buf, p->len, a.w > 0 ? a.w : 200, &p->lines);
+        p->line_count = cui__edit_lines_composing(ui, font, size, p->buf, p->len, a.w > 0 ? a.w : 200,
+                                                  p->preedit ? p->preedit_at : -1, p->preedit_len, &p->lines);
     }
     an_->paint = multiline && !disabled ? cui__paint_scrollable_edit : cui__paint_edit;
     an_->paint_data = p;

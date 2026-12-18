@@ -13,6 +13,7 @@ To take a newer upstream: diff upstream 1.4 against this folder for the changes 
 |---|---|
 | `cui_scroll_get` | rows built only in view |
 | `cui_input_preedit` (Cocoa, Win32, SDL2, X11) | input method text in place |
+| a composition breaks before any of its characters when it wraps (`cui__text_wrap_ex`, `cui__edit_lines_composing`) (fix) | pinyin at the end of the composer's line dropped whole to the next line and jumped back when part of it was chosen |
 | `cui_selectable` | selecting and copying across markdown |
 | `.line_marks` on the code editor | git changes and review notes in the gutter |
 | `cui_font_load_memory_face` | one face of a `.ttc` (system CJK fonts) |

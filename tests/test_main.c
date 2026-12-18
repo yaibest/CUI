@@ -5601,6 +5601,27 @@ static void test_pretty_wrap(void) {
     cui_destroy(ui);
 }
 
+int cui__text_wrap_ex(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
+                      struct cui_text_layout_line *lines, int max_lines, int free_from, int free_to);
+
+/* an input method's pinyin is one long run of letters: the composition breaks anywhere, not moved to the next line
+ * whole (and back once part of it became characters) */
+static void test_composition_wrap(void) {
+    printf("text: a composition at the end of a line breaks inside it\n");
+    cui_ctx *ui = new_ctx();
+    run(ui, build_empty, NULL, 1);
+    const char *t = "\xe7\x8e\xb0\xe5\x9c\xa8\xef\xbc\x8c" "zhijiejiangzhengtiaojuzihuanhang";   /* 现在，zhijie... */
+    int at = 9, len = (int)strlen(t);
+    float w = cui_measure_text(ui, CUI_FONT_BODY, 14, t, at + 6).width + 1;
+    struct cui_text_layout_line lines[8];
+    CHECK(cui__text_wrap_ex(ui, CUI_FONT_BODY, 14, t, len, w, lines, 8, -1, -1) >= 2);
+    CHECK(lines[0].end == at);                                   /* a word: the whole of it on the next line */
+    int n = cui__text_wrap_ex(ui, CUI_FONT_BODY, 14, t, len, w, lines, 8, at, len);
+    CHECK(n >= 2);
+    CHECK(lines[0].end > at + 3);                                /* composing: the first line filled */
+    cui_destroy(ui);
+}
+
 /* truncated labels -------------------------------------------------------- */
 
 typedef struct { float w; int clicks; } trunc_ctx;
@@ -11390,6 +11411,7 @@ int main(void) {
     test_renderer();
     test_scroll_fade();
     test_pretty_wrap();
+    test_composition_wrap();
     test_truncated_tooltip();
     test_tooltip_hover_delay();
     test_truncated_tooltip_covered();
