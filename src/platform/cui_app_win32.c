@@ -45,6 +45,7 @@ typedef struct {
     float scale;
     bool tracking;
     WCHAR high_surrogate;
+    bool hook_ate_key;     /* the app's key hook took the last key down: its WM_CHAR is not text here */
     RECT ime_caret;        /* the focused text field's caret in client pixels, where the IME opens */
     bool ime_caret_set;
     int sys_caret_h;       /* height of our hidden system caret, 0 while there is none */
@@ -469,6 +470,16 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: {
         bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        if (app->key_hook) {   /* (cui_app_set_key_hook: the scan code, 0xE0xx for an extended key) */
+            int sc = (int)((lp >> 16) & 0xff);
+            if (lp & (1 << 24)) sc |= 0xE000;
+            if (!(sc & 0xff)) sc = (int)MapVirtualKeyW((UINT)wp, MAPVK_VK_TO_VSC_EX);
+            if (sc && app->key_hook(app->key_hook_user, sc, down, cui__win32_mods())) {
+                if (w) w->hook_ate_key = down;
+                return 0;
+            }
+            if (w) w->hook_ate_key = false;
+        }
         cui_key k = cui__win32_key(wp);
         if (k) cui_input_key(ui, k, down, cui__win32_mods());
         else if (wp == VK_SHIFT || wp == VK_CONTROL || wp == VK_MENU || wp == VK_LWIN || wp == VK_RWIN)
@@ -479,6 +490,7 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     }
     case WM_CHAR: {
         WCHAR c = (WCHAR)wp;
+        if (w && w->hook_ate_key) return 0;   /* (its key went to the app's hook) */
         if (c >= 0xD800 && c <= 0xDBFF) { if (w) w->high_surrogate = c; return 0; }
         uint32_t cp = c;
         if (c >= 0xDC00 && c <= 0xDFFF) {

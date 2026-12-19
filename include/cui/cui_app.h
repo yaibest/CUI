@@ -234,9 +234,9 @@ CUI_API double cui_app_last_present(cui_app *app);
  * have the choice, fewer drawables in line), animation frames paced by the clock. Off again: as the app was created */
 CUI_API void cui_app_set_low_latency(cui_app *app, bool on);
 /* Every key as the system gives it, before CUI: code is the system's key code (macOS: the virtual key code of
- * NSEvent.keyCode; a modifier key on its own too), down, the modifiers (CUI_MOD_*). Return true to take it: CUI then
- * does not see it (no shortcut, no text). For a remote screen that sends the keys on as they are. NULL removes it.
- * macOS only for now. */
+ * NSEvent.keyCode; Windows: the PS/2 set 1 scan code, 0xE0xx for an extended key; a modifier key on its own too),
+ * down, the modifiers (CUI_MOD_*). Return true to take it: CUI then does not see it (no shortcut, no text). For a
+ * remote screen that sends the keys on as they are. NULL removes it. macOS and Windows; not yet X11, SDL2, GLFW. */
 typedef bool (*cui_app_key_fn)(void *user, int code, bool down, int mods);
 CUI_API void cui_app_set_key_hook(cui_app *app, cui_app_key_fn fn, void *user);
 
