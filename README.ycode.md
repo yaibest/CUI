@@ -90,6 +90,7 @@ To take a newer upstream: rebase this branch on it (the commits below are ycode'
 | `cui_scroll_hold` keeps its room for three seconds at most (fix) | a tool row folded by hand, or a running conversation reopened, no longer leaves a screen of empty room until the turn ends |
 | a trailing new line is one empty line in a text area, not two (fix) | Shift+Enter at the end of the composer no longer leaves a blank line above the caret |
 | `cui_app_quit_asked`, `cui_app_keep_running`, `cui_app_activate` | ⌘Q quits everything (the background too, asking first when it works) while closing the window only closes it; a second launch brings the window to the front |
+| `cui_app_hide` (every backend; macOS: the Dock icon shows it again) | YRemote stays in its tray icon when its window is closed (it can be connected to meanwhile) |
 | `cui_dock_opts.steady` / `.max_width` / `.scroll`, `cui_dock_item_opts.paint` | the project Dock along the status bar (batch 14): icons that grow by their place at rest, within the window, scrolling past the smallest size, each a project tile ycode paints |
 | `cui_dock_opts.hold` / `.hold_x` | the bottom Dock with a tile's right-click menu open (2026-12-10): the tiles stay grown about the tile clicked while the pointer is on the menu |
 | a text field's input method composition wraps, grows the field and scrolls into view as typed text does; the input method is told the composition's caret (fix) | a Chinese composition at the end of a full composer line was drawn past the edge and cut off |

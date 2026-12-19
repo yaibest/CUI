@@ -290,6 +290,12 @@ static void cui__mac_wake(void) {
     cui__mac_wake();
     return NSTerminateCancel;
 }
+/* The Dock icon clicked while the window is hidden (cui_app_hide): shown again */
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
+    (void)sender;
+    if (!visible && !self.window.isVisible) [self.window makeKeyAndOrderFront:nil];
+    return YES;
+}
 - (void)noteNormal {
     if (self.holdNormal) {
         if (self.window.isZoomed) self.holdNormal = NO;
@@ -700,6 +706,8 @@ void cui__plat_restore(cui_app *app) {
     if (w.isMiniaturized) [w deminiaturize:nil];
     else if (w.isZoomed) [w zoom:nil];
 }
+
+void cui__plat_hide(cui_app *app) { [cui__p(app).window orderOut:nil]; }
 
 void cui__plat_activate(cui_app *app) {
     NSWindow *w = cui__p(app).window;

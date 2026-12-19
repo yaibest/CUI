@@ -157,6 +157,10 @@ CUI_API void cui_app_restore(cui_app *app);
  * a second launch of a single-instance app). The system may refuse focus to a program in the
  * background (Windows flashes its taskbar button then). */
 CUI_API void cui_app_activate(cui_app *app);
+/* Takes the window off the screen and out of the taskbar (an app that goes on in a tray icon when its
+ * window is closed); cui_app_frame goes on as before. cui_app_activate shows it again; on macOS a
+ * click on the Dock icon does too. */
+CUI_API void cui_app_hide(cui_app *app);
 /* After cui_app_frame returned false: true when the application was asked to quit (macOS: Cmd-Q,
  * the application menu's Quit, the Dock), false when its window was closed (or cui_app_quit). */
 CUI_API bool cui_app_quit_asked(cui_app *app);

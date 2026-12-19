@@ -1144,6 +1144,12 @@ void cui__plat_minimize(cui_app *app) {
     XFlush(x->dpy);
 }
 
+void cui__plat_hide(cui_app *app) {
+    cui__x11 *x = cui__x(app);
+    XUnmapWindow(x->dpy, x->win);
+    XFlush(x->dpy);
+}
+
 void cui__plat_activate(cui_app *app) {
     cui__x11 *x = cui__x(app);
     XMapRaised(x->dpy, x->win);

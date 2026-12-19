@@ -82,6 +82,7 @@ float cui__plat_titlebar_buttons_end(cui_app *app); /* 0 when the window buttons
 void cui__plat_zoom_changed(cui_app *app);         /* cui_app_set_zoom: the minimum size (desc times the zoom) and the window buttons again */
 void cui__plat_minimize(cui_app *app);
 void cui__plat_restore(cui_app *app);
+void cui__plat_hide(cui_app *app);                 /* off the screen and the taskbar (cui__plat_activate shows it) */
 void cui__plat_activate(cui_app *app);             /* brought to the front, unminimized, given the keyboard */
 cui_window_state cui__plat_window_state(cui_app *app);
 void cui__plat_set_position(cui_app *app, int x, int y);

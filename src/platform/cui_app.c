@@ -530,6 +530,7 @@ void cui_app_set_zoom(cui_app *app, float zoom) {
 
 void cui_app_minimize(cui_app *app) { app = cui__app_or_current(app); if (app) cui__plat_minimize(app); }
 void cui_app_restore(cui_app *app) { app = cui__app_or_current(app); if (app) cui__plat_restore(app); }
+void cui_app_hide(cui_app *app) { app = cui__app_or_current(app); if (app) cui__plat_hide(app); }
 void cui_app_activate(cui_app *app) { app = cui__app_or_current(app); if (app) cui__plat_activate(app); }
 bool cui_app_quit_asked(cui_app *app) { app = cui__app_or_current(app); return app && app->quit_asked; }
 void cui_app_keep_running(cui_app *app) { app = cui__app_or_current(app); if (app) { app->running = true; app->quit_asked = false; } }

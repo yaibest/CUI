@@ -64,7 +64,7 @@ static bool started;
 if (!started) { cui_app_maximize(NULL); started = true; }
 ```
 
-`cui_app_minimize` minimizes the window and `cui_app_restore` undoes a maximize or a minimize: a minimized window comes back as it was, maximized or not. `cui_app_window_state` says whether the window is normal, maximized or minimized, and `cui_app_set_position` moves it. On Linux the window manager carries these out in its own time, so a change can take a few frames to show, and a window manager without the support ignores it.
+`cui_app_minimize` minimizes the window and `cui_app_restore` undoes a maximize or a minimize: a minimized window comes back as it was, maximized or not. `cui_app_window_state` says whether the window is normal, maximized or minimized, and `cui_app_set_position` moves it. On Linux the window manager carries these out in its own time, so a change can take a few frames to show, and a window manager without the support ignores it. `cui_app_hide` takes the window off the screen and out of the taskbar while `cui_app_frame` goes on, for an app that stays in a tray icon when its window is closed; `cui_app_activate` brings it back (on macOS a click on the Dock icon does too).
 
 ```c
 if (cui_button(ui, "Minimize")) cui_app_minimize(NULL);
