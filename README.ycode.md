@@ -1,13 +1,13 @@
 # CUI in ycode
 
 - Upstream: https://github.com/yappologistic/CUI (MIT, see `LICENSE`).
-- Vendored from release 1.4 (2026-11-11, "instruments"), then changed here in place. There is no patch series: ycode's changes are in the source, each with a line in `CHANGELOG.md` under "Unreleased" and its docs page, as `CLAUDE.md` asks.
-- The upstream clone's last commit is `e0124ea` ("README: a Buy Me a Coffee button under the showcase image"). Its git history is kept outside the repository, in `tmp/cui.git` (since 2026-11-27 ycode's repository holds these files as its own): `git --git-dir=tmp/cui.git --work-tree=third_party/cui diff` shows ycode's changes against it.
-- Moved from `sources/CUI` to `third_party/cui` on 2026-11-25. Its own tests build on their own: `cmake -S third_party/cui -B build-cui && cmake --build build-cui -j8 && ctest --test-dir build-cui` (`cui_test_window_state` fails on the development Mac for its window manager, not for a change).
+- This is the `ycode` branch of yaibest's fork (https://github.com/yaibest/CUI); `main` follows upstream. ycode (`third_party/cui`) and YRemote use it as a git submodule (2026-12-19).
+- The branch starts at upstream release 1.4 (`e0124ea`, 2026-11-11, "instruments"). Its first commit is everything ycode had changed when it began keeping CUI in its own repository (2026-11-27); every commit after it is one of ycode's, split out of ycode's history. `git diff e0124ea ycode` shows all of ycode's changes. Each has a line in `CHANGELOG.md` under "Unreleased" and its docs page, as `CLAUDE.md` asks.
+- Its own tests build on their own: `cmake -S . -B build && cmake --build build -j8 && ctest --test-dir build` (`cui_test_window_state` fails on the development Mac for its window manager, not for a change).
 
 ## What ycode added
 
-To take a newer upstream: diff upstream 1.4 against this folder for the changes below, apply them to the new release, and keep the CHANGELOG lines.
+To take a newer upstream: rebase this branch on it (the commits below are ycode's), keep the CHANGELOG lines.
 
 | Change | Why ycode needs it |
 |---|---|
