@@ -320,24 +320,28 @@ static bool cui__d3d12_tex_upload(cui_gpu_renderer *r, cui__d3d12_tex *t, int x,
     return true;
 }
 
+/* a free texture slot (its descriptor at the same index), or -1 */
+static int cui__d3d12_tex_slot(cui_gpu_renderer *r) {
+    for (int i = 0; i < r->tex_count; i++) if (!r->tex[i].bpp) return i;
+    if (r->tex_count == CUI__T12_TEX_CAP) return -1;
+    if (r->tex_count == r->tex_cap) {
+        int cap = r->tex_cap ? r->tex_cap * 2 : 16;
+        void *n = realloc(r->tex, sizeof(*r->tex) * (size_t)cap);
+        if (!n) return -1;
+        r->tex = n;
+        r->tex_cap = cap;
+    }
+    int slot = r->tex_count++;
+    memset(&r->tex[slot], 0, sizeof r->tex[slot]);
+    return slot;
+}
+
 static cui_texture cui__d3d12_tex_create(void *user, int w, int h, cui_texture_format fmt, const void *pixels) {
     cui_gpu_renderer *r = user;
     if (w <= 0 || h <= 0 || r->lost) return 0;
     cui__d3d12_flush_backlog(r);
-    int slot = -1;
-    for (int i = 0; i < r->tex_count; i++) if (!r->tex[i].bpp) { slot = i; break; }
-    if (slot < 0) {
-        if (r->tex_count == CUI__T12_TEX_CAP) return 0;
-        if (r->tex_count == r->tex_cap) {
-            int cap = r->tex_cap ? r->tex_cap * 2 : 16;
-            void *n = realloc(r->tex, sizeof(*r->tex) * (size_t)cap);
-            if (!n) return 0;
-            r->tex = n;
-            r->tex_cap = cap;
-        }
-        slot = r->tex_count++;
-        memset(&r->tex[slot], 0, sizeof r->tex[slot]);
-    }
+    int slot = cui__d3d12_tex_slot(r);
+    if (slot < 0) return 0;
     cui__d3d12_tex *t = &r->tex[slot];
     t->fmt = fmt == CUI_TEXTURE_R8 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
     D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
@@ -364,6 +368,32 @@ static cui_texture cui__d3d12_tex_create(void *user, int w, int h, cui_texture_f
         return 0;
     }
     if (!pixels) cui__d3d12_barrier(r, t->res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    return (cui_texture)(slot + 1);
+}
+
+/* a texture over another device's (D3D11's) shareable texture: native is its NT handle (CreateSharedHandle), BGRA or
+ * RGBA, written and finished by its owner before it is wrapped; sampled from the common state (a read state is
+ * promoted implicitly). The owner keeps its own reference; ours goes with cui_image_destroy */
+static cui_texture cui__d3d12_tex_wrap(void *user, void *native, int *w, int *h) {
+    cui_gpu_renderer *r = user;
+    if (!native || r->lost) return 0;
+    cui__d3d12_flush_backlog(r);
+    ID3D12Resource *res = NULL;
+    if (FAILED(r->device->lpVtbl->OpenSharedHandle(r->device, (HANDLE)native, &IID_ID3D12Resource, (void **)&res))) return 0;
+    D3D12_RESOURCE_DESC d;
+    res->lpVtbl->GetDesc(res, &d);
+    bool fits = d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.SampleDesc.Count == 1 &&
+                (d.Format == DXGI_FORMAT_B8G8R8A8_UNORM || d.Format == DXGI_FORMAT_R8G8B8A8_UNORM);
+    int slot = fits ? cui__d3d12_tex_slot(r) : -1;
+    if (slot < 0) { CUI__REL(res); return 0; }
+    cui__d3d12_tex *t = &r->tex[slot];
+    t->res = res;
+    t->fmt = d.Format;
+    t->bpp = 4;
+    D3D12_CPU_DESCRIPTOR_HANDLE at = { r->srv_cpu.ptr + (SIZE_T)slot * r->srv_inc };
+    r->device->lpVtbl->CreateShaderResourceView(r->device, t->res, NULL, at);
+    *w = (int)d.Width;
+    *h = (int)d.Height;
     return (cui_texture)(slot + 1);
 }
 
@@ -618,6 +648,7 @@ cui_renderer_iface cui_gpu_iface(cui_gpu_renderer *r) {
     i.texture_create = cui__d3d12_tex_create;
     i.texture_update = cui__d3d12_tex_update;
     i.texture_destroy = cui__d3d12_tex_destroy;
+    i.texture_wrap = cui__d3d12_tex_wrap;
     return i;
 }
 
