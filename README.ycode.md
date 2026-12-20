@@ -1,8 +1,8 @@
 # CUI in ycode
 
 - Upstream: https://github.com/yappologistic/CUI (MIT, see `LICENSE`).
-- This is the `ycode` branch of yaibest's fork (https://github.com/yaibest/CUI); `main` follows upstream. ycode (`third_party/cui`) and YRemote use it as a git submodule (2026-12-19).
-- The branch starts at upstream release 1.4 (`e0124ea`, 2026-11-11, "instruments"). Its first commit is everything ycode had changed when it began keeping CUI in its own repository (2026-11-27); every commit after it is one of ycode's, split out of ycode's history. `git diff e0124ea ycode` shows all of ycode's changes. Each has a line in `CHANGELOG.md` under "Unreleased" and its docs page, as `CLAUDE.md` asks.
+- This is the `yaibest` branch (named `ycode` until 2026-12-20; a ruleset now refuses pushes to `ycode`) of yaibest's fork (https://github.com/yaibest/CUI); `main` follows upstream. ycode (`third_party/cui`) and YRemote use it as a git submodule (2026-12-19).
+- The branch starts at upstream release 1.4 (`e0124ea`, 2026-11-11, "instruments"). Its first commit is everything ycode had changed when it began keeping CUI in its own repository (2026-11-27); every commit after it is one of ycode's, split out of ycode's history. `git diff e0124ea yaibest` shows all of ycode's changes. Each has a line in `CHANGELOG.md` under "Unreleased" and its docs page, as `CLAUDE.md` asks.
 - Its own tests build on their own: `cmake -S . -B build && cmake --build build -j8 && ctest --test-dir build` (`cui_test_window_state` fails on the development Mac for its window manager, not for a change).
 
 ## What ycode added
