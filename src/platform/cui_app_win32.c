@@ -768,6 +768,7 @@ void cui__plat_wait(cui_app *app, double timeout) {
     MSG msg;
     while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) { app->running = false; break; }
+        if (msg.message == WM_NULL) app->woken = true;   /* (another thread's wake: PostMessage(WM_NULL)) */
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

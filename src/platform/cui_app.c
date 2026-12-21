@@ -272,6 +272,7 @@ static void cui__app_begin(cui_app *app) {
     if (dt <= 0) dt = 1.0f / 120.0f;
     cui_begin_frame(app->ui, dt);
     app->in_frame = true;
+    app->woken = false;
 }
 
 bool cui_app_frame(cui_app *app) {
@@ -324,8 +325,15 @@ bool cui_app_frame(cui_app *app) {
             /* one frame per period, counted from when the last one began; events that come
              * in the meantime are taken in but do not start the frame early */
             double until = app->last_time + 1.0 / (app->desc.no_vsync && app->hz < 120 ? 120 : app->hz);
-            for (double left = until - now; left > 0.0005 && app->running; left = until - cui__plat_now())
-                cui__plat_wait(app, left);
+            /* low latency (a video on screen): another thread's wake (its new picture) starts the frame at once, once a
+             * quarter of the period has gone since the last began (no more than four frames a period); the picture
+             * waited half a period on average for the clock otherwise (8 ms at 60 Hz, YRemote's viewer) */
+            double early = app->last_time + 0.25 / app->hz;
+            for (double left = until - now; left > 0.0005 && app->running; left = until - cui__plat_now()) {
+                bool soon = app->low_latency && app->woken;
+                if (soon && cui__plat_now() >= early) break;
+                cui__plat_wait(app, soon && early - cui__plat_now() < left ? early - cui__plat_now() : left);
+            }
         }
     } else {
         app->pace_frames = 0;

@@ -688,6 +688,7 @@ void cui__plat_wait(cui_app *app, double timeout) {
         NSDate *until = timeout < 0 ? [NSDate distantFuture] : [NSDate dateWithTimeIntervalSinceNow:timeout];
         NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
         while (e) {
+            if (e.type == NSEventTypeApplicationDefined) app->woken = true;
             if (!cui__mac_titlebar_double(app, e)) [NSApp sendEvent:e];
             e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES];
         }

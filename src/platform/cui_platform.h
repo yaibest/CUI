@@ -29,6 +29,8 @@ struct cui_app {
     bool vsync_off;            /* vsync was asked for, but the swap does not wait: pace by the clock */
     bool present_fast;         /* the backend presents without vsync for a window transition: pace by the clock */
     bool low_latency;          /* cui_app_set_low_latency: no vsync, paced by the clock */
+    bool woken;                /* another thread's wake (macOS: an application-defined event, Windows: WM_NULL) came
+                                * since the frame began: with low_latency it starts the next frame early */
     bool (*key_hook)(void *user, int code, bool down, int mods);   /* cui_app_set_key_hook */
     void *key_hook_user;
     void (*frame_cb)(cui_ctx *ui, void *user);

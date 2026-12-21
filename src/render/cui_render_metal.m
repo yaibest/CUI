@@ -323,7 +323,10 @@ void cui_gpu_set_vsync(cui_gpu_renderer *r, bool vsync) {
     @autoreleasepool {
         CUIMetalWindow *w = cui__mtl_win(r);
         w.layer.displaySyncEnabled = vsync;
-        w.layer.maximumDrawableCount = vsync ? 3 : 2;
+        /* (three either way: with two and no vsync, nextDrawable waited 14-21 ms for the compositor to give one back,
+         * in every frame, the frame then shown at the vsync after; with three it is handed over at once, 0.1 ms. The
+         * app paces its frames to the display (cui_app.c), so the third does not fill with old frames) */
+        w.layer.maximumDrawableCount = 3;
     }
 }
 

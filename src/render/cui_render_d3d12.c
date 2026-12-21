@@ -638,7 +638,8 @@ cui_gpu_renderer *cui_gpu_create(void *window, bool vsync) {
     return r;
 }
 
-void cui_gpu_set_vsync(cui_gpu_renderer *r, bool vsync) { (void)r; (void)vsync; }   /* (not yet here: Metal has it) */
+/* (the swap chain allows tearing from its creation when the system can: the next Present takes the new interval) */
+void cui_gpu_set_vsync(cui_gpu_renderer *r, bool vsync) { if (r) r->vsync = vsync; }
 
 cui_renderer_iface cui_gpu_iface(cui_gpu_renderer *r) {
     cui_renderer_iface i;
