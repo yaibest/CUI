@@ -10584,14 +10584,14 @@ static void test_files(void) {
 
 /* a lister that answers later (CUI_FILE_LIST_PENDING): asked again each frame, the folder shown
  * before held meanwhile and not picked from, the waiting hook, `hidden` changed reads again */
-typedef struct { bool ready; int calls, waits; bool first_wait; bool hidden; char path[256]; cui_file_browser_result r; cui_rect lr; } fbp_ctx;
+typedef struct { bool ready; int calls, waits; bool first_wait; bool hidden, more, gone; unsigned version; char path[256]; cui_file_browser_result r; cui_rect lr; } fbp_ctx;
 static int fbp_list(void *user, const char *path, cui_file_entry *out, int cap, char *names, size_t names_cap, bool hidden) {
     fbp_ctx *c = user;
     (void)names; (void)names_cap;
     c->calls++;
     if (!c->ready) return CUI_FILE_LIST_PENDING;
     int n = 0;
-    if (!strcmp(path, "/w") && cap >= 3) { out[n++] = (cui_file_entry){ "a", true, 0, 0 }; out[n++] = (cui_file_entry){ "b", true, 0, 0 }; if (hidden) out[n++] = (cui_file_entry){ ".h", true, 0, 0 }; }
+    if (!strcmp(path, "/w") && cap >= 4) { if (c->more) out[n++] = (cui_file_entry){ "0", true, 0, 0 }; if (!c->gone) out[n++] = (cui_file_entry){ "a", true, 0, 0 }; out[n++] = (cui_file_entry){ "b", true, 0, 0 }; if (hidden) out[n++] = (cui_file_entry){ ".h", true, 0, 0 }; }
     else if (!strcmp(path, "/w/a") && cap >= 1) out[n++] = (cui_file_entry){ "inner", true, 0, 0 };
     return n;
 }
@@ -10599,7 +10599,7 @@ static void fbp_wait(cui_ctx *ui, void *user, double since, bool first) { (void)
 static void build_fbp(cui_ctx *ui, void *u) {
     fbp_ctx *c = u;
     c->r = cui_file_browser(ui, "fbp", c->path, sizeof c->path, .list = fbp_list, .list_user = c, .no_places = true, .names_only = true,
-                            .hidden = c->hidden, .waiting = fbp_wait, .waiting_user = c, .height = CUI_PX(300));
+                            .hidden = c->hidden, .version = c->version, .waiting = fbp_wait, .waiting_user = c, .height = CUI_PX(300));
     c->lr = cui_last_rect(ui);
 }
 static void test_files_pending(void) {
@@ -10635,6 +10635,16 @@ static void test_files_pending(void) {
     c.hidden = true;
     run(ui, build_fbp, &c, 2);
     CHECK(c.calls == before + 1);
+    /* `version` changed: the same folder read again, the entry selected kept by its name (its row moved) */
+    click_at(ui, build_fbp, &c, c.lr.x + 40, row0);
+    CHECK(c.r.selected && !strcmp(c.r.selected, "/w/a"));
+    before = c.calls;
+    c.version++; c.more = true;
+    run(ui, build_fbp, &c, 2);
+    CHECK(c.calls == before + 1 && c.r.selected && !strcmp(c.r.selected, "/w/a"));
+    c.version++; c.gone = true;
+    run(ui, build_fbp, &c, 2);
+    CHECK(c.calls == before + 2 && !c.r.selected);
     cui_destroy(ui);
 }
 

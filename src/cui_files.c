@@ -234,6 +234,7 @@ typedef struct {
     bool error, init, reload, scroll_to_sel;
     bool pending, hidden_loaded;    /* the lister has not answered yet (CUI_FILE_LIST_PENDING); `hidden` as last read */
     double pending_since;
+    unsigned version_loaded;
     cui__fb_place *places;
     int places_n, places_cap;
     bool places_init;
@@ -252,6 +253,8 @@ static void cui__fb_load(cui_ctx *ui, cui__fb_state *s, const char *path, const 
     size_t ncap = (size_t)cap * 40;
     if (s->ncap < ncap) { cui__free(ui, s->names); s->names = cui__alloc(ui, ncap); s->ncap = s->names ? ncap : 0; }
     cui_file_list_fn fn = o->list ? o->list : cui_fs_list;
+    char kept[512] = "";   /* the same folder again: what was selected in it (the lister writes over the names) */
+    if (s->sel >= 0 && s->sel < s->n && !strcmp(s->loaded, path) && strlen(s->ent[s->sel].name) < sizeof kept) snprintf(kept, sizeof kept, "%s", s->ent[s->sel].name);
     int n = s->ent && s->names ? fn(o->list_user, path, s->ent, s->cap, s->names, s->ncap, o->hidden) : -1;
     if (n == CUI_FILE_LIST_PENDING) {   /* asked again next frame; what was shown stays meanwhile */
         if (!s->pending) s->pending_since = ui->time;
@@ -261,11 +264,13 @@ static void cui__fb_load(cui_ctx *ui, cui__fb_state *s, const char *path, const 
     }
     s->pending = false;
     s->hidden_loaded = o->hidden;
+    s->version_loaded = o->version;
     s->error = n < 0;
     s->n = n < 0 ? 0 : n;
     snprintf(s->loaded, sizeof s->loaded, "%s", path);
     s->order_key = 0;   /* sort again */
     s->sel = -1;
+    for (int i = 0; kept[0] && i < s->n; i++) if (!strcmp(s->ent[i].name, kept)) { s->sel = i; break; }
 }
 
 static cui__fb_state *cui__fb_sorting;   /* qsort has no user pointer; sorting is not reentrant */
@@ -801,7 +806,7 @@ cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, cha
     char before[CUI__FB_PATH];
     snprintf(before, sizeof before, "%s", path);
     if (s->reload) s->places_init = false;
-    if (s->reload || s->pending || strcmp(s->loaded, path) != 0 || (s->loaded[0] && s->hidden_loaded != o->hidden)) {
+    if (s->reload || s->pending || strcmp(s->loaded, path) != 0 || (s->loaded[0] && (s->hidden_loaded != o->hidden || s->version_loaded != o->version))) {
         cui__fb_load(ui, s, path, o);   /* (and every frame while the lister has not answered) */
         s->reload = false;
     }
