@@ -5466,6 +5466,9 @@ CUI_API void cui_pop_clip(cui_ctx *ui);
 typedef void (*cui_paint_fn)(cui_ctx *ui, cui_rect rect, void *user);
 typedef struct cui_canvas_result { cui_rect rect; bool hovered, pressed, clicked; cui_vec2 mouse; } cui_canvas_result;
 CUI_API cui_canvas_result cui_canvas(cui_ctx *ui, const char *id, cui_size width, cui_size height, cui_paint_fn paint, const void *user, size_t user_size);
+/* Inside a canvas's paint callback: whether the canvas was laid out right to left (CUI_DIRECTION_RTL on it or a box
+ * around it), so what it draws can be mirrored the way CUI mirrors its own parts. False outside a paint callback. */
+CUI_API bool cui_paint_rtl(cui_ctx *ui);
 /* Paint over the whole page once it is drawn, under its floating layers (menus, popovers,
  * tooltips), with the window's rectangle: a part that shows past its own box for a moment,
  * such as a row's full text over its neighbours while it is hovered. It takes no input: the

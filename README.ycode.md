@@ -12,6 +12,7 @@ To take a newer upstream: rebase this branch on it (the commits below are ycode'
 | Change | Why ycode needs it |
 |---|---|
 | `cui_scroll_get` | rows built only in view |
+| `cui_paint_rtl` | YKit's painted parts (breadcrumb, segmented control) mirrored right to left |
 | `cui_input_preedit` (Cocoa, Win32, SDL2, X11) | input method text in place |
 | a composition breaks before any of its characters when it wraps (`cui__text_wrap_ex`, `cui__edit_lines_composing`) (fix) | pinyin at the end of the composer's line dropped whole to the next line and jumped back when part of it was chosen |
 | `cui_selectable` | selecting and copying across markdown |

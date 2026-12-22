@@ -568,6 +568,7 @@ struct cui_ctx {
     int auto_counter[CUI_ID_STACK];
     int disabled_depth;
     bool disabled_stack[32]; int disabled_n;
+    bool paint_rtl;   /* cui_paint_rtl: the canvas whose paint callback runs was laid out right to left */
 
     /* state store (open addressing over chained entries) */
     cui_state_entry *states; int state_count, state_cap;

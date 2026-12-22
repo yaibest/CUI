@@ -1165,10 +1165,15 @@ static void cui__paint_canvas(cui_ctx *ui, cui_node *n, void *data) {
     cui__canvas_paint *p = data;
     if (!p->unclipped) cui_push_clip(ui, n->rect);
     if (p->disabled) ui->disabled_depth++;   /* the paint callback sees the scope it was built in */
+    bool rtl = ui->paint_rtl;   /* ...and the direction it was laid out in (cui_paint_rtl) */
+    ui->paint_rtl = n->rtl;
     p->fn(ui, n->rect, p->user);
+    ui->paint_rtl = rtl;
     if (p->disabled) ui->disabled_depth--;
     if (!p->unclipped) cui_pop_clip(ui);
 }
+
+bool cui_paint_rtl(cui_ctx *ui) { return ui->paint_rtl; }
 
 cui_canvas_result cui_canvas(cui_ctx *ui, const char *id_str, cui_size w, cui_size h, cui_paint_fn paint, const void *user, size_t user_size) {
     return cui_canvas_ex(ui, id_str, w, h, paint, user, user_size, NULL);

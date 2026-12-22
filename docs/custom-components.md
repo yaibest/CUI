@@ -41,6 +41,8 @@ cui_canvas_result c = cui_canvas(ui, "meter", CUI_FILL, CUI_PX(8), paint_meter, 
 if (c.pressed) level = c.mouse.x / c.rect.w;
 ```
 
+Inside the paint function `cui_paint_rtl(ui)` says whether the canvas was laid out right to left (a box around it set `.direction = CUI_DIRECTION_RTL`): CUI mirrors the layout, but what a canvas draws is its own, so draw it from the other side (a track filling from the right, a chevron pointing the other way) when it is true.
+
 The user data is shallow-copied (pass `sizeof`), because painting happens at the end of the frame. If it contains pointers to temporary data, use `cui_frame_strdup` or `cui_frame_alloc` to keep the pointed-to data alive through paint. A zero or unrepresentable allocation size returns `NULL` without consuming frame memory. `cui_canvas_result` has `rect`, `hovered`, `pressed`, `clicked` and `mouse` (relative to the canvas). The canvas clips to its rectangle.
 
 `pressed` holds for every frame the button is down over the canvas; act on a click in `clicked`, or remember the last frame's `pressed` to catch the press as it starts. The result arrives after the paint data is copied, so to paint a hover in the same frame, ask first: `cui_hovered_id(ui)` is the interactive part under the pointer this frame (hit tested like the result's `hovered`, so a part clipped by a scroll area or under a menu is not it).
