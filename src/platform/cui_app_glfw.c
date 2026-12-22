@@ -330,6 +330,8 @@ void cui__plat_maximize(cui_app *app) {
 }
 
 void cui__plat_minimize(cui_app *app) { glfwIconifyWindow(cui__g(app)->win); }
+void cui__plat_toggle_fullscreen(cui_app *app) { (void)app; }
+bool cui__plat_is_fullscreen(cui_app *app) { (void)app; return false; }
 void cui__plat_hide(cui_app *app) { glfwHideWindow(cui__g(app)->win); }
 void cui__plat_activate(cui_app *app) { glfwShowWindow(cui__g(app)->win); glfwRestoreWindow(cui__g(app)->win); glfwFocusWindow(cui__g(app)->win); }
 void cui__plat_restore(cui_app *app) {

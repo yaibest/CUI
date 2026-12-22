@@ -1138,6 +1138,9 @@ void cui__plat_maximize(cui_app *app) {
     if (x && x->dpy && x->win) cui__x11_send_state(x, 1, x->net_wm_maximized_horz, x->net_wm_maximized_vert);
 }
 
+void cui__plat_toggle_fullscreen(cui_app *app) { (void)app; }
+bool cui__plat_is_fullscreen(cui_app *app) { (void)app; return false; }
+
 void cui__plat_minimize(cui_app *app) {
     cui__x11 *x = cui__x(app);
     XIconifyWindow(x->dpy, x->win, x->screen);

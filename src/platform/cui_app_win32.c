@@ -57,6 +57,9 @@ typedef struct {
     PFN_wglSwapIntervalEXT set_swap_interval;
     BITMAPINFO bmi;
     HANDLE timer;          /* timed waits: high resolution where Windows has it (10 1803 and later) */
+    bool full;             /* cui_app_toggle_fullscreen: borderless over the monitor; the place and style before */
+    WINDOWPLACEMENT full_place;
+    LONG full_style;
 } cui__win32;
 
 static HMODULE cui__opengl32;
@@ -794,6 +797,27 @@ void cui__plat_maximize(cui_app *app) {
 }
 
 void cui__plat_minimize(cui_app *app) { cui__win32_transition(app); ShowWindow(cui__w(app)->hwnd, SW_MINIMIZE); }
+
+void cui__plat_toggle_fullscreen(cui_app *app) {
+    cui__win32 *w = cui__w(app);
+    if (!w->full) {
+        MONITORINFO mi = { sizeof mi };
+        w->full_place.length = sizeof w->full_place;
+        if (!GetWindowPlacement(w->hwnd, &w->full_place) || !GetMonitorInfo(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return;
+        w->full_style = GetWindowLongW(w->hwnd, GWL_STYLE);
+        SetWindowLongW(w->hwnd, GWL_STYLE, (w->full_style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+        SetWindowPos(w->hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        w->full = true;
+    } else {
+        SetWindowLongW(w->hwnd, GWL_STYLE, w->full_style);
+        SetWindowPlacement(w->hwnd, &w->full_place);
+        SetWindowPos(w->hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        w->full = false;
+    }
+}
+
+bool cui__plat_is_fullscreen(cui_app *app) { return cui__w(app)->full; }
 void cui__plat_restore(cui_app *app) { cui__win32_transition(app); ShowWindow(cui__w(app)->hwnd, SW_RESTORE); }
 void cui__plat_hide(cui_app *app) { ShowWindow(cui__w(app)->hwnd, SW_HIDE); }
 void cui__plat_activate(cui_app *app) {

@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_app_toggle_fullscreen`, `cui_app_is_fullscreen`: the window over the whole screen or back as it was (macOS: the system's full screen; Windows: borderless over its monitor). X11, SDL2 and GLFW do nothing yet.
 - `cui_app_hide`: the window off the screen and out of the taskbar while the loop goes on (an app that stays in a tray icon when its window is closed); `cui_app_activate` shows it again, and on macOS so does a click on the Dock icon. Every backend.
 - `cui_app_set_key_hook`: every key as the system gives it (its key code, down or up, the modifiers, a modifier key on its own too) before CUI sees it; a hook that returns true takes the key, so no shortcut or text follows. For a remote screen that passes keys on as they are. macOS only for now. Windows too (the scan code; a key taken there gives no `WM_CHAR` text).
 - `cui_image_wrap` (with `cui_renderer_iface.texture_wrap`): a texture over an image the system already holds, shown without a copy: on macOS a `CVPixelBufferRef` backed by an IOSurface in BGRA, a video decoder's output; on Windows (D3D12) the NT handle of a shareable D3D11 texture (BGRA or RGBA, written and finished by its owner). The image is kept for as long as the texture. Renderers without it return 0 (copy the pixels with `cui_image_create`). Metal and D3D12; not yet OpenGL, Vulkan or the software renderer.

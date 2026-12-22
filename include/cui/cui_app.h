@@ -150,6 +150,11 @@ CUI_API void cui_app_set_zoom(cui_app *app, float zoom);
 /* Minimizes the window to the taskbar or the dock. Nothing happens where the window manager
  * does not support it. */
 CUI_API void cui_app_minimize(cui_app *app);
+/* The window over the whole screen, or back as it was (macOS: the system's full screen, a Space of its
+ * own; Windows: borderless over its monitor). cui_app_is_fullscreen says which it is. Nothing happens
+ * on X11, SDL2 and GLFW yet. */
+CUI_API void cui_app_toggle_fullscreen(cui_app *app);
+CUI_API bool cui_app_is_fullscreen(cui_app *app);
 /* Undoes a maximize or a minimize: a maximized window gets its normal size and place back, a
  * minimized one comes back as it was before, maximized or not. */
 CUI_API void cui_app_restore(cui_app *app);

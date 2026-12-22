@@ -701,6 +701,8 @@ void cui__plat_wait(cui_app *app, double timeout) {
 }
 
 void cui__plat_minimize(cui_app *app) { [cui__p(app).window miniaturize:nil]; }
+void cui__plat_toggle_fullscreen(cui_app *app) { [cui__p(app).window toggleFullScreen:nil]; }
+bool cui__plat_is_fullscreen(cui_app *app) { return (cui__p(app).window.styleMask & NSWindowStyleMaskFullScreen) != 0; }
 
 void cui__plat_restore(cui_app *app) {
     NSWindow *w = cui__p(app).window;

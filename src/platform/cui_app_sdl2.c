@@ -375,6 +375,8 @@ void cui__plat_maximize(cui_app *app) {
 }
 
 void cui__plat_minimize(cui_app *app) { SDL_MinimizeWindow(cui__s(app)->win); }
+void cui__plat_toggle_fullscreen(cui_app *app) { (void)app; }
+bool cui__plat_is_fullscreen(cui_app *app) { (void)app; return false; }
 void cui__plat_hide(cui_app *app) { SDL_HideWindow(cui__s(app)->win); }
 void cui__plat_activate(cui_app *app) { SDL_ShowWindow(cui__s(app)->win); SDL_RestoreWindow(cui__s(app)->win); SDL_RaiseWindow(cui__s(app)->win); }
 
