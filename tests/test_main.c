@@ -10635,8 +10635,8 @@ static void test_files_pending(void) {
     c.hidden = true;
     run(ui, build_fbp, &c, 2);
     CHECK(c.calls == before + 1);
-    /* `version` changed: the same folder read again, the entry selected kept by its name (its row moved) */
-    click_at(ui, build_fbp, &c, c.lr.x + 40, row0);
+    /* `version` changed: the same folder read again, the entry selected kept by its name (its row moved; ".h" is the first row now) */
+    click_at(ui, build_fbp, &c, c.lr.x + 40, row0 + 30);
     CHECK(c.r.selected && !strcmp(c.r.selected, "/w/a"));
     before = c.calls;
     c.version++; c.more = true;
