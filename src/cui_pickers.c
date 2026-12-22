@@ -418,8 +418,11 @@ bool cui_range_calendar(cui_ctx *ui, const char *id_str, cui_date_range *range, 
     ui->nodes[row].self_align = CUI__ALIGN_NOSTRETCH;
     cui__open(ui, row);
     int td = cui_date_to_days(today);
+    /* the months shown, read once: the first month's arrow changes st->view_m as it is built, and the second month,
+     * computed from it after, showed the same month for that frame (two of each day, sharing their ids) */
+    int view_y = st->view_y, view_m = st->view_m;
     for (int k = 0; k < months; k++) {
-        int m = st->view_m + k, y = st->view_y;
+        int m = view_m + k, y = view_y;
         if (m > 12) { m -= 12; y++; }
         /* the preview uses the day hovered last frame (st->hover) */
         cui__range_month(ui, id, st, y, m, range, &changed, k == 0, k == months - 1, td, &new_hover);

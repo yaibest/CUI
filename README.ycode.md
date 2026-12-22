@@ -13,6 +13,7 @@ To take a newer upstream: rebase this branch on it (the commits below are ycode'
 |---|---|
 | `cui_scroll_get` | rows built only in view |
 | `cui_paint_rtl` | YKit's painted parts (breadcrumb, segmented control) mirrored right to left |
+| two-month range calendar: the months read once a frame (fix) | the frame its "previous month" arrow was pressed showed one month twice, each day twice under one id (YKit's gallery fuzzer found it) |
 | `cui_input_preedit` (Cocoa, Win32, SDL2, X11) | input method text in place |
 | a composition breaks before any of its characters when it wraps (`cui__text_wrap_ex`, `cui__edit_lines_composing`) (fix) | pinyin at the end of the composer's line dropped whole to the next line and jumped back when part of it was chosen |
 | `cui_selectable` | selecting and copying across markdown |
