@@ -1479,11 +1479,13 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     cui_push_id(ui, id_str);
 
     int nlines = 1;
-    for (int k = 0; k < len; k++) if (text[k] == '\n') nlines++;
+    for (int k = 0; k < len; k++) nlines += text[k] == '\n';   /* (vectorized as it is) */
     md_line *lines = cui__frame_alloc(ui, sizeof(md_line) * (size_t)nlines);
     int n = 0, st = 0;
     for (int k = 0; k <= len; k++) {
-        if (k < len && text[k] != '\n') continue;
+        /* (memchr: an answer with a long code block is hundreds of KB, gone through each frame it is near the view) */
+        const char *nl = k < len ? memchr(text + k, '\n', (size_t)(len - k)) : NULL;
+        k = nl ? (int)(nl - text) : len;
         int e = k;
         if (e > st && text[e - 1] == '\r') e--;
         if (!(k == len && st == len && n > 0)) { lines[n].s = text + st; lines[n].len = e - st; lines[n].off = st; n++; }
