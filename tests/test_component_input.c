@@ -253,6 +253,29 @@ static void test_cursor(cui_ctx *ui) {
     cui_set_platform(ui, NULL);
 }
 
+/* the caret blinks (a frame every half second) only while the window has the focus */
+static void test_caret_rests(cui_ctx *ui) {
+    static char text[32] = "abc";
+    cui_input_focus(ui, true);
+    for (int i = 0; i < 90; i++) {
+        if (i == 2) { cui_input_mouse_move(ui, 20, 12); cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); }
+        if (i == 3) { cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); cui_input_mouse_leave(ui); }
+        cui_begin_frame(ui, 1.0f / 60);
+        cui_input(ui, "field", text, sizeof text);
+        cui_end_frame(ui);
+    }
+    float with = cui_next_wakeup(ui);
+    CHECK(with > 0 && with <= 0.54f);
+    cui_input_focus(ui, false);
+    for (int i = 0; i < 90; i++) {
+        cui_begin_frame(ui, 1.0f / 60);
+        cui_input(ui, "field", text, sizeof text);
+        cui_end_frame(ui);
+    }
+    CHECK(cui_next_wakeup(ui) < 0 && !cui_needs_redraw(ui));
+    cui_input_focus(ui, true);
+}
+
 int main(void) {
     cui_sw_renderer *sw = cui_sw_create();
     cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(sw) });
@@ -263,6 +286,7 @@ int main(void) {
     test_cursor(ui);
     test_ctrl_tab_release(ui);
     test_modal_canvas_with_popovers(ui);
+    test_caret_rests(ui);
     cui_destroy(ui);
     cui_sw_destroy(sw);
     printf("%d component input checks, %d failed\n", checks, failed);

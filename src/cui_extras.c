@@ -323,7 +323,7 @@ static bool cui__otp_input_body(cui_ctx *ui, const char *id_str, char *code, int
             code[len] = 0;
         }
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) ui->focus = 0;
-        cui__wakeup_after(ui, 0.53f);
+        cui__caret_wake(ui);
     }
     cui__tween(ui, &st->focus, focused ? 1.0f : 0.0f, CUI__T_FOCUS);
     /* boxes are 44 points wide when there is room and give way down to 30 on a phone */
@@ -335,7 +335,7 @@ static bool cui__otp_input_body(cui_ctx *ui, const char *id_str, char *code, int
     if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_TEXT);
     cui__open(ui, row);
     cui_color accent = cui__emphasis(ui);
-    double phase = ui->time - ui->caret_time;
+    double phase = cui__caret_phase(ui);
     for (int k = 0; k < length; k++) {
         bool current = focused && k == CUI_MIN(len, length - 1) && (len < length || k == length - 1);
         int b = cui__node_new(ui, 0);

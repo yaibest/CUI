@@ -156,6 +156,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- A window without the keyboard focus no longer draws two frames a second for a text field's blinking caret: the caret stands still, shown, and blinks again from the moment the window is back.
 - The range calendar with two months: the frame its "previous month" arrow was pressed showed the same month twice (the second month was worked out from the month the arrow had just changed), each day twice under one id.
 - Composer: attachment chips that do not fit on one line go on to the next, instead of all being squeezed (their names cut to one character) and the last ones drawn past the composer's edge.
 - The code block draws a token that starts with spaces or tabs after them; it skipped the whole token, so in a block with no language (one token a line) every indented line showed blank.
