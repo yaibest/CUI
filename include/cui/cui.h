@@ -1279,7 +1279,7 @@ typedef struct cui_table_opts {
                                 * table inside a cui_selectable, where a press on it starts a selection */
     void (*header)(cui_ctx *ui, void *user, int column);   /* builds a header cell in place of its title; the header grows with it */
     void *header_user;
-    bool grid;                 /* a line between columns too, and rows' lines as strong: for cells with little or nothing in them */
+    bool grid;                 /* a line between columns too, all lines stronger: for cells with little or nothing in them */
 } cui_table_opts;
 CUI_API bool cui_table_begin_ex(cui_ctx *ui, const char *id, const cui_table_column *columns, int column_count, const cui_table_opts *opts);
 /* Begin a row. Returns true when the row is clicked. */

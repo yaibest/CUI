@@ -330,6 +330,11 @@ static void cui__paint_table_focus(cui_ctx *ui, cui_node *n, void *unused) {
                          CUI_TRANSPARENT, CUI_C(ui, FOCUS_RING), 2);
 }
 
+/** A grid's lines: enough to be seen in a dark theme and on a lit row, where BORDER is close to the row's color. */
+static cui_color cui__table_line(cui_ctx *ui, bool grid) {
+    return grid ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, FOREGROUND), 0.2f) : CUI_C(ui, BORDER);
+}
+
 typedef struct { int n, *cell; } cui__table_grid;   /* the header's cells */
 
 /** The lines between columns, over the rows: they take no room, so the cells stay where they are without them. */
@@ -338,7 +343,7 @@ static void cui__paint_table_grid(cui_ctx *ui, cui_node *n, void *data) {
     for (int k = 1; k < g->n; k++) {
         cui_rect a = ui->nodes[g->cell[k - 1]].rect, b = ui->nodes[g->cell[k]].rect;
         float x = b.x >= a.x ? b.x : a.x;   /* right to left: the next column is at the left */
-        cui_draw_rect(ui, (cui_rect){ roundf(x * ui->scale) / ui->scale, n->rect.y, 1, n->rect.h }, CUI_CORNERS(0), CUI_C(ui, BORDER));
+        cui_draw_rect(ui, (cui_rect){ roundf(x * ui->scale) / ui->scale, n->rect.y, 1, n->rect.h }, CUI_CORNERS(0), cui__table_line(ui, true));
     }
 }
 
@@ -357,7 +362,7 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
     int wrap = cui__node_new(ui, id);
     cui_node *wn = &ui->nodes[wrap];
     wn->w = CUI_FILL; wn->self_align = CUI_ALIGN_STRETCH;
-    wn->border = 1; wn->border_color = CUI_C(ui, BORDER);
+    wn->border = 1; wn->border_color = cui__table_line(ui, o->grid);
     wn->radius = CUI_CORNERS(ui->theme.radius_control);
     wn->bg = CUI_C(ui, SURFACE);
     wn->flags |= CUI_NF_CLIP;
@@ -447,7 +452,7 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
     }
     cui__close(ui);
     int line = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
-    ui->nodes[line].bg = CUI_C(ui, BORDER);
+    ui->nodes[line].bg = cui__table_line(ui, o->grid);
     t->scroll = o->height.kind != CUI_SIZE_FIT;
     if (t->scroll) {
         cui_box sb;
@@ -465,7 +470,7 @@ bool cui_table_row(cui_ctx *ui, bool selected) {
     cui__table_close_row(ui, t);
     if (t->row_index > 0) {
         int line = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
-        ui->nodes[line].bg = t->grid ? CUI_C(ui, BORDER) : CUI_C(ui, BORDER_SUBTLE);
+        ui->nodes[line].bg = t->grid ? cui__table_line(ui, true) : CUI_C(ui, BORDER_SUBTLE);
     }
     int ri = t->row_index++;
     cui_id rid = cui__hash(&ri, sizeof ri, t->id ^ 0x20Bu);
