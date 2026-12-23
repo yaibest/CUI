@@ -799,3 +799,4 @@ unsigned char *cui__png_encode(const void *rgba, int w, int h, int stride, size_
     *len = m.n;
     return m.p;
 }
+unsigned char *cui_png_encode(const void *rgba, int w, int h, int stride, size_t *len) { return cui__png_encode(rgba, w, h, stride, len); }

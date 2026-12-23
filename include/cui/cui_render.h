@@ -51,6 +51,9 @@ CUI_API bool cui_sw_last_damage(const cui_sw_renderer *r, int *x, int *y, int *w
 
 /* Writes a PNG file (RGBA pixels). Returns false on failure. */
 CUI_API bool cui_write_png(const char *path, const void *rgba, int width, int height, int stride);
+/* The same as bytes in memory the caller frees (their count in *len), NULL when it fails: for an app that
+ * opens files its own way (a UTF-8 path on Windows). Any thread. */
+CUI_API unsigned char *cui_png_encode(const void *rgba, int width, int height, int stride, size_t *len);
 
 /* ---- OpenGL renderer ---- */
 

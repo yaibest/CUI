@@ -12,6 +12,7 @@ To take a newer upstream: rebase this branch on it (the commits below are ycode'
 | Change | Why ycode needs it |
 |---|---|
 | `cui_scroll_get` | rows built only in view |
+| file browser: `.multi`, `cui_file_browser_selection`, `.drag`, `.rename`, `.generation`, `.select` | YRemote's two-pane file manager (its plan 13, T2) |
 | `cui_paint_rtl` | YKit's painted parts (breadcrumb, segmented control) mirrored right to left |
 | two-month range calendar: the months read once a frame (fix) | the frame its "previous month" arrow was pressed showed one month twice, each day twice under one id (YKit's gallery fuzzer found it) |
 | `cui_input_preedit` (Cocoa, Win32, SDL2, X11) | input method text in place |
@@ -119,6 +120,7 @@ To take a newer upstream: rebase this branch on it (the commits below are ycode'
 | `cui_app_toggle_fullscreen`, `cui_app_is_fullscreen` (macOS the system's full screen, Windows borderless over the monitor; X11, SDL2, GLFW not yet) | YRemote's control center: the remote screen full screen (its plan 11 T3) |
 | low latency: three drawables on Metal (two made `nextDrawable` wait 14-21 ms for the compositor every frame), and another thread's wake starts the frame at once (it waited for the clock: 8 ms on average); D3D12's `cui_gpu_set_vsync` (it was a no-op) | YRemote's viewer (its plan 09 S1): a decoded picture handed to the display p50 26 -> 0.5 ms (2026-12-22) |
 | `cui_app_set_key_hook` (every key before CUI: the system's key code, down, mods; a modifier key on its own; taken keys never reach CUI. macOS; Windows with the scan code, 2026-12-19) | YRemote's remote screen: keys sent on to the other computer as they are, shortcuts included |
+| `cui_png_encode` (`cui_write_png`'s picture as bytes; any thread) | YRemote's screenshots of the remote screen (its plan 13 T6): written with a UTF-8 path, off the UI thread |
 | the caret stands still in a window without the focus: no frame for its blink (fix) | a window left behind another drew two frames a second for the composer's caret with nothing going on (plan 20 SC18) |
 | `cui_markdown` splits its text into lines with `memchr` (fix) | an answer with a code block of thousands of lines was gone through byte by byte each frame near the view (plan 20 SC22) |
 | lines break between Chinese, Japanese and Korean characters in markdown (`cui__cjk_break`, shared with plain text, which now also keeps an opening bracket off a line's end); `**`, `~~` and bare URLs beside them (fix) | answers in Chinese: a line stopped after the first English word or code span, `**foo()**是` showed its marks, a URL took the sentence after it |

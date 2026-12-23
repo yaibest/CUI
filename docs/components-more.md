@@ -770,6 +770,18 @@ if (cui_file_picker(ui, "save", &saving, path, sizeof path, .save = true, .name 
 
 A folder's contents with name, date modified and size, folders first and names in natural order (file2 before file10); click a column title to sort by it, again to reverse. Above the list are back, forward and up, a path bar (click a segment to go there, or click the bar and type a path), a filter field and reload; beside it a scrollable sidebar of places and native drives or volumes (or your own `places`). Double-click or Enter opens a folder or picks a file (`r.picked`, a full path), and `r.selected` tells you what is selected. With the list focused the arrows, Page Up, Page Down, Home and End move the selection, typing letters jumps to the next name that starts with them, Backspace goes up, Alt+Left and Alt+Right go back and forward and F5 reloads. `path` is yours and the browser writes it as you move around. `filter` takes patterns like `*.png;*.jpg` (folders always show), `folders_only` and `hidden` change what is listed. Narrow, the date and then the size columns step aside and the sidebar is left out. The local lister shows everything a folder holds, including devices and pipes in places like `/dev`: check that a picked path is a regular file before reading it, since reading a terminal or a pipe can block.
 
+For a file manager, `.multi` selects several entries: Cmd (Ctrl elsewhere) with a click adds or takes away one, Shift with a click or the arrows takes a range, Cmd (Ctrl) + A all of them. `cui_file_browser_selection` gives them with their whole paths. `.drag` lets the selected rows be dragged out: `r.dragging` while they are held, `r.dropped` on the frame they are let go, at `cui_mouse_pos`; the target is yours. `.rename` turns the selected entry's name into a field over your buffer until `r.renamed` says how it ended, and a new `.generation` reads the folder again after you changed it, keeping the selection (or selecting `.select`); its rows stay while a lister that answers later is asked. A right click selects what is under it first, so a `cui_context_menu` right after the browser is about the selection.
+
+```c
+r = cui_file_browser(ui, "files", folder, sizeof folder, .multi = true, .drag = true, .generation = gen, .rename = renaming ? name : NULL, .rename_cap = sizeof name);
+cui_context_menu(ui, "files-menu") {
+    if (cui_menu_item(ui, "Rename")) renaming = true;
+}
+if (r.renamed == CUI_FILE_RENAME_DONE) { rename_it(r.selected, name); gen++; }
+if (r.renamed) renaming = false;
+if (r.dropped && over_other_pane(cui_mouse_pos(ui))) copy(entries, cui_file_browser_selection(ui, "files", entries, 256));
+```
+
 `cui_file_picker` puts a browser in a dialog with a footer: Open, or with `save` a name field and Save (selecting a file fills in its name), or with `folders` Choose. It returns true once with the chosen path; `*open` turns false then or on Cancel and Esc. It is drawn by CUI like the rest of the window; `cui_app_file_dialog` in `cui_app.h` opens the system's own dialog instead.
 
 A folder is read when you enter it or reload, not every frame, and only the rows in view are built, so a folder of 20,000 files scrolls and filters without slowing down. Reading goes through `list`, which defaults to `cui_fs_list` (POSIX or Windows; nothing in a browser build), so the same browser can show a zip file, a remote bucket or an asset database.
