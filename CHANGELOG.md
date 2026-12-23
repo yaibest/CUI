@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_png_encode`: `cui_write_png`'s PNG as bytes in memory, on any thread, for an app that opens its files itself (a path in UTF-8 on Windows).
 - `cui_paint_rtl`: inside a canvas's paint callback, whether the canvas was laid out right to left, so what it draws can be mirrored as CUI mirrors its own parts. See [Custom components](docs/custom-components.md).
 - `cui_app_toggle_fullscreen`, `cui_app_is_fullscreen`: the window over the whole screen or back as it was (macOS: the system's full screen; Windows: borderless over its monitor). X11, SDL2 and GLFW do nothing yet.
 - `cui_app_hide`: the window off the screen and out of the taskbar while the loop goes on (an app that stays in a tray icon when its window is closed); `cui_app_activate` shows it again, and on macOS so does a click on the Dock icon. Every backend.
