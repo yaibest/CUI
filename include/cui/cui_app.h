@@ -230,6 +230,10 @@ CUI_API unsigned char *cui_clipboard_image_png(int format, const unsigned char *
  * memory the caller frees; NULL when there are none. macOS reads file URLs, Windows CF_HDROP,
  * X11 text/uri-list (file:// ones). */
 CUI_API char *cui_app_clipboard_files(cui_app *app);
+/* The HTML on the clipboard (copied from a browser, a document) as UTF-8, NUL ended, in memory the caller frees; NULL when
+ * there is none, when it is larger than max_bytes (0: 4 MB), or on a backend that cannot read it (SDL2, GLFW). macOS reads
+ * public.html, Windows the fragment of "HTML Format", X11 text/html. Its words alone are the clipboard's text. */
+CUI_API char *cui_app_clipboard_html(cui_app *app, size_t max_bytes);
 
 /* When the last frame was handed to the display (its present or swap returned), in seconds of
  * the platform's monotonic clock (macOS: systemUptime). For a video's latency: a frame drawn in

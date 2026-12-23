@@ -653,6 +653,17 @@ char *cui__plat_clipboard_files(cui_app *app) {
     }
 }
 
+char *cui__plat_clipboard_html(cui_app *app, size_t max_bytes) {
+    (void)app;
+    @autoreleasepool {
+        NSData *d = [NSPasteboard.generalPasteboard dataForType:NSPasteboardTypeHTML];
+        if (!d.length || d.length > max_bytes || memchr(d.bytes, 0, d.length)) return NULL;
+        char *out = malloc(d.length + 1);
+        if (out) { memcpy(out, d.bytes, d.length); out[d.length] = 0; }
+        return out;
+    }
+}
+
 void cui__plat_set_size(cui_app *app, int w, int h) {
     [cui__p(app).window setContentSize:NSMakeSize(w, h)];
 }

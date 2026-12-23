@@ -991,6 +991,36 @@ unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t
     return format == CUI_CLIP_DIB ? cui__win32_dib_png(data, n, max_bytes, len) : NULL;
 }
 
+/* "HTML Format": lines of numbers first ("StartFragment:000123"), then UTF-8; the fragment is what was copied */
+char *cui__plat_clipboard_html(cui_app *app, size_t max_bytes) {
+    cui__win32 *w = cui__w(app);
+    UINT format = RegisterClipboardFormatW(L"HTML Format");
+    if (!format || !OpenClipboard(w->hwnd)) return NULL;
+    char *out = NULL;
+    HANDLE h = GetClipboardData(format);
+    const char *p = h ? (const char *)GlobalLock(h) : NULL;
+    if (p) {
+        size_t size = GlobalSize(h), n = 0, at[2] = { 0, 0 };
+        while (n < size && p[n]) n++;
+        static const char *const names[2] = { "StartFragment:", "EndFragment:" };
+        for (int k = 0; k < 2; k++) {
+            size_t len = strlen(names[k]);
+            for (size_t i = 0; i + len < n && i < 512; i++) {
+                if (memcmp(p + i, names[k], len)) continue;
+                for (i += len; i < n && p[i] >= '0' && p[i] <= '9' && at[k] <= n; i++) at[k] = at[k] * 10 + (size_t)(p[i] - '0');
+                break;
+            }
+        }
+        if (at[0] < at[1] && at[1] <= n && at[1] - at[0] <= max_bytes && (out = malloc(at[1] - at[0] + 1))) {
+            memcpy(out, p + at[0], at[1] - at[0]);
+            out[at[1] - at[0]] = 0;
+        }
+        GlobalUnlock(h);
+    }
+    CloseClipboard();
+    return out;
+}
+
 char *cui__plat_clipboard_files(cui_app *app) {
     cui__win32 *w = cui__w(app);
     if (!OpenClipboard(w->hwnd)) return NULL;

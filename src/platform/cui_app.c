@@ -496,6 +496,11 @@ char *cui_app_clipboard_files(cui_app *app) {
     return app ? cui__plat_clipboard_files(app) : NULL;
 }
 
+char *cui_app_clipboard_html(cui_app *app, size_t max_bytes) {
+    app = cui__app_or_current(app);
+    return app ? cui__plat_clipboard_html(app, max_bytes ? max_bytes : (size_t)4 << 20) : NULL;
+}
+
 void cui_app_maximize(cui_app *app) {
     app = cui__app_or_current(app);
     /* a fixed-size window has no maximized state: on Win32 its borders are gone, and other

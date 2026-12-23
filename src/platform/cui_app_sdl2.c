@@ -424,3 +424,4 @@ void cui__plat_zoom_changed(cui_app *app) {
 unsigned char *cui__plat_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format) { (void)app; (void)max_bytes; *len = 0; *format = 0; return NULL; }
 unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len) { (void)format; (void)data; (void)n; (void)max_bytes; *len = 0; return NULL; }
 char *cui__plat_clipboard_files(cui_app *app) { (void)app; return NULL; }
+char *cui__plat_clipboard_html(cui_app *app, size_t max_bytes) { (void)app; (void)max_bytes; return NULL; }

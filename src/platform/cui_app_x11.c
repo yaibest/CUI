@@ -1318,6 +1318,13 @@ unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t
 
 static int cui__x11_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
 
+char *cui__plat_clipboard_html(cui_app *app, size_t max_bytes) {
+    size_t n = 0;
+    char *out = (char *)cui__x11_clip_target(app, "text/html", max_bytes, &n);
+    if (out && memchr(out, 0, n)) { free(out); out = NULL; }   /* (UTF-16, from an old program) */
+    return out;
+}
+
 /* text/uri-list: one URI a line (CR LF), '#' a comment; file://[host]/path, its %XX decoded */
 char *cui__plat_clipboard_files(cui_app *app) {
     size_t n = 0;

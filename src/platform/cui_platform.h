@@ -70,6 +70,7 @@ bool cui__plat_open_url(const char *url);
 unsigned char *cui__plat_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format);   /* NULL none */
 unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len);   /* TIFF, DIB: any thread */
 char *cui__plat_clipboard_files(cui_app *app);                                           /* "path\n"..., NULL none */
+char *cui__plat_clipboard_html(cui_app *app, size_t max_bytes);                          /* UTF-8, NULL none */
 unsigned char *cui__png_encode(const void *rgba, int w, int h, int stride, size_t *len);  /* cui_render_sw.c */
 
 /* Shared helpers for backends. */
