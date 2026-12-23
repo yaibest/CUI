@@ -41,7 +41,11 @@ static inline md_line md_trim(md_line L) {
 static inline bool md_has(md_line L, char c) { return L.len > 0 && memchr(L.s, c, (size_t)L.len) != NULL; }
 
 /* ---- inline tokens ---- */
-typedef struct { const char *url; int len; bool www, pending, autolink, image; } md_link;
+typedef struct {
+    const char *url; int len;
+    bool www, pending, autolink, image;
+    bool mail, code, note;       /* an address (mailto:); an inline code span the app follows; a footnote's reference (url its text) */
+} md_link;
 static inline bool md_ws(unsigned char c) { return c == 0 || c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
 enum { TK_TXT, TK_DELIM, TK_CODE, TK_BR, TK_LOPEN, TK_LCLOSE, TK_AUTO, TK_TAG, TK_IMG };   /* TK_TAG, TK_IMG: HTML's */
@@ -49,7 +53,7 @@ typedef struct {
     const char *p; int len;
     uint8_t kind, ch, can_open, can_close, hidden, image;
     int16_t count, orig;
-    int8_t pre[4], post[4];   /* strong, em, strike, code (an HTML tag's): closes before / opens after this token */
+    int8_t pre[6], post[6];   /* strong, em, strike, and an HTML tag's code, sup, sub: closes before / opens after this token */
     int link;
 } md_tok;
 
@@ -68,7 +72,11 @@ typedef struct {
     float size, mono_size, lh;   /* points, scaled */
     float pad;                   /* inline code: padding inside its tint */
 } md_font;
-typedef struct { int kind; int depth; cui_color c; const char *num; md_font f; } md_mark_paint;   /* kind 0 bullet, 1 number */
+typedef struct { int kind; int depth; cui_color c; const char *num; md_font f; } md_mark_paint;   /* kind 0 bullet, 1 number, 2 a task's box, 3 ticked */
+
+/* a definition: "[label]: url" (a reference link's), "[^label]: text" (a footnote's) */
+#define MD_MAX_DEFS 256      /* a view's definitions past this are not known: their links stay text */
+typedef struct { const char *label; int llen; const char *url; int ulen; bool note; } md_def;
 
 typedef struct {
     cui_ctx *ui;
@@ -91,6 +99,11 @@ typedef struct {
     cui_md_inline_image_fn inline_image;
     void *inline_image_user;
     bool html;                   /* HTML's blocks and tags (cui_markdown_opts.html) */
+    bool tags;                   /* HTML's style tags among words (cui_markdown_opts.inline_html) */
+    bool tasks_fixed;            /* task boxes are drawn, not clicked (.tasks_read_only) */
+    cui_md_code_link_fn code_link;
+    void *code_link_user;
+    md_def *defs; int ndefs;
     long html_scan;              /* bytes left to look through for closing tags (MD_HTML_SCAN) */
 } md_ctx;
 
@@ -102,7 +115,7 @@ typedef struct { float w; int depth; bool tight; cui_color fg; uint8_t align; bo
 #define MD_HTML_SCAN (8 << 20)   /* bytes looked through for closing tags in one view; past it an element ends at its blank line */
 #define MD_HTML_ROWS 256         /* a table's rows past this are not shown */
 
-enum { HT_NONE, HT_HIDE, HT_B, HT_I, HT_S, HT_CODE, HT_A, HT_IMG, HT_BR, HT_BLOCK };   /* HT_B..HT_CODE: in pre/post's order */
+enum { HT_NONE, HT_HIDE, HT_B, HT_I, HT_S, HT_CODE, HT_SUP, HT_SUB, HT_A, HT_IMG, HT_BR, HT_BLOCK };   /* HT_B..HT_SUB: in pre/post's order */
 typedef struct { char name[12]; uint8_t kind; bool close, self, comment; const char *attrs; int alen; } md_tag;
 typedef struct { int li, col; } md_pos;                 /* a byte of a line list: its line, its byte in that line */
 

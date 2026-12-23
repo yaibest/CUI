@@ -33,6 +33,12 @@ const char *cui__prev_month_text(cui_ctx *ui) { return ui->strings && ui->string
 const char *cui__next_month_text(cui_ctx *ui) { return ui->strings && ui->strings->next_month ? ui->strings->next_month : "Next month"; }
 const char *cui__details_text(cui_ctx *ui) { return ui->strings && ui->strings->details ? ui->strings->details : "Details"; }
 
+const char *cui__alert_text(cui_ctx *ui, int kind) {
+    static const char *const name[5] = { "Note", "Tip", "Important", "Warning", "Caution" };
+    const char *s = ui->strings ? ui->strings->alert[kind] : NULL;
+    return s ? s : name[kind];
+}
+
 /* a diff's folded row: "1 unchanged line", "%d unchanged lines" (the app's, its first "%d" the count), in frame memory */
 const char *cui__unchanged_text(cui_ctx *ui, int n) {
     if (n == 1) return ui->strings && ui->strings->unchanged_line ? ui->strings->unchanged_line : "1 unchanged line";

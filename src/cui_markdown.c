@@ -23,12 +23,35 @@
 /* Inline parsing                                                           */
 /* ------------------------------------------------------------------------ */
 
-enum { MS_STRONG = 1, MS_EM = 2, MS_STRIKE = 4, MS_CODE = 8, MS_BREAK = 16, MS_IMAGE = 32 };   /* MS_IMAGE: an app's picture, p its source */
+enum { MS_STRONG = 1, MS_EM = 2, MS_STRIKE = 4, MS_CODE = 8, MS_BREAK = 16, MS_IMAGE = 32, MS_SUP = 64, MS_SUB = 128 };   /* MS_IMAGE: an app's picture, p its source */
 typedef struct { const char *p; int len; uint8_t style; int link; float iw, ih; cui_texture tex; } md_run;   /* iw, ih, tex: MS_IMAGE's */
 typedef struct { md_run *runs; int nruns; md_link *links; int nlinks; } md_inline;
 
 static bool md_punct(unsigned char c) { return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126); }
-static bool md_url_lead(unsigned char c) { return md_ws(c) || c == '(' || c == '*' || c == '_' || c == '~' || c == '"' || c == '\''; }
+/* what a bare URL may follow: a space, an opening mark, or a character of a script written without spaces (every
+ * byte past ASCII): "访问https://a.b" is a link, "xhttps://a.b" is not */
+static bool md_url_lead(unsigned char c) { return md_ws(c) || c >= 0x80 || strchr("(*_~\"'[{<>:;,=|", c) != NULL; }
+
+/* the character that ends at s[i], and the one that starts there; 0 past the ends */
+static uint32_t md_cp_before(const char *s, int i) {
+    if (i <= 0) return 0;
+    int a = cui__utf8_prev(s, i);
+    uint32_t cp = 0;
+    cui__utf8_decode(s + a, i - a, &cp);
+    return cp;
+}
+static uint32_t md_cp_at(const char *s, int n, int i) {
+    uint32_t cp = 0;
+    if (i < n) cui__utf8_decode(s + i, n - i, &cp);
+    return cp;
+}
+
+/* the marks of ordinary writing past ASCII: dashes, quotes, the ellipsis */
+static bool md_wide_punct(uint32_t cp) { return cp >= 0x2010 && cp <= 0x205E; }
+
+/* outside an emphasis marker: what lets it open or close beside a punctuation mark. CommonMark asks for a space or a
+ * mark; Chinese, Japanese and Korean have no spaces, so their characters do as well ("**foo()**是") */
+static bool md_flank(uint32_t cp) { return cp < 0x80 ? md_ws((unsigned char)cp) || md_punct((unsigned char)cp) : md_wide_punct(cp) || cui__cjk_char(cp); }
 
 /* (destination "title") after a ]. Returns 1 and the end, 0 when it is not a
  * link, -1 when the text ends first. */
@@ -83,6 +106,117 @@ static int md_autolink(const char *s, int n, int i) {
     return j < n && s[j] == '>' ? j : -1;
 }
 
+/* <name@host.tld>: index of the closing >, or -1 */
+static int md_automail(const char *s, int n, int i) {
+    int at = -1, dot = -1, j = i + 1;
+    for (; j < n && j - i < 256 && s[j] != '>'; j++) {
+        unsigned char c = (unsigned char)s[j];
+        if (c == '@') { if (at >= 0 || j == i + 1) return -1; at = j; continue; }
+        if (c == '.' && at >= 0) dot = j;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' || c == '+')) return -1;
+    }
+    return j < n && s[j] == '>' && at >= 0 && dot > at + 1 && dot < j - 1 ? j : -1;
+}
+
+/* "&name;", "&#8212;" or "&#x2014;" at s[i]: the bytes it takes, its characters in out (NUL ended); 0 not one */
+static int md_entity(const char *s, int n, int i, char out[8]) {
+    static const struct { const char *name, *is; } ent[] = {
+        { "amp", "&" }, { "lt", "<" }, { "gt", ">" }, { "quot", "\"" }, { "apos", "'" }, { "nbsp", "\xc2\xa0" },
+        { "copy", "\xc2\xa9" }, { "reg", "\xc2\xae" }, { "trade", "\xe2\x84\xa2" }, { "deg", "\xc2\xb0" }, { "sect", "\xc2\xa7" },
+        { "para", "\xc2\xb6" }, { "middot", "\xc2\xb7" }, { "bull", "\xe2\x80\xa2" }, { "hellip", "\xe2\x80\xa6" },
+        { "ndash", "\xe2\x80\x93" }, { "mdash", "\xe2\x80\x94" }, { "lsquo", "\xe2\x80\x98" }, { "rsquo", "\xe2\x80\x99" },
+        { "ldquo", "\xe2\x80\x9c" }, { "rdquo", "\xe2\x80\x9d" }, { "laquo", "\xc2\xab" }, { "raquo", "\xc2\xbb" },
+        { "times", "\xc3\x97" }, { "divide", "\xc3\xb7" }, { "plusmn", "\xc2\xb1" }, { "micro", "\xc2\xb5" }, { "ne", "\xe2\x89\xa0" },
+        { "le", "\xe2\x89\xa4" }, { "ge", "\xe2\x89\xa5" }, { "asymp", "\xe2\x89\x88" }, { "infin", "\xe2\x88\x9e" },
+        { "larr", "\xe2\x86\x90" }, { "uarr", "\xe2\x86\x91" }, { "rarr", "\xe2\x86\x92" }, { "darr", "\xe2\x86\x93" },
+        { "harr", "\xe2\x86\x94" }, { "check", "\xe2\x9c\x93" }, { "cent", "\xc2\xa2" }, { "pound", "\xc2\xa3" }, { "yen", "\xc2\xa5" },
+        { "euro", "\xe2\x82\xac" }, { "ensp", " " }, { "emsp", " " }, { "thinsp", " " },
+    };
+    int j = i + 1;
+    if (j < n && s[j] == '#') {
+        bool hex = ++j < n && (s[j] == 'x' || s[j] == 'X');
+        if (hex) j++;
+        uint32_t cp = 0;
+        int d0 = j;
+        for (; j < n && j - d0 < 7; j++) {
+            int ch = cui__ascii_lower(s[j]), v = ch >= '0' && ch <= '9' ? ch - '0' : hex && ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : -1;
+            if (v < 0) break;
+            cp = cp * (hex ? 16u : 10u) + (uint32_t)v;
+        }
+        if (j == d0 || j >= n || s[j] != ';') return 0;
+        if (cp < 32 || cp == 127 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+        out[cui__utf8_encode(cp, out)] = 0;
+        return j + 1 - i;
+    }
+    int k0 = j;
+    while (j < n && j - k0 < 8 && s[j] >= 'a' && s[j] <= 'z') j++;
+    if (j == k0 || j >= n || s[j] != ';') return 0;
+    for (int k = 0; k < CUI_COUNTOF(ent); k++)
+        if ((int)strlen(ent[k].name) == j - k0 && !strncmp(ent[k].name, s + k0, (size_t)(j - k0))) { memcpy(out, ent[k].is, strlen(ent[k].is) + 1); return j + 1 - i; }
+    return 0;
+}
+
+/* ---- definitions ---- */
+
+/* labels are the same whatever their case (ASCII's) and however wide their spaces */
+static bool md_label_eq(const char *a, int an, const char *b, int bn) {
+    int i = 0, j = 0;
+    while (i < an && md_ws((unsigned char)a[i])) i++;
+    while (j < bn && md_ws((unsigned char)b[j])) j++;
+    while (an > i && md_ws((unsigned char)a[an - 1])) an--;
+    while (bn > j && md_ws((unsigned char)b[bn - 1])) bn--;
+    while (i < an && j < bn) {
+        bool sa = md_ws((unsigned char)a[i]), sb = md_ws((unsigned char)b[j]);
+        if (sa != sb) return false;
+        if (sa) {
+            while (i < an && md_ws((unsigned char)a[i])) i++;
+            while (j < bn && md_ws((unsigned char)b[j])) j++;
+            continue;
+        }
+        if (cui__ascii_lower(a[i]) != cui__ascii_lower(b[j])) return false;
+        i++; j++;
+    }
+    return i == an && j == bn;
+}
+
+static const md_def *md_find_def(const md_ctx *c, const char *label, int n, bool note) {
+    if (n <= 0) return NULL;
+    for (int k = 0; k < c->ndefs; k++)
+        if (c->defs[k].note == note && md_label_eq(c->defs[k].label, c->defs[k].llen, label, n)) return &c->defs[k];
+    return NULL;
+}
+
+/* T (its indent gone) is a definition on its one line. A link's destination has to look like one (a '/', '.', '#' or
+ * ':' in it, or <>): "[note]: word" in an answer is words, not a definition to hide */
+static bool md_def_line(md_line T, md_def *d) {
+    if (T.len < 4 || T.s[0] != '[') return false;
+    int j = 1;
+    while (j < T.len && T.s[j] != ']') { if (T.s[j] == '[') return false; j += T.s[j] == '\\' ? 2 : 1; }
+    if (j + 1 >= T.len || T.s[j + 1] != ':') return false;
+    memset(d, 0, sizeof *d);
+    d->note = T.s[1] == '^';
+    d->label = T.s + 1 + d->note;
+    d->llen = j - 1 - d->note;
+    if (md_blank((md_line){ d->label, d->llen, 0 })) return false;
+    md_line R = md_trim(md_skip(T, j + 2));
+    if (d->note) { d->url = R.s; d->ulen = R.len; return true; }
+    int e = 0;
+    if (R.len > 1 && R.s[0] == '<') {
+        while (e < R.len && R.s[e] != '>') e++;
+        if (e >= R.len) return false;
+        d->url = R.s + 1; d->ulen = e - 1;
+        e++;
+    } else {
+        bool looks = false;
+        while (e < R.len && !md_sp(R.s[e])) { looks |= strchr("/.#:", R.s[e]) != NULL; e++; }
+        if (!looks) return false;
+        d->url = R.s; d->ulen = e;
+    }
+    md_line Q = md_trim(md_skip(R, e));   /* a title, or nothing */
+    if (Q.len && !(Q.len > 1 && ((Q.s[0] == '"' && Q.s[Q.len - 1] == '"') || (Q.s[0] == '\'' && Q.s[Q.len - 1] == '\'') || (Q.s[0] == '(' && Q.s[Q.len - 1] == ')')))) return false;
+    return d->ulen > 0;
+}
+
 /* <br>, <br/>, <br />: end of the tag, or -1 */
 static int md_br_tag(const char *s, int n, int i) {
     if (i + 3 >= n || (s[i + 1] != 'b' && s[i + 1] != 'B') || (s[i + 2] != 'r' && s[i + 2] != 'R')) return -1;
@@ -100,7 +234,13 @@ static int md_bare_url(const char *s, int n, int i, bool *www) {
     else if (n - i > 4 && !strncmp(s + i, "www.", 4)) { pre = 4; *www = true; }
     if (!pre) return i;
     int e = i + pre;
-    while (e < n && !md_ws((unsigned char)s[e]) && s[e] != '<') e++;
+    while (e < n && !md_ws((unsigned char)s[e]) && s[e] != '<') {   /* to a space, or the Chinese that goes on after it */
+        if ((unsigned char)s[e] >= 0x80) {
+            uint32_t cp = md_cp_at(s, n, e);
+            if (md_wide_punct(cp) || cui__cjk_char(cp)) break;
+            e = cui__utf8_next(s, n, e);
+        } else e++;
+    }
     while (e > i + pre && strchr("?!.,:*_~'\";", s[e - 1])) e--;
     if (e > i + pre && s[e - 1] == ')') {
         int open = 0, close = 0;
@@ -118,12 +258,31 @@ static void md_emit(md_run *runs, int *nr, const char *p, int len, int style, in
     }
     md_run *r = &runs[(*nr)++];
     r->p = p; r->len = len; r->style = (uint8_t)style; r->link = link;
+    r->iw = r->ih = 0; r->tex = 0;
+}
+
+/* .inline_html: whether a tag among words styles them: <b>, <i>, <s>, <code>, <kbd>, <sup>, <sub> and their like, with
+ * their closing tag ahead ("the <b> tag" stays words) or, closing, one of them open. s[at]: the byte after the tag */
+static bool md_style_tag(const md_tag *g, const char *s, int n, int at, bool tail, const int *open, bool *no_close) {
+    int q = g->kind - HT_B, l = (int)strlen(g->name);
+    if (g->comment || g->self || g->kind < HT_B || g->kind > HT_SUB) return false;
+    if (g->close) return open[q] > 0;
+    if (tail) return true;
+    if (no_close[q]) return false;
+    for (int k = at; k + l + 2 < n; k++) {
+        if (s[k] != '<' || s[k + 1] != '/' || s[k + 2 + l] != '>') continue;
+        int j = 0;
+        while (j < l && cui__ascii_lower(s[k + 2 + j]) == g->name[j]) j++;
+        if (j == l) return true;
+    }
+    no_close[q] = true;
+    return false;
 }
 
 /* Parses inline markdown into styled runs. tail: the text is still arriving
- * and this is its end, so unclosed markers render as if closed. html: HTML's
- * tags among the words style them (cui_markdown_opts.html) */
-static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, bool html) {
+ * and this is its end, so unclosed markers render as if closed. */
+static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
+    cui_ctx *ui = c0->ui;
     md_inline out;
     memset(&out, 0, sizeof out);
     if (n <= 0) return out;
@@ -141,7 +300,8 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
     int stack[32], nb = 0;            /* open [ and ![ tokens */
     int no_tick[MD_MAX_TICKS + 1];    /* no closing run of this length at or after */
     for (int k = 0; k <= MD_MAX_TICKS; k++) no_tick[k] = n + 1;
-    int tag_open[4] = { 0, 0, 0, 0 }, tag_a = -1, no_cmt = n + 1;   /* HTML's: open <b> <i> <s> <code>, the open <a> */
+    int tag_open[6] = { 0, 0, 0, 0, 0, 0 }, tag_a = -1, no_cmt = n + 1;   /* HTML's: open <b> <i> <s> <code> <sup> <sub>, the open <a> */
+    bool no_close[6] = { false, false, false, false, false, false };       /* (.inline_html) no closing tag of this kind ahead */
     int i = 0, ts = 0;
 #define MD_FLUSH() do { if (i > ts) md_add(&T, TK_TXT, s + ts, i - ts); } while (0)
     while (i < n) {
@@ -174,7 +334,11 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
                 bool all_sp = true;
                 for (int q = cs; q < ce; q++) if (s[q] != ' ') { all_sp = false; break; }
                 if (close >= 0 && ce - cs >= 2 && s[cs] == ' ' && s[ce - 1] == ' ' && !all_sp) { cs++; ce--; }
-                md_add(&T, TK_CODE, s + cs, ce - cs);
+                md_tok *t = md_add(&T, TK_CODE, s + cs, ce - cs);
+                if (t && close >= 0 && c0->code_link && nl < link_cap && ce > cs && c0->code_link(ui, c0->code_link_user, s + cs, ce - cs)) {
+                    links[nl] = (md_link){ .url = s + cs, .len = ce - cs, .autolink = true, .code = true };
+                    t->link = nl++;
+                }
                 i = close >= 0 ? close + k : n;
             } else {
                 md_add(&T, TK_TXT, s + i, k);
@@ -195,12 +359,30 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
                 t->ch = c;
                 t->count = t->orig = (int16_t)CUI_MIN(k, 127);
                 if (c == '_') { t->can_open = lf && (!rf || md_punct(before)); t->can_close = rf && (!lf || md_punct(after)); }
-                else { t->can_open = lf; t->can_close = rf; }
+                else {
+                    t->can_open = !md_ws(after) && (!md_punct(after) || md_flank(md_cp_before(s, i)));
+                    t->can_close = !md_ws(before) && (!md_punct(before) || md_flank(md_cp_at(s, n, i + k)));
+                }
                 if (k > MD_MAX_RUN || (c == '~' && k != 2)) t->can_open = t->can_close = 0;
                 if (tail && i + k >= n) { t->hidden = 1; t->can_open = t->can_close = 0; }   /* may still grow */
             }
             i += k; ts = i;
             continue;
+        }
+        if (c == '[' && c0->ndefs && i + 2 < n && s[i + 1] == '^') {   /* a footnote's reference: its label, raised */
+            int j = i + 2;
+            while (j < n && j - i < 64 && s[j] != ']' && s[j] != '[' && s[j] != '\n') j++;
+            const md_def *d = j < n && s[j] == ']' && nl < link_cap ? md_find_def(c0, s + i + 2, j - i - 2, true) : NULL;
+            if (d) {
+                MD_FLUSH();
+                md_tok *t = md_add(&T, TK_AUTO, s + i + 2, j - i - 2);
+                if (t) {
+                    links[nl] = (md_link){ .url = d->url, .len = d->ulen, .note = true };
+                    t->link = nl++;
+                }
+                i = j + 1; ts = i;
+                continue;
+            }
         }
         if (c == '[' || (c == '!' && i + 1 < n && s[i + 1] == '[')) {
             int k = c == '!' ? 2 : 1;
@@ -221,9 +403,23 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
             int st = md_link_dest(s, n, i + 1, &url, &ulen, &end);
             int ob = nb > 0 ? stack[nb - 1] : -1;
             bool pending = tail && st < 0;
+            if (ob >= 0 && st != 1 && c0->ndefs) {   /* [text][label], [label][] or [label]: a definition's */
+                const char *lab = T.t[ob].p + T.t[ob].len;
+                int ll = (int)(s + i - lab), e = i + 1;
+                if (i + 1 < n && s[i + 1] == '[') {
+                    int j = i + 2;
+                    while (j < n && s[j] != ']' && s[j] != '[') j++;
+                    if (j < n && s[j] == ']') {
+                        if (j > i + 2) { lab = s + i + 2; ll = j - i - 2; }
+                        e = j + 1;
+                    }
+                }
+                const md_def *d = md_find_def(c0, lab, ll, false);
+                if (d) { url = d->url; ulen = d->ulen; end = e; st = 1; pending = false; }
+            }
             if (ob >= 0 && nl < link_cap && (st == 1 || pending)) {
                 md_link *L = &links[nl];
-                L->url = url; L->len = ulen; L->pending = st != 1; L->image = T.t[ob].image;
+                *L = (md_link){ .url = url, .len = ulen }; L->pending = st != 1; L->image = T.t[ob].image;
                 T.t[ob].link = nl;
                 md_tok *t = md_add(&T, TK_LCLOSE, s + i, 0);
                 if (t) t->link = nl;
@@ -248,18 +444,19 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
             int e = md_br_tag(s, n, i);
             if (e > 0) { MD_FLUSH(); md_add(&T, TK_BR, s + i, 0); i = e; ts = i; continue; }
             e = md_autolink(s, n, i);
+            bool mail = e < 0 && (e = md_automail(s, n, i)) > 0;
             if (e > 0 && nl < link_cap) {
                 MD_FLUSH();
                 md_tok *t = md_add(&T, TK_AUTO, s + i + 1, e - i - 1);
                 if (t) {
-                    links[nl].url = s + i + 1; links[nl].len = e - i - 1; links[nl].autolink = true;
+                    links[nl] = (md_link){ .url = s + i + 1, .len = e - i - 1, .autolink = true, .mail = mail };
                     t->link = nl++;
                 }
                 i = e + 1; ts = i;
                 continue;
             }
             md_tag tg;
-            if (html && (e = cui__md_tag_at(s, n, i, &tg, &no_cmt)) > 0) {
+            if ((c0->html || c0->tags) && (e = cui__md_tag_at(s, n, i, &tg, &no_cmt)) > 0 && (c0->html || md_style_tag(&tg, s, n, e, tail, tag_open, no_close))) {
                 MD_FLUSH();
                 cui__md_inline_tag(&T, &tg, s + i, links, &nl, link_cap, tag_open, &tag_a);
                 i = e; ts = i;
@@ -267,17 +464,12 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
             }
         }
         if (c == '&') {
-            static const char *const ent[][2] = { { "&amp;", "&" }, { "&lt;", "<" }, { "&gt;", ">" }, { "&quot;", "\"" },
-                                                 { "&#39;", "'" }, { "&nbsp;", "\xc2\xa0" } };
-            int hit = -1;
-            for (int k = 0; k < CUI_COUNTOF(ent); k++) {
-                int el = (int)strlen(ent[k][0]);
-                if (n - i >= el && !strncmp(s + i, ent[k][0], (size_t)el)) { hit = k; break; }
-            }
-            if (hit >= 0) {
+            char is[8];
+            int el = md_entity(s, n, i, is);
+            if (el > 0) {
                 MD_FLUSH();
-                md_add(&T, TK_TXT, ent[hit][1], (int)strlen(ent[hit][1]));
-                i += (int)strlen(ent[hit][0]); ts = i;
+                md_add(&T, TK_TXT, cui__frame_strdup(ui, is, -1), (int)strlen(is));
+                i += el; ts = i;
                 continue;
             }
         }
@@ -288,7 +480,7 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
                 MD_FLUSH();
                 md_tok *t = md_add(&T, TK_AUTO, s + i, e - i);
                 if (t) {
-                    links[nl].url = s + i; links[nl].len = e - i; links[nl].www = www; links[nl].autolink = true;
+                    links[nl] = (md_link){ .url = s + i, .len = e - i, .www = www, .autolink = true };
                     t->link = nl++;
                 }
                 i = e; ts = i;
@@ -339,42 +531,29 @@ static md_inline md_parse_inline(cui_ctx *ui, const char *s, int n, bool tail, b
 
     /* runs */
     md_run *runs = cui__frame_alloc(ui, sizeof(md_run) * (size_t)(T.n + 1));
-    int nr = 0, cnt[4] = { 0, 0, 0, 0 }, cur = -1;
+    int nr = 0, cnt[6] = { 0, 0, 0, 0, 0, 0 }, cur = -1;
     for (int k = 0; k < T.n; k++) {
         md_tok *t = &T.t[k];
-        for (int q = 0; q < 4; q++) cnt[q] -= t->pre[q];
-        int style = (cnt[0] > 0 ? MS_STRONG : 0) | (cnt[1] > 0 ? MS_EM : 0) | (cnt[2] > 0 ? MS_STRIKE : 0) | (cnt[3] > 0 ? MS_CODE : 0);
+        for (int q = 0; q < 6; q++) cnt[q] -= t->pre[q];
+        int style = (cnt[0] > 0 ? MS_STRONG : 0) | (cnt[1] > 0 ? MS_EM : 0) | (cnt[2] > 0 ? MS_STRIKE : 0) | (cnt[3] > 0 ? MS_CODE : 0) |
+                    (cnt[4] > 0 ? MS_SUP : cnt[5] > 0 ? MS_SUB : 0);
         switch (t->kind) {
         case TK_TXT: md_emit(runs, &nr, t->p, t->len, style, cur); break;
         case TK_DELIM: if (!t->hidden && t->count > 0) md_emit(runs, &nr, t->p, t->count, style, cur); break;
-        case TK_CODE: md_emit(runs, &nr, t->p, t->len, style | MS_CODE, cur); break;
+        case TK_CODE: md_emit(runs, &nr, t->p, t->len, style | MS_CODE, cur >= 0 ? cur : t->link); break;
         case TK_BR: md_emit(runs, &nr, t->p, 0, MS_BREAK, -1); break;
         case TK_LOPEN:
             if (t->link >= 0) cur = t->link;
             else if (!t->hidden) md_emit(runs, &nr, t->p, t->len, style, cur);
             break;
         case TK_LCLOSE: cur = -1; break;
-        case TK_AUTO: md_emit(runs, &nr, t->p, t->len, style, cur >= 0 ? cur : t->link); break;
+        case TK_AUTO: md_emit(runs, &nr, t->p, t->len, style | (t->link >= 0 && links[t->link].note ? MS_SUP : 0), cur >= 0 ? cur : t->link); break;
         case TK_IMG: md_emit(runs, &nr, t->p, t->len, style, t->link); break;   /* (its picture's link, inside an <a> too) */
         default: break;
         }
-        for (int q = 0; q < 4; q++) cnt[q] += t->post[q];
+        for (int q = 0; q < 6; q++) cnt[q] += t->post[q];
     }
     out.runs = runs; out.nruns = nr; out.links = links; out.nlinks = nl;
-    return out;
-}
-
-static char *md_plain(cui_ctx *ui, const md_inline *in) {
-    int total = 0;
-    for (int k = 0; k < in->nruns; k++) total += (in->runs[k].style & MS_BREAK) ? 1 : in->runs[k].len;
-    char *out = cui__frame_alloc(ui, (size_t)total + 1);
-    int o = 0;
-    for (int k = 0; k < in->nruns; k++) {
-        if (in->runs[k].style & MS_BREAK) { out[o++] = ' '; continue; }
-        memcpy(out + o, in->runs[k].p, (size_t)in->runs[k].len);
-        o += in->runs[k].len;
-    }
-    out[o] = 0;
     return out;
 }
 
@@ -386,7 +565,7 @@ typedef struct { const char *p; int len; float x, w; int line, run, link; uint8_
 typedef struct { md_seg *seg; int n, cap; int lines; float widest; } md_lay;
 
 static cui_font md_font_of(const md_font *f, int style) { return (style & MS_CODE) ? f->mono : (style & MS_STRONG) ? f->bold : f->reg; }
-static float md_size_of(const md_font *f, int style) { return (style & MS_CODE) ? f->mono_size : f->size; }
+static float md_size_of(const md_font *f, int style) { return ((style & MS_CODE) ? f->mono_size : f->size) * ((style & (MS_SUP | MS_SUB)) ? 0.75f : 1.0f); }
 static bool md_space_char(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
 static float md_piece_w(cui_ctx *ui, const md_font *f, const md_run *R, int b, int e) {
@@ -432,6 +611,32 @@ static int md_word_end(const md_run *R, int b) {
     return b;
 }
 
+/* From the character at byte b of run r, the end of the piece a line can not break: the next space, or a place between
+ * two characters of which one is Chinese, Japanese or Korean (cui__cjk_break), whatever runs they are in: "**词**，"
+ * keeps its comma. A picture counts as such a character. True when more of the word follows it. */
+static bool md_piece_end(const md_inline *in, int r, int b, int *er, int *eb) {
+    uint32_t prev = 0;
+    bool first = true;
+    for (; r < in->nruns; r++, b = 0) {
+        const md_run *R = &in->runs[r];
+        if (R->style & MS_BREAK) break;
+        while (b < R->len) {
+            uint32_t cp = 0x4E00;
+            int e = R->len;
+            if (!(R->style & MS_IMAGE)) {
+                if (md_space_char(R->p[b])) { *er = r; *eb = b; return false; }
+                e = b + CUI_MAX(1, cui__utf8_decode(R->p + b, R->len - b, &cp));
+            }
+            if (!first && cui__cjk_break(prev, cp)) { *er = r; *eb = b; return true; }
+            first = false;
+            prev = cp;
+            b = e;
+        }
+    }
+    *er = r; *eb = 0;
+    return false;
+}
+
 static void md_finish_line(md_lay *L, int *first, float x, float W, int align) {
     if ((align == CUI_TEXT_CENTER || align == CUI_TEXT_RIGHT) && W > x) {   /* left and start stay put */
         float dx = (W - x) * (align == CUI_TEXT_CENTER ? 0.5f : 1.0f);
@@ -442,11 +647,13 @@ static void md_finish_line(md_lay *L, int *first, float x, float W, int align) {
     *first = L->n;
 }
 
-/* Greedy word wrap across runs. Words wider than the line break between characters. */
+/* Greedy word wrap across runs. A word that does not fit where it is goes piece by piece when it has Chinese, Japanese
+ * or Korean in it (md_piece_end), so its line is filled first; pieces wider than the line break between characters. */
 static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float W, int align, md_lay *L) {
     memset(L, 0, sizeof *L);
     float x = 0;
     int first = 0, ri = 0, bi = 0, sp_run = -1;
+    bool pieces = false;   /* inside a word set piece by piece */
     const char *sp_p = NULL;
     while (ri < in->nruns) {
         const md_run *R = &in->runs[ri];
@@ -458,7 +665,8 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
             continue;
         }
         float ww = 0;
-        for (int rj = ri, bj = bi; rj < in->nruns; rj++, bj = 0) {
+        int er = in->nruns, eb = 0;   /* where what is set now ends: the word, or its piece */
+        for (int rj = ri, bj = bi; !pieces && rj < in->nruns; rj++, bj = 0) {
             const md_run *Q = &in->runs[rj];
             if (Q->style & MS_BREAK) break;
             int e = md_word_end(Q, bj);
@@ -470,17 +678,28 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
             const md_run *S = &in->runs[sp_run];
             sw = cui__text_width(ui, md_font_of(f, S->style), md_size_of(f, S->style), " ", 1, false);
         }
+        if (pieces || x + sw + ww > W) {
+            pieces = md_piece_end(in, ri, bi, &er, &eb);
+            ww = 0;
+            for (int rj = ri, bj = bi; rj < in->nruns && (rj < er || (rj == er && bj < eb)); rj++, bj = 0) {
+                const md_run *Q = &in->runs[rj];
+                int e = rj == er ? eb : Q->len;
+                if (e > bj) ww += md_piece_w(ui, f, Q, bj, e);
+            }
+        }
+        bool one = er == ri || (er == ri + 1 && eb == 0);   /* all in this run: ww is its width */
         if (x > 0 && x + sw + ww > W) { md_finish_line(L, &first, x, W, align); x = 0; sw = 0; }
         if (sw > 0) { md_seg_add(ui, L, in, sp_run, *sp_p == ' ' ? sp_p : " ", 1, x, sw); x += sw; }
         sp_run = -1;
         bool split = ww > W - x;
-        while (ri < in->nruns) {
+        while (ri < in->nruns && (ri < er || (ri == er && bi < eb))) {
             const md_run *Q = &in->runs[ri];
             if (Q->style & MS_BREAK) break;
             int e = md_word_end(Q, bi);
+            if (ri == er && e > eb) e = eb;
             if (e > bi) {
                 if (!split || (Q->style & MS_IMAGE)) {   /* (a picture is never cut) */
-                    float pw = md_piece_w(ui, f, Q, bi, e);
+                    float pw = one && pieces ? ww : md_piece_w(ui, f, Q, bi, e);
                     md_seg_add(ui, L, in, ri, Q->p + bi, e - bi, x, pw);
                     x += pw;
                 } else {
@@ -522,6 +741,7 @@ typedef struct {
     md_font f;
     cui_color fg, link_c, code_bg;
     const float *hover, *focus;   /* per link of the block */
+    const md_link *links;
     bool underline_rest;          /* links keep a full underline (text on a colored surface) */
 } md_paint;
 
@@ -548,7 +768,8 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
         }
         cui_font font = md_font_of(f, s->style);
         float size = md_size_of(f, s->style);
-        cui_color col = s->link >= 0 ? p->link_c : p->fg;
+        bool code_link = s->link >= 0 && p->links[s->link].code;   /* looks like the code it is until the pointer is on it */
+        cui_color col = s->link >= 0 && !code_link ? p->link_c : p->fg;
         float hv = s->link >= 0 ? p->hover[s->link] : 0;
         if (s->style & MS_CODE) {
             float ch = f->mono_size * 1.5f;
@@ -556,11 +777,19 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
         }
         float tx = x + (s->lead ? f->pad : 0);
         int v0 = ui->dl.vtx_count;
-        cui__draw_text_line(ui, font, size, tx, base - cui__font_ascent(ui, font, size), col, s->p, s->len, false);
+        float line = s->style & MS_SUP ? base - f->size * 0.36f : s->style & MS_SUB ? base + f->size * 0.16f : base;
+        cui__draw_text_line(ui, font, size, tx, line - cui__font_ascent(ui, font, size), col, s->p, s->len, false);
+        if ((s->style & (MS_STRONG | MS_CODE)) == MS_STRONG && f->bold != f->reg && cui__resolve_font(ui, f->bold) == cui__resolve_font(ui, f->reg)) {
+            /* the app's text has one weight: a second pass a hair to the right, which is not part of the text (copied once) */
+            cui__text_fx_fn fx = ui->text_fx;
+            ui->text_fx = NULL;
+            cui__draw_text_line(ui, font, size, tx + size * 0.045f, line - cui__font_ascent(ui, font, size), col, s->p, s->len, false);
+            ui->text_fx = fx;
+        }
         if (s->style & MS_EM) md_shear(ui, v0, base);
         if (s->style & MS_STRIKE) cui_draw_rect(ui, (cui_rect){ x, base - f->size * 0.3f, s->w, th }, CUI_CORNERS(0), col);
-        if (s->link >= 0) {
-            float a = p->underline_rest ? 0.8f + 0.2f * hv : 0.35f + 0.65f * hv;
+        if (s->link >= 0 && !p->links[s->link].note) {
+            float a = code_link ? 0.7f * hv : p->underline_rest ? 0.8f + 0.2f * hv : 0.35f + 0.65f * hv;
             cui_draw_rect(ui, (cui_rect){ x, base + CUI_MAX(1.5f, size * 0.14f), s->w, th }, CUI_CORNERS(0), cui_alpha(col, a));
             float fo = p->focus[s->link];
             if (fo > 0.01f) cui__draw_focus_ring(ui, (cui_rect){ x - 2, top + 1, s->w + 4, f->lh - 2 }, CUI_CORNERS(4), fo);
@@ -600,6 +829,15 @@ void cui__md_paint_marker(cui_ctx *ui, cui_node *n, void *data) {
         return;
     }
     cui_vec2 c = { r.x + 6 * u, r.y + p->f.lh * 0.5f };
+    if (p->kind >= 2) {   /* a task's box that takes no click */
+        float s = 14 * u;
+        cui_rect b = { r.x + u, r.y + (p->f.lh - s) * 0.5f, s, s };
+        if (p->kind == 3) {
+            cui_draw_rect(ui, b, CUI_CORNERS(3.5f * u), p->c);
+            cui_draw_icon(ui, CUI_ICON_CHECK, b, 11 * u, CUI_C(ui, BACKGROUND));
+        } else cui_draw_rect_border(ui, b, CUI_CORNERS(3.5f * u), CUI_TRANSPARENT, p->c, 1.2f * u);
+        return;
+    }
     int shape = p->depth % 3;
     if (shape == 0) cui_draw_circle(ui, c, 2.5f * u, p->c);
     else if (shape == 1) {
@@ -689,7 +927,7 @@ static bool md_lone_image(md_line l, const char **src, int *slen, const char **a
 }
 
 
-enum { BK_NONE, BK_PARA, BK_HEADING, BK_CODE, BK_LIST, BK_QUOTE, BK_HR, BK_TABLE, BK_HTML };
+enum { BK_NONE, BK_PARA, BK_HEADING, BK_CODE, BK_LIST, BK_QUOTE, BK_HR, BK_TABLE, BK_HTML, BK_NOTE };
 
 md_font cui__md_make_font(md_ctx *c, float size, cui_font reg, cui_font bold, float lh_mul) {
     md_font f;
@@ -714,6 +952,7 @@ static float md_gap_before(md_ctx *c, const md_box *b, int prev, int kind, int l
     float g = b->tight ? 4 : (c->compact ? 8 : 12);
     if (kind == BK_HEADING) g = c->compact ? 12 : (level <= 2 ? 24 : 18);
     else if (prev == BK_HEADING) g = c->compact ? 4 : 8;
+    if (kind == BK_NOTE && prev == BK_NOTE) g = 4;
     if (kind == BK_HR || prev == BK_HR) g = c->compact ? 10 : 16;
     return g * c->u;
 }
@@ -774,22 +1013,28 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
         if (!shown || lk->pending) continue;   /* nothing to click yet */
         cui_id id = md_link_id(c, base + k);
         ids[k] = id;
+        if (lk->note) {   /* a footnote's reference: its text while the pointer is on it */
+            cui_interact r = cui__interact(ui, id, 0);
+            ui->last_id = id;
+            cui_tooltip(ui, r.hovered ? cui__frame_strdup(ui, lk->url, lk->len) : "");
+            continue;
+        }
         cui_interact r = cui__interact(ui, id, CUI_IF_FOCUSABLE);
         float *st = cui_state(ui, id, sizeof(float) * 2);
         cui__tween(ui, &st[0], r.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
         cui__tween(ui, &st[1], r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
         hover[k] = st[0]; focus[k] = st[1];
         const char *url = NULL;
-        if (r.hovered || r.clicked) url = lk->www ? cui__frame_printf(ui, "http://%.*s", lk->len, lk->url) : cui__frame_strdup(ui, lk->url, lk->len);
+        if (r.hovered || r.clicked) url = lk->www || lk->mail ? cui__frame_printf(ui, "%s%.*s", lk->www ? "http://" : "mailto:", lk->len, lk->url) : cui__frame_strdup(ui, lk->url, lk->len);
         if (r.hovered) { cui__set_cursor(ui, CUI_CURSOR_HAND); c->res->hovered_link = url; }
-        if (r.clicked) c->res->link = url;
+        if (r.clicked) { c->res->link = url; c->res->link_code = lk->code; }
         if (!lk->autolink) { ui->last_id = id; cui_tooltip(ui, r.hovered && url ? url : ""); }
     }
     int leaf = cui__leaf(ui, 0, CUI_FILL, CUI_PX((float)L.lines * f->lh));
     md_paint *p = cui__frame_alloc(ui, sizeof *p);
     p->seg = L.seg; p->n = L.n; p->f = *f;
     p->fg = fg; p->link_c = c->custom_color ? fg : c->link_c; p->code_bg = c->code_bg;
-    p->hover = hover; p->focus = focus;
+    p->hover = hover; p->focus = focus; p->links = in->links;
     p->underline_rest = c->custom_color;
     ui->nodes[leaf].paint = md_paint_inline;
     ui->nodes[leaf].paint_data = p;
@@ -801,7 +1046,7 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
             float x0 = s->x, x1 = s->x + s->w;
             while (q + 1 < L.n && L.seg[q + 1].link == s->link && L.seg[q + 1].line == s->line) { q++; x1 = L.seg[q].x + L.seg[q].w; }
             int a = cui__absolute(ui, ids[s->link], x0, (float)s->line * f->lh, CUI_MAX(1.0f, x1 - x0), f->lh);
-            cui__mark_interactive(ui, a, CUI_IF_FOCUSABLE);
+            cui__mark_interactive(ui, a, in->links[s->link].note ? 0 : CUI_IF_FOCUSABLE);
         }
         cui__close(ui);
     }
@@ -809,7 +1054,7 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
 }
 
 float cui__md_inline_block(md_ctx *c, const char *s, int n, const md_font *f, cui_color fg, bool tail, float W, int align) {
-    md_inline in = md_parse_inline(c->ui, s, n, tail, c->html);
+    md_inline in = md_parse_inline(c, s, n, tail);
     return md_inline_emit(c, &in, f, fg, align, W);
 }
 
@@ -1124,7 +1369,7 @@ static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, f
         rn->dir = CUI_ROW; rn->align = CUI_ALIGN_START; rn->w = CUI_FILL;
         cui__open(ui, row);
         int mk = cui__leaf(ui, 0, CUI_PX(colw), CUI_PX(f.lh));
-        if (it->task) {
+        if (it->task && !c->tasks_fixed) {
             cui_node *mn = &ui->nodes[mk];
             mn->dir = CUI_ROW; mn->align = CUI_ALIGN_CENTER;
             cui__open(ui, mk);
@@ -1139,11 +1384,11 @@ static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, f
             cui__close(ui);
         } else {
             md_mark_paint *mp = cui__frame_alloc(ui, sizeof *mp);
-            mp->kind = m0.ordered ? 1 : 0;
+            mp->kind = it->task ? 2 + it->checked : m0.ordered ? 1 : 0;
             mp->depth = b->depth;
             mp->c = c->marker_c;
             mp->f = f;
-            if (m0.ordered) mp->num = cui__frame_printf(ui, "%d%c", m0.num + k, m0.ch);
+            if (mp->kind == 1) mp->num = cui__frame_printf(ui, "%d%c", m0.num + k, m0.ch);
             ui->nodes[mk].paint = cui__md_paint_marker;
             ui->nodes[mk].paint_data = mp;
         }
@@ -1170,6 +1415,91 @@ static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, f
     return j;
 }
 
+/* "[!NOTE]" and GitHub's other four alone on a quote's first line: which; -1 none */
+static int md_alert(md_line T) {
+    static const char *const kind[5] = { "[!note]", "[!tip]", "[!important]", "[!warning]", "[!caution]" };
+    T = md_trim(T);
+    for (int k = 0; k < 5; k++) {
+        int l = (int)strlen(kind[k]), i = 0;
+        if (T.len != l) continue;
+        while (i < l && cui__ascii_lower(T.s[i]) == kind[k][i]) i++;
+        if (i == l) return k;
+    }
+    return -1;
+}
+
+/* a footnote's definition at L[i]: its label, then its text (the lines after it that are indented, or go on with it) */
+static int md_footnote(md_ctx *c, const md_box *b, const md_def *d, const md_line *L, int n, int i, float *nat) {
+    cui_ctx *ui = c->ui;
+    md_line *sub = cui__frame_alloc(ui, sizeof(md_line) * (size_t)(n - i)), T, x;
+    int count = 0, j = i + 1;
+    md_def next;
+    sub[count++] = (md_line){ d->url, d->ulen, L[i].off + (int)(d->url - L[i].s) };
+    for (; j < n; j++) {
+        if (md_blank(L[j])) {   /* more of it only when what follows is indented */
+            int k = j;
+            while (k < n && md_blank(L[k])) k++;
+            if (k >= n || md_indent(L[k], NULL) < 4) break;
+            sub[count++] = md_skip(L[j], L[j].len);
+            continue;
+        }
+        int bytes, ind = md_indent(L[j], &bytes);
+        T = md_skip(L[j], bytes);
+        if (ind < 4 && (md_interrupts(L[j], c->html) || md_def_line(T, &next))) break;
+        x = md_strip_cols(L[j], 4);
+        sub[count++] = x;
+    }
+    float u = c->u;
+    md_mark_paint *mp = cui__frame_alloc(ui, sizeof *mp);
+    memset(mp, 0, sizeof *mp);
+    mp->kind = 1;
+    mp->c = c->marker_c;
+    mp->f = cui__md_body(c);
+    mp->num = cui__frame_printf(ui, "%.*s.", d->llen, d->label);
+    float colw = cui__clampf(cui__text_width(ui, mp->f.reg, mp->f.size, mp->num, -1, true) + 9 * u, 18 * u, b->w * 0.4f);
+    int row = cui__node_new(ui, 0);
+    ui->nodes[row].dir = CUI_ROW;
+    ui->nodes[row].align = CUI_ALIGN_START;
+    ui->nodes[row].w = CUI_FILL;
+    cui__open(ui, row);
+    int mk = cui__leaf(ui, 0, CUI_PX(colw), CUI_PX(mp->f.lh));
+    ui->nodes[mk].paint = cui__md_paint_marker;
+    ui->nodes[mk].paint_data = mp;
+    int col = cui__node_new(ui, 0);
+    ui->nodes[col].w = CUI_FILL;
+    cui__open(ui, col);
+    md_box ib = { b->w - colw, b->depth + 1, true, c->fg2, b->align, false };
+    float w = cui__md_blocks(c, sub, count, &ib);
+    cui__close(ui);
+    cui__close(ui);
+    if (nat) *nat = w + colw;
+    return j;
+}
+
+/* the definitions of a text, wherever they stand outside fenced code (the first of a label counts) */
+static void md_collect_defs(md_ctx *c, const char *text, int len) {
+    bool any = false;   /* most texts have none: "]:" looked for first */
+    for (const char *p = text, *e = text + len; !any && p < e && (p = memchr(p, ']', (size_t)(e - p))) != NULL; p++) any = p + 1 < e && p[1] == ':';
+    if (!any) return;
+    if (!c->defs) c->defs = cui__frame_alloc(c->ui, sizeof(md_def) * MD_MAX_DEFS);
+    char fch = 0;
+    int flen = 0;
+    for (int at = 0; at < len && c->ndefs < MD_MAX_DEFS;) {
+        const char *nl = memchr(text + at, '\n', (size_t)(len - at));
+        int e = nl ? (int)(nl - text) : len, bytes;
+        md_line Ln = { text + at, e - at, at }, info;
+        if (Ln.len && Ln.s[Ln.len - 1] == '\r') Ln.len--;
+        at = e + 1;
+        if (fch) { if (md_fence_close(Ln, fch, flen)) fch = 0; continue; }
+        if (md_indent(Ln, &bytes) >= 4) continue;
+        md_line T = md_skip(Ln, bytes);
+        md_def d;
+        if (md_fence(T, &fch, &flen, &info)) continue;
+        fch = 0;
+        if (md_def_line(T, &d) && !md_find_def(c, d.label, d.llen, d.note)) c->defs[c->ndefs++] = d;
+    }
+}
+
 static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, float *nat) {
     cui_ctx *ui = c->ui;
     md_line *sub = cui__frame_alloc(ui, sizeof(md_line) * (size_t)(n - i));
@@ -1189,6 +1519,7 @@ static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
         j++;
     }
     float u = c->u;
+    int alert = count ? md_alert(sub[0]) : -1;
     int q = cui__node_new(ui, 0);
     cui_node *qn = &ui->nodes[q];
     qn->w = CUI_FILL;
@@ -1199,10 +1530,52 @@ static int md_quote(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     qn->paint_data = rc;
     cui__open(ui, q);
     md_box qb = { b->w - 14 * u, b->depth + 1, false, c->fg2, b->align };
+    if (alert >= 0) {   /* its kind's color, and a line that names it */
+        static const char *const icon[5] = { CUI_ICON_INFO, CUI_ICON_ZAP, CUI_ICON_MESSAGE_SQUARE, CUI_ICON_TRIANGLE_ALERT, CUI_ICON_CIRCLE_ALERT };
+        cui_color tone = alert == 0 ? CUI_C(ui, INFO) : alert == 1 ? CUI_C(ui, SUCCESS) : alert == 2 ? CUI_C(ui, ACCENT_STRONG) : alert == 3 ? CUI_C(ui, WARNING) : CUI_C(ui, DANGER);
+        *rc = tone;
+        qb.fg = b->fg;
+        md_font f = cui__md_body(c);
+        int row = cui__node_new(ui, 0);
+        ui->nodes[row].dir = CUI_ROW;
+        ui->nodes[row].align = CUI_ALIGN_CENTER;
+        ui->nodes[row].gap = 6 * u;
+        ui->nodes[row].h = CUI_PX(f.lh);
+        cui__open(ui, row);
+        cui__icon_node(ui, icon[alert], 14 * u, tone);
+        cui__text_node(ui, cui__alert_text(ui, alert), -1, CUI_FONT_MEDIUM, f.size, tone, false);
+        cui__close(ui);
+        sub++;
+        count--;
+        if (count) md_space(c, 4 * u);
+    }
     float w = cui__md_blocks(c, sub, count, &qb);
     cui__close(ui);
     if (nat) *nat = w + 14 * u;
     return j;
+}
+
+/* a cell's text with "\\|" as "|", in code too (as GitHub has it) */
+static md_line md_unpipe(md_ctx *c, md_line C) {
+    int k = 0;
+    while (k + 1 < C.len && !(C.s[k] == '\\' && C.s[k + 1] == '|')) k++;
+    if (k + 1 >= C.len) return C;
+    char *d = cui__frame_alloc(c->ui, (size_t)C.len + 1);
+    int o = 0;
+    for (k = 0; k < C.len; k++) {
+        if (C.s[k] == '\\' && k + 1 < C.len && C.s[k + 1] == '|') k++;
+        d[o++] = C.s[k];
+    }
+    d[o] = 0;
+    return (md_line){ d, o, C.off };
+}
+
+/* a header cell: its words styled as a body cell's are, links and code too (cui_table_opts.header) */
+typedef struct { md_ctx *c; const md_inline *cells; int n; const md_font *f; const uint8_t *align; const float *colw; } md_head;
+static void md_head_cell(cui_ctx *ui, void *user, int k) {
+    const md_head *h = user;
+    (void)ui;
+    if (k < h->n) md_inline_emit(h->c, &h->cells[k], h->f, h->c->fg2, h->align[k], h->colw[k] - 16);
 }
 
 static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, int ncols, const uint8_t *align, float *nat) {
@@ -1225,7 +1598,8 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
         bool tail = r == nrows && md_tail(c, R);
         for (int k = 0; k < rowc[r]; k++) {
             md_inline *in = &cells[r * ncols + k];
-            *in = md_parse_inline(ui, raw[k].s, raw[k].len, tail && k == rowc[r] - 1, c->html);
+            md_line C = md_unpipe(c, raw[k]);
+            *in = md_parse_inline(c, C.s, C.len, tail && k == rowc[r] - 1);
             float w = md_runs_width(ui, in, r == 0 ? &hf : &f);
             if (r == 0) { floor_w[k] = w + 16; colw[k] = w + 16; }
             else colw[k] = CUI_MAX(colw[k], w + 16);
@@ -1258,13 +1632,16 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     }
     cui_table_column *cols = cui__frame_alloc(ui, sizeof(cui_table_column) * (size_t)ncols);
     for (int k = 0; k < ncols; k++) {
-        cols[k].title = k < rowc[0] ? md_plain(ui, &cells[k]) : "";
+        cols[k].title = "";
         cols[k].width = CUI_PX(colw[k]);
         cols[k].align = (cui_text_align)align[k];
     }
     cui_table_opts to;
     memset(&to, 0, sizeof to);
     to.compact = true;
+    md_head head = { c, cells, rowc[0], &hf, align, colw };
+    to.header = md_head_cell;
+    to.header_user = &head;
     to.passive = true;   /* a press on it selects its text (cui_selectable) */
     cui_table_begin_ex(ui, cui__frame_printf(ui, "table%d", c->table_seq++), cols, ncols, &to);
     for (int r = 1; r <= nrows; r++) {
@@ -1302,6 +1679,7 @@ float cui__md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
         int flen, level;
         uint8_t align[MD_MAX_COLS];
         md_marker m;
+        md_def def;
         if (ind >= 4) {   /* indented code */
             int j = i, last = i;
             while (j < n && (md_blank(L[j]) || md_indent(L[j], NULL) >= 4)) { if (!md_blank(L[j])) last = j; j++; }
@@ -1355,6 +1733,12 @@ float cui__md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             md_space(c, md_gap_before(c, b, prev, BK_TABLE, 0));
             i = md_table(c, b, L, n, i, level, align, &w);
             prev = BK_TABLE;
+        } else if (md_def_line(T, &def)) {   /* a link's shows nothing; a footnote's its text */
+            if (def.note) {
+                md_space(c, md_gap_before(c, b, prev, BK_NOTE, 0));
+                i = md_footnote(c, b, &def, L, n, i, &w);
+                prev = BK_NOTE;
+            } else i++;
         } else {   /* paragraph, or a setext heading */
             int j = i + 1, setext = 0;
             while (j < n && !md_blank(L[j])) {
@@ -1416,6 +1800,10 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     c.image = o->image; c.image_user = o->image_user;
     c.inline_image = o->inline_image; c.inline_image_user = o->inline_image_user;
     c.html = o->html; c.html_scan = MD_HTML_SCAN;
+    c.tags = o->inline_html; c.tasks_fixed = o->tasks_read_only;
+    c.code_link = o->code_link; c.code_link_user = o->code_link_user;
+    md_collect_defs(&c, text, len);
+    if (o->definitions) md_collect_defs(&c, o->definitions, o->definitions_length > 0 ? o->definitions_length : (int)strlen(o->definitions));
     c.body = o->size > 0 ? o->size : ui->theme.text_body;
     c.u = c.body / 13.0f;
     c.content_end = len;

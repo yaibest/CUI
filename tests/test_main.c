@@ -8518,6 +8518,130 @@ static void test_markdown_html(void) {
     cui_destroy(ui);
 }
 
+/* Chinese among words: lines break between its characters (never before a closing mark or after an opening one), ** works
+ * beside it without spaces, a bare URL ends where it goes on. Definitions, footnotes, entities, alerts, a table's header
+ * links and escaped pipes, code spans the app follows, HTML's style tags alone, task boxes that take no click */
+typedef struct { const char *text; float width; cui_markdown_opts o; cui_markdown_result res; char hovered[8][64]; int n; bool code; } md_more_ctx;
+static void build_md_more(cui_ctx *ui, void *u) {
+    md_more_ctx *c = u;
+    cui_column(ui, .width = CUI_PX(c->width)) { cui_selectable(ui, "s") { c->res = cui_markdown_ex(ui, "md", c->text, &c->o); } }
+}
+static const char *md_more_text(cui_ctx *ui, md_more_ctx *c, const char *text) {   /* what is shown, selected whole */
+    c->text = text;
+    cui_input_mouse_move(ui, 790, 590);
+    run(ui, build_md_more, c, 45);   /* (long enough that the press after is no double click) */
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, "s"));
+    cui_input_mouse_move(ui, r.x + 0.5f, r.y + 1); run(ui, build_md_more, c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_md_more, c, 1);
+    cui_input_mouse_move(ui, r.x + r.w - 1, r.y + r.h - 1); run(ui, build_md_more, c, 2);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_md_more, c, 1);
+    const char *s = cui_selectable_text(ui, "s");
+    return s ? s : "";
+}
+static void md_more_links(cui_ctx *ui, md_more_ctx *c, const char *text) {   /* every link found under the pointer */
+    c->text = text;
+    c->n = 0;
+    run(ui, build_md_more, c, 4);
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, "s"));
+    for (float y = r.y + 8; y < r.y + r.h; y += 9)
+        for (float x = r.x + 2; x < r.x + r.w && c->n < 8; x += 5) {
+            cui_input_mouse_move(ui, x, y);
+            run(ui, build_md_more, c, 1);
+            const char *l = c->res.hovered_link;
+            bool seen = !l;
+            for (int k = 0; k < c->n && !seen; k++) seen = strcmp(c->hovered[k], l) == 0;
+            if (!seen) snprintf(c->hovered[c->n++], sizeof c->hovered[0], "%s", l);
+        }
+}
+static bool md_more_code(cui_ctx *ui, void *user, const char *code, int len) { (void)ui; (void)user; return len > 2 && !memcmp(code + len - 2, ".c", 2); }
+static void test_markdown_more(void) {
+    printf("markdown: Chinese lines, emphasis and URLs; definitions, footnotes, alerts, code links\n");
+    cui_ctx *ui = new_ctx();
+    static md_more_ctx c;
+    memset(&c, 0, sizeof c);
+#define ZH "\xe4\xb8\xad"           /* 中 */
+#define COMMA "\xef\xbc\x8c"        /* ， */
+#define OPENP "\xef\xbc\x88"        /* （ */
+    /* a long run of Chinese after a word starts on the word's line, at every width */
+    c.width = 200;
+    md_more_text(ui, &c, "Readme " ZH);
+    float one = cui_get_rect(ui, cui_make_id(ui, "md")).h;
+    const char *s = md_more_text(ui, &c, "Readme " ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH ZH);
+    CHECK(strncmp(s, "Readme " ZH, 10) == 0);   /* (a break after the word would have copied a new line) */
+    CHECK_NEAR(cui_get_rect(ui, cui_make_id(ui, "md")).h, one * 2, 0.5);
+    int starts = 0, ends = 0, breaks = 0;
+    for (float w = 60; w < 220; w += 7) {
+        c.width = w;
+        s = md_more_text(ui, &c, ZH ZH ZH COMMA ZH ZH ZH ZH COMMA "**" ZH ZH "**" COMMA ZH OPENP ZH ZH ZH OPENP ZH "`a`" COMMA ZH ZH COMMA ZH ZH ZH ZH ZH ZH);
+        for (const char *n = strchr(s, '\n'); n; n = strchr(n + 1, '\n')) {
+            breaks++;
+            starts += !strncmp(n + 1, COMMA, 3);
+            ends += n - s >= 3 && !strncmp(n - 3, OPENP, 3);
+        }
+    }
+    CHECK(breaks > 20 && starts == 0 && ends == 0);
+    /* an app whose text has one weight: strong words drawn twice, a hair apart, and copied once */
+    c.width = 400;
+    s = md_more_text(ui, &c, "a **bold** word");
+    CHECK(!strcmp(s, "a bold word"));
+    cui_font_set_role(ui, CUI_FONT_MEDIUM, CUI_FONT_BODY);
+    s = md_more_text(ui, &c, "a **bold** word");
+    CHECK(!strcmp(s, "a bold word"));
+    cui_destroy(ui);
+    ui = new_ctx();
+    c.width = 600;
+    /* emphasis beside Chinese; English's rules as they were */
+    CHECK(strcmp(md_more_text(ui, &c, "**foo()**" ZH " " ZH "**`x`**" ZH " **a (1)**" COMMA " ~~`y`~~" ZH), "foo()" ZH " " ZH "x" ZH " a (1)" COMMA " y" ZH) == 0);
+    CHECK(strcmp(md_more_text(ui, &c, "a**(b)**c 2 * 3 * 4 snake_case_x"), "a**(b)**c 2 * 3 * 4 snake_case_x") == 0);
+    /* entities; a style tag with its end, one without */
+    CHECK(strcmp(md_more_text(ui, &c, "&mdash;&#8212;&#x2014; &bogus; &#; &amp;"), "\xe2\x80\x94\xe2\x80\x94\xe2\x80\x94 &bogus; &#; &") == 0);
+    CHECK(strcmp(md_more_text(ui, &c, "<kbd>K</kbd>"), "<kbd>K</kbd>") == 0);
+    c.o.inline_html = true;
+    CHECK(strcmp(md_more_text(ui, &c, "<kbd>K</kbd> H<sub>2</sub>O the <b> tag <div> </i> Vec<T>"), "K H2O the <b> tag <div> </i> Vec<T>") == 0);
+    c.o.inline_html = false;
+    /* URLs beside Chinese, an address, definitions (one outside the text), an undefined label */
+    c.o.definitions = "[far]: https://far.org/x\n";
+    md_more_links(ui, &c, ZH "https://a.org/b" COMMA ZH " <me@a.org> [t][Doc  One] [doc one] [far] [none] www.b.org/" ZH "\n\n[doc one]: <https://d.org/1> \"T\"\n");
+    CHECK(c.n == 5);
+    CHECK(!strcmp(c.hovered[0], "https://a.org/b") && !strcmp(c.hovered[1], "mailto:me@a.org") && !strcmp(c.hovered[2], "https://d.org/1") &&
+          !strcmp(c.hovered[3], "https://far.org/x") && !strcmp(c.hovered[4], "http://www.b.org/"));
+    c.o.definitions = NULL;
+    CHECK(strcmp(md_more_text(ui, &c, "x [a]\n\n[a]: /x\n\n```\n[b]: /y\n```\n\n[b]"), "x a\ntext\n[b]: /y\n[b]") == 0);   /* ("text": the block's label) */
+    CHECK(strcmp(md_more_text(ui, &c, "[note]: words here\n\n[wip]: soon"), "[note]: words here\n[wip]: soon") == 0);
+    /* a footnote: its label raised, its text where it is defined; no definition: as written */
+    CHECK(strcmp(md_more_text(ui, &c, "x[^1] y[^2]\n\n[^1]: one\n  more\n"), "x1 y[^2]\none more") == 0);
+    /* an alert names itself; one with words beside the mark is a quote */
+    CHECK(strcmp(md_more_text(ui, &c, "> [!WARNING]\n> hot"), "Warning\nhot") == 0);
+    CHECK(strcmp(md_more_text(ui, &c, "> [!NOTE] hot"), "[!NOTE] hot") == 0);
+    /* a table: links in its header, a pipe in code */
+    const char *table = "| [h](https://h.org) | b |\n|---|---|\n| `a \\| b` | c |\n";
+    CHECK(strcmp(md_more_text(ui, &c, table), "h\tb\na | b\tc") == 0);
+    md_more_links(ui, &c, table);
+    CHECK(c.n == 1 && !strcmp(c.hovered[0], "https://h.org"));
+    /* code spans the app says are links */
+    c.o.code_link = md_more_code;
+    md_more_links(ui, &c, "see `src/a.c` and `b` [`x.c`](https://x.org)");
+    CHECK(c.n == 2 && !strcmp(c.hovered[0], "src/a.c") && !strcmp(c.hovered[1], "https://x.org"));
+    c.o.code_link = NULL;
+    /* read only task boxes */
+    c.text = "- [ ] a\n";
+    int toggles = 0;
+    for (int ro = 0; ro < 2; ro++) {
+        c.o.tasks_read_only = ro;
+        run(ui, build_md_more, &c, 3);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "md"));
+        cui_input_mouse_move(ui, r.x + 9, r.y + r.h / 2); run(ui, build_md_more, &c, 2);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_md_more, &c, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_md_more, &c, 1);
+        toggles += c.res.task_offset >= 0 ? 1 + ro * 10 : 0;
+    }
+    CHECK(toggles == 1);
+#undef ZH
+#undef COMMA
+#undef OPENP
+    cui_destroy(ui);
+}
+
 /* cui_markdown_blocks: the top-level blocks' first bytes and places from the latest layout */
 typedef struct { const char *text; int n; cui_markdown_block b[8]; } md_blocks_ctx;
 static void build_md_blocks(cui_ctx *ui, void *u) {
@@ -8703,7 +8827,7 @@ static void test_markdown(void) {
     /* random markdown-ish input at random widths */
     {
         static const char *const bits[] = { "*", "**", "_", "~~", "`", "```", "[", "](", ")", "<", ">", "#", "- ", "1. ", "|", "\n", "\n\n",
-                                            "  ", "\t", "\\", "&amp;", "[ ]", "[x]", "https://", "www.", "word ", "\xc3\xa9", "\xff", "---", "\r\n", "!" };
+                                            "  ", "\t", "\\", "&amp;", "[ ]", "[x]", "[a]: /b\n", "[^1]", "[^1]: ", "> [!TIP]\n", "<sub>", "</sub>", "\xe4\xb8\xad", "\xef\xbc\x8c", "&#x4e2d;", "https://", "www.", "word ", "\xc3\xa9", "\xff", "---", "\r\n", "!" };
         for (int iter = 0; iter < 400; iter++) {
             int o = 0, parts = (int)(md_rand() % 120);
             for (int k = 0; k < parts; k++) {
@@ -11343,6 +11467,7 @@ int main(void) {
     test_hex_view();
     test_markdown();
     test_markdown_blocks();
+    test_markdown_more();
     test_markdown_images();
     test_markdown_html();
     test_selectable_code_table();

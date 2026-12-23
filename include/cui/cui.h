@@ -501,6 +501,7 @@ typedef struct cui_strings {
     const char *files_name, *files_modified, *files_size;   /* its columns: "Name", "Date modified", "Size" */
     const char *files_unreadable, *files_no_match, *files_empty;   /* why its list is empty: "This folder could not be
                                      * read", "Nothing matches the filter", "This folder is empty" */
+    const char *alert[5];           /* a markdown alert's name ("> [!NOTE]"): "Note", "Tip", "Important", "Warning", "Caution" */
 } cui_strings;
 CUI_API void cui_set_strings(cui_ctx *ui, const cui_strings *strings);
 CUI_API const cui_strings *cui_get_strings(cui_ctx *ui);   /* what was set, or NULL */
@@ -1272,6 +1273,8 @@ typedef struct cui_table_opts {
     bool selectable;           /* rows take keyboard focus and show the hand cursor (pass the chosen row's state to `cui_table_row`) */
     bool passive;              /* rows take no pointer input (still lit under it; cui_table_row never reports a click): a
                                 * table inside a cui_selectable, where a press on it starts a selection */
+    void (*header)(cui_ctx *ui, void *user, int column);   /* builds a header cell in place of its title; the header grows with it */
+    void *header_user;
 } cui_table_opts;
 CUI_API bool cui_table_begin_ex(cui_ctx *ui, const char *id, const cui_table_column *columns, int column_count, const cui_table_opts *opts);
 /* Begin a row. Returns true when the row is clicked. */
@@ -1954,14 +1957,16 @@ CUI_API bool cui_json_view_ex(cui_ctx *ui, const char *id, const char *json, con
  * spaces, a trailing backslash or <br> break the line), **bold**, *italic*
  * (and _ forms), ~~strikethrough~~, `inline code`, [links](url) and
  * ![images](url) (shown as links to the image), <https://autolinks>, bare
- * https:// and www. links, backslash escapes, &amp; &lt; &gt; &quot; &#39;
- * &nbsp;, bullet (- * +) and ordered (1. or 1)) lists nested by indentation,
+ * https:// and www. links, <name@host.tld>, [text][id] and [id] with their
+ * definition ([id]: url), footnotes ([^id], [^id]: text), backslash escapes,
+ * HTML's numeric and common named entities, bullet (- * +) and ordered (1. or 1)) lists nested by indentation,
  * task items (- [ ] and - [x]), block quotes, fenced code blocks (``` or ~~~
  * with a language, drawn by cui_code_block with its highlighter), indented
  * code, horizontal rules (--- *** ___) and pipe tables with an alignment row
- * (drawn with cui_table, scrolling sideways when narrower than their columns).
- * Everything else (HTML, reference links, footnotes, math) shows as plain
- * text. Containers nest at most 12 deep; deeper content shows as text.
+ * (drawn with cui_table, scrolling sideways when narrower than their columns),
+ * and GitHub's alerts (> [!NOTE]). Lines break between Chinese, Japanese and
+ * Korean characters, and ** and ~~ work beside them without spaces.
+ * Everything else (HTML, math) shows as plain text. Containers nest at most 12 deep; deeper content shows as text.
  *
  * With .streaming set (text still arriving, as in an AI reply), an unclosed
  * **, *, ~~, `, [link] or (url) at the very end renders as if it were
@@ -1992,6 +1997,9 @@ typedef bool (*cui_md_image_fn)(cui_ctx *ui, void *user, const char *src, int sr
 typedef struct cui_md_picture { cui_texture tex; float w, h; } cui_md_picture;
 typedef bool (*cui_md_inline_image_fn)(cui_ctx *ui, void *user, const char *src, int src_len, cui_md_picture *out);
 
+/* Whether an inline code span (`src/main.c:12`) is a link: it underlines under the pointer, and a click reports its text. */
+typedef bool (*cui_md_code_link_fn)(cui_ctx *ui, void *user, const char *code, int len);
+
 typedef struct cui_markdown_opts {
     int _;
     cui_size width;            /* default fill */
@@ -2012,9 +2020,18 @@ typedef struct cui_markdown_opts {
     bool html;                 /* the HTML a README writes, as GitHub shows it: <div>/<p> align=, <table> cells side by side,
                                   <details>, <h1>-<h6>, <img width=> (to image), <b> <i> <code> <kbd> <a href> <br>; comments
                                   and other tags hidden. Off: tags other than <br> are text */
+    bool inline_html;          /* of that, only the tags that style words (<kbd>, <sub>, <sup>, <b>, <i>, <s>, <code>), and only with
+                                  their closing tag there: text about HTML keeps its tags */
+    bool tasks_read_only;      /* task boxes show their state and take no click */
+    cui_md_code_link_fn code_link;   /* which inline code spans are links (a file's path): asked for each, every frame */
+    void *code_link_user;
+    const char *definitions;   /* more text whose link and footnote definitions ([id]: url, [^id]: text) hold in this one: a
+                                  document shown a part at a time gives each part all of them; NULL none */
+    int definitions_length;    /* its bytes, default strlen */
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
     const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL; frame memory */
+    bool link_code;            /* that link is an inline code span (code_link), its text as written */
     const char *hovered_link;  /* URL of the link under the pointer, or NULL; frame memory */
     int task_offset;           /* a task box was toggled: byte offset in text of the character between its brackets, else -1 */
     int task_line;             /* that item's 1 based line in text, 0 when none */

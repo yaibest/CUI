@@ -6,6 +6,10 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- Markdown: reference links (`[text][id]`, `[id]`, with `[id]: url` anywhere in the text or in `.definitions`), footnotes (`[^id]`: raised, its text as a tooltip and where it is defined), GitHub's alerts (`> [!NOTE]`; their names in `cui_strings.alert`), `<name@host.tld>`, HTML's numeric and common named entities.
+- `cui_markdown_opts.code_link`: which inline code spans are links (a file's path); `cui_markdown_result.link_code` tells a click on one. `.inline_html`: only the tags that style words (`<kbd>`, `<sub>`, `<sup>`...), and only with their closing tag. `.tasks_read_only`: task boxes that take no click.
+- Markdown: where the body and medium roles are one font (a system font with a single weight), `**strong**` words are drawn twice a hair apart, so they still stand out.
+- `cui_table_opts.header`: an app builds the header cells (links, code) in place of their titles.
 - `cui_paint_rtl`: inside a canvas's paint callback, whether the canvas was laid out right to left, so what it draws can be mirrored as CUI mirrors its own parts. See [Custom components](docs/custom-components.md).
 - `cui_app_toggle_fullscreen`, `cui_app_is_fullscreen`: the window over the whole screen or back as it was (macOS: the system's full screen; Windows: borderless over its monitor). X11, SDL2 and GLFW do nothing yet.
 - `cui_app_hide`: the window off the screen and out of the taskbar while the loop goes on (an app that stays in a tray icon when its window is closed); `cui_app_activate` shows it again, and on macOS so does a click on the Dock icon. Every backend.
@@ -156,6 +160,8 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Markdown: a line breaks between Chinese, Japanese and Korean characters after a word, a link or code too, instead of taking the whole run to the next line, and never before a closing mark or after an opening one. `**` and `~~` work beside those characters without a space (`**foo()**是`), and a bare URL ends where they go on after it. A table's header keeps its links and code, `\|` in a cell is a pipe.
+- Text: a line no longer ends with an opening bracket or quote of Chinese, Japanese or Korean.
 - A window without the keyboard focus no longer draws two frames a second for a text field's blinking caret: the caret stands still, shown, and blinks again from the moment the window is back.
 - The range calendar with two months: the frame its "previous month" arrow was pressed showed the same month twice (the second month was worked out from the month the arrow had just changed), each day twice under one id.
 - Composer: attachment chips that do not fit on one line go on to the next, instead of all being squeezed (their names cut to one character) and the last ones drawn past the composer's edge.
