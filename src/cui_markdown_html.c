@@ -13,7 +13,7 @@ static uint8_t md_tag_kind(const char *name) {
         { "dfn", HT_I }, { "s", HT_S }, { "del", HT_S }, { "strike", HT_S }, { "code", HT_CODE }, { "kbd", HT_CODE },
         { "samp", HT_CODE }, { "tt", HT_CODE }, { "img", HT_IMG }, { "br", HT_BR },
         { "abbr", HT_HIDE }, { "big", HT_HIDE }, { "font", HT_HIDE }, { "ins", HT_HIDE }, { "mark", HT_HIDE }, { "q", HT_HIDE },
-        { "small", HT_HIDE }, { "source", HT_HIDE }, { "span", HT_HIDE }, { "sub", HT_HIDE }, { "sup", HT_HIDE }, { "u", HT_HIDE },
+        { "small", HT_HIDE }, { "source", HT_HIDE }, { "span", HT_HIDE }, { "sub", HT_SUB }, { "sup", HT_SUP }, { "u", HT_HIDE },
         { "wbr", HT_HIDE }, { "input", HT_HIDE }, { "picture", HT_HIDE },
         { "address", HT_BLOCK }, { "article", HT_BLOCK }, { "aside", HT_BLOCK }, { "blockquote", HT_BLOCK }, { "center", HT_BLOCK },
         { "details", HT_BLOCK }, { "dd", HT_BLOCK }, { "div", HT_BLOCK }, { "dl", HT_BLOCK }, { "dt", HT_BLOCK },
@@ -125,12 +125,12 @@ static uint8_t md_attr_align(const md_tag *t, uint8_t inherit) {
     return inherit;
 }
 
-/* a tag among words: the token it makes. open[]: <b>, <i>, <s>, <code> open now (a closing one with none open does
+/* a tag among words: the token it makes. open[]: <b>, <i>, <s>, <code>, <sup>, <sub> open now (a closing one with none open does
  * nothing); *a: the open <a>'s link, -1 none (links do not nest) */
 void cui__md_inline_tag(md_toks *T, const md_tag *g, const char *at, md_link *links, int *nl, int cap, int *open, int *a) {
     int k = g->kind;
     if (k == HT_BR) { if (!g->close) md_add(T, TK_BR, at, 0); return; }
-    if (k >= HT_B && k <= HT_CODE) {
+    if (k >= HT_B && k <= HT_SUB) {
         int q = k - HT_B;
         if (g->self) return;
         if (!g->close) { md_tok *t = md_add(T, TK_TAG, at, 0); if (t) { t->post[q]++; open[q]++; } }
@@ -147,13 +147,13 @@ void cui__md_inline_tag(md_toks *T, const md_tag *g, const char *at, md_link *li
         md_tok *t = md_add(T, TK_LOPEN, at, 0);
         if (!t) return;
         t->hidden = 1;
-        links[*nl] = (md_link){ v, vl, false, false, false, false };
+        links[*nl] = (md_link){ .url = v, .len = vl };
         t->link = *a = (*nl)++;
     } else if (k == HT_IMG && !g->close && *nl < cap && md_attr(g, "src", &v, &vl) && vl > 0) {   /* its alt text, or its source */
         if (!md_attr(g, "alt", &alt, &al) || al <= 0) { alt = v; al = vl; }
         md_tok *t = md_add(T, TK_IMG, alt, al);
         if (!t) return;
-        links[*nl] = (md_link){ v, vl, false, false, false, true };
+        links[*nl] = (md_link){ .url = v, .len = vl, .image = true };
         t->link = (*nl)++;
     }
 }
@@ -196,7 +196,7 @@ bool cui__md_html_picture(md_ctx *c, const md_box *b, const md_line *L, int n) {
     for (int i = 0; i < len;) {
         if (md_ws((unsigned char)s[i])) { i++; continue; }
         int e = s[i] == '<' ? cui__md_tag_at(s, len, i, &t, &no_end) : -1;
-        if (e < 0 || (t.kind != HT_IMG && t.kind != HT_A && t.kind != HT_HIDE)) return false;   /* words, or a tag that shows */
+        if (e < 0 || (t.kind != HT_IMG && t.kind != HT_A && t.kind != HT_HIDE && t.kind != HT_SUP && t.kind != HT_SUB)) return false;   /* words, or a tag that shows */
         if (t.kind == HT_IMG && !t.close) {
             if (got) return false;   /* two: pictures among words */
             img = t;

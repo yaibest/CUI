@@ -106,6 +106,8 @@ int cui__utf8_decode(const char *s, int len, uint32_t *cp);   /* returns bytes c
 int cui__utf8_encode(uint32_t cp, char *out);
 int cui__utf8_prev(const char *s, int pos);
 int cui__utf8_next(const char *s, int len, int pos);
+bool cui__cjk_char(uint32_t c);                               /* Chinese, Japanese, Korean, full width forms (cui_text.c) */
+bool cui__cjk_break(uint32_t prev, uint32_t c);               /* a line may break between them though no space is there */
 int cui__display_len(const char *label);                      /* length before "##" */
 static inline int cui__ascii_lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 bool cui__contains_ci(const char *hay, const char *needle);   /* ASCII case-insensitive substring; an empty needle matches */
@@ -769,6 +771,7 @@ const char *cui__month_title(cui_ctx *ui, int m, int year);   /* m 0..11: "Decem
 const char *cui__prev_month_text(cui_ctx *ui);
 const char *cui__next_month_text(cui_ctx *ui);
 const char *cui__details_text(cui_ctx *ui);                /* "Details": a markdown <details> with no <summary> */
+const char *cui__alert_text(cui_ctx *ui, int kind);   /* a markdown alert's name: 0 note, 1 tip, 2 important, 3 warning, 4 caution */
 const char *cui__unchanged_text(cui_ctx *ui, int n);       /* a diff's folded row: "3 unchanged lines" (frame memory) */
 const char *cui__size_text(cui_ctx *ui, double bytes);   /* "4.2 KB" */
 const char *cui__mmss(cui_ctx *ui, float seconds);        /* a play time, "3:07"; negative reads as 0 */

@@ -373,7 +373,8 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
     int head = cui__node_new(ui, 0);
     cui_node *hn = &ui->nodes[head];
     hn->dir = CUI_ROW; hn->align = CUI_ALIGN_CENTER;
-    hn->h = CUI_PX(38);
+    if (o->header) hn->min_h = 38;
+    else hn->h = CUI_PX(38);
     hn->pad[1] = hn->pad[3] = 8;
     hn->bg = CUI_C(ui, SURFACE_MUTED);
     hn->w = CUI_FILL;
@@ -395,7 +396,7 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
         cui_node *cn = &ui->nodes[cell];
         cn->dir = CUI_ROW; cn->align = CUI_ALIGN_CENTER; cn->gap = 4;
         cn->w = c->width.kind ? c->width : CUI_FILL;
-        cn->h = CUI_FILL;
+        if (!o->header) cn->h = CUI_FILL;
         cn->pad[1] = cn->pad[3] = 8;
         cn->text_align = (uint8_t)c->align;
         if (r.focus_visible) {
@@ -408,6 +409,11 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
         }
         cui__open(ui, cell);
         bool sorted = o->sort && o->sort->column == k && c->sortable;
+        if (o->header) {
+            o->header(ui, o->header_user, k);
+            cui__close(ui);
+            continue;
+        }
         int tx = cui__text_node(ui, c->title ? c->title : "", -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_sm),
                                 (sorted || r.hovered) ? CUI_C(ui, FOREGROUND) : CUI_C(ui, TEXT_SECONDARY), false);
         ui->nodes[tx].line_height = 1.3f;
