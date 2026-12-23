@@ -887,7 +887,7 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
     p->password = password;
     p->multiline = multiline;
     p->scroll_x = e->scroll_x; p->scroll_y = e->scroll_y;
-    p->caret_phase = ui->time - ui->caret_time;
+    p->caret_phase = cui__caret_phase(ui);
     if (p->focused && ui->preedit.len && !password) {
         p->preedit = cui__frame_strdup(ui, ui->preedit.text, ui->preedit.len);
         p->preedit_len = ui->preedit.len;
@@ -921,7 +921,7 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
     }
     an_->paint = multiline && !disabled ? cui__paint_scrollable_edit : cui__paint_edit;
     an_->paint_data = p;
-    if (p->focused) cui__wakeup_after(ui, 0.53f);
+    if (p->focused) cui__caret_wake(ui);
 
     if (o->suffix) {
         int st_ = cui__text_node(ui, o->suffix, -1, CUI_FONT_BODY, size, CUI_C(ui, TEXT_MUTED), false);

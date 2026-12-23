@@ -245,6 +245,7 @@ typedef struct {
     bool error, init, reload, scroll_to_sel;
     bool pending, hidden_loaded;    /* the lister has not answered yet (CUI_FILE_LIST_PENDING); `hidden` as last read */
     double pending_since;
+    unsigned version_loaded;
     cui__fb_place *places;
     int places_n, places_cap;
     bool places_init;
@@ -330,6 +331,7 @@ static void cui__fb_load(cui_ctx *ui, cui__fb_state *s, const char *path, const 
     }
     s->pending = false;
     s->hidden_loaded = o->hidden;
+    s->version_loaded = o->version;
     s->error = n < 0;
     s->n = n < 0 ? 0 : n;
     snprintf(s->loaded, sizeof s->loaded, "%s", path);
@@ -953,9 +955,10 @@ cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, cha
     char before[CUI__FB_PATH];
     snprintf(before, sizeof before, "%s", path);
     if (s->reload) s->places_init = false;
-    if (s->reload && !s->pending && !strcmp(s->loaded, path)) cui__fb_keep(ui, s);
+    bool again = s->reload || s->hidden_loaded != o->hidden || s->version_loaded != o->version;   /* (the same folder: the selection stays) */
+    if (again && !s->pending && !strcmp(s->loaded, path)) cui__fb_keep(ui, s);
     else if (strcmp(s->loaded, path)) { cui__free(ui, s->keep); s->keep = NULL; s->keep_n = 0; s->keep_sel = 0; }
-    if (s->reload || s->pending || strcmp(s->loaded, path) != 0 || (s->loaded[0] && s->hidden_loaded != o->hidden)) {
+    if (s->reload || s->pending || strcmp(s->loaded, path) != 0 || (s->loaded[0] && (s->hidden_loaded != o->hidden || s->version_loaded != o->version))) {
         cui__fb_load(ui, s, path, o);   /* (and every frame while the lister has not answered) */
         s->reload = false;
     }

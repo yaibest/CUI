@@ -711,6 +711,7 @@ void cui_input_focus(cui_ctx *ui, bool focused) {
     if (cui__input_handled(ui, &event)) return;
     bool was = ui->window_focused;
     ui->window_focused = focused;
+    if (focused && !was) ui->caret_time = ui->time;   /* it blinks again from here */
     if (!focused && was) cui__close_popups_on_blur(ui);   /* another window or app took the keyboard: menus and popovers go */
     if (!focused) {
         memset(ui->kdown, 0, sizeof ui->kdown);
@@ -1184,7 +1185,7 @@ void cui_end_frame(cui_ctx *ui) {
 
     ui->edit_prev = ui->edit != NULL;
     /* caret blink, tooltips and toasts ask for wakeups through ui->wakeup */
-    if (ui->edit) cui__wake_in(ui, 0.53f - (float)fmod(ui->time - ui->caret_time, 0.53));
+    if (ui->edit) cui__caret_wake(ui);
 
     /* clear per frame input */
     for (int i = 0; i < 3; i++) { ui->mpressed[i] = false; ui->mreleased[i] = false; }
@@ -1240,6 +1241,9 @@ void cui_end_frame(cui_ctx *ui) {
 
 const cui_draw_data *cui_get_draw_data(cui_ctx *ui) { return &ui->draw_data; }
 
+/* the caret stands still, shown, while another window has the keyboard: no frames for its blink */
+double cui__caret_phase(const cui_ctx *ui) { return ui->window_focused ? ui->time - ui->caret_time : 0; }
+void cui__caret_wake(cui_ctx *ui) { if (ui->window_focused) cui__wake_in(ui, 0.53f - (float)fmod(ui->time - ui->caret_time, 0.53)); }
 void cui__wakeup_after(cui_ctx *ui, float seconds) { cui__wake_in(ui, seconds); }
 void cui_request_wakeup(cui_ctx *ui, float seconds) { if (ui) cui__wake_in(ui, seconds); }
 

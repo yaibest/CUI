@@ -472,6 +472,8 @@ typedef struct cui_modal_layer {
 cui_interact cui__interact(cui_ctx *ui, cui_id id, int flags);
 void cui__mark_interactive(cui_ctx *ui, int node, int flags);
 void cui__set_cursor(cui_ctx *ui, cui_cursor c);
+double cui__caret_phase(const cui_ctx *ui);   /* seconds since the caret last moved, 0 (shown, still) while the window has no focus */
+void cui__caret_wake(cui_ctx *ui);           /* a frame when the caret blinks next; none while the window has no focus */
 void cui__wakeup_after(cui_ctx *ui, float seconds);
 bool cui__is_layer_open(cui_ctx *ui, cui_id layer);
 

@@ -1841,6 +1841,8 @@ typedef struct cui_file_browser_opts {
     cui_file_list_fn list;     /* function that lists a folder; set it to browse something other than the local disk */
     void *list_user;           /* passed to `list` as its first argument; `list` defaults to cui_fs_list, the local disk */
     int max_entries;           /* default 20,000 */
+    unsigned version;          /* the folder's as the lister has it: changed, `list` is asked again for the same folder; the
+                                * entry selected and the scroll position stay (also on a reload) */
     bool names_only;           /* only the Name column (a lister that gives no dates or sizes) */
     bool no_size;              /* no Size column (folders only, a lister that gives no sizes) */
     /* builds the list's placeholder while a lister answers CUI_FILE_LIST_PENDING, in place of the rows (default:

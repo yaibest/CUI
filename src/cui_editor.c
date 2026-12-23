@@ -1163,7 +1163,7 @@ static void cui__edf_build_lines(cui__edf *f, const cui__lang *L, bool json, boo
     p->sx = st->sx; p->max_sx = f->max_sx;
     p->vc0 = (int)floorf(st->sx / cw) - 1;
     p->vc1 = (int)ceilf((st->sx + f->code_w + CUI__ED_GAP) / cw) + 1;
-    p->caret_phase = ui->time - ui->caret_time;
+    p->caret_phase = cui__caret_phase(ui);
     p->br_line[0] = p->br_line[1] = -1;
     if (e->cursor == e->anchor && p->show_line) {
         int ba, bb;
@@ -1312,7 +1312,7 @@ static cui_code_editor_result cui__code_editor_ex_body(cui_ctx *ui, const char *
     if (st->mode) cui__edf_build_bar(&f);
     cui__edf_follow_caret(&f);
     cui__edf_build_lines(&f, &L, json, dark);
-    if (f.focused) cui__wakeup_after(ui, 0.53f);
+    if (f.focused) cui__caret_wake(ui);
     if (f.focused && ui->platform.set_text_input_rect) {
         cui_rect cr = { f.gx + CUI__ED_GAP - st->sx + (float)f.caret_col * f.cw, f.br.y + CUI__ED_INSET + (float)((double)f.caret_line * f.lh - st->sy), 1, f.lh };
         cui_set_text_input_rect(ui, cr);
