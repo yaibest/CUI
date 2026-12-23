@@ -144,6 +144,7 @@ typedef struct {
     void *inline_image_user;
     bool html;                   /* HTML's blocks and tags (cui_markdown_opts.html) */
     bool tags;                   /* HTML's style tags among words (cui_markdown_opts.inline_html) */
+    bool table_grid;             /* .table_grid */
     bool tasks_fixed;            /* task boxes are drawn, not clicked (.tasks_read_only) */
     cui_md_code_link_fn code_link;
     void *code_link_user;

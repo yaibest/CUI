@@ -841,6 +841,40 @@ static void test_empty_field_caret(void) {
     cui_destroy(ui);
 }
 
+/* the vertical lines met along an empty row of a table of three columns */
+static int table_lines(bool grid, float *height) {
+    cui_ctx *ui = new_ctx();
+    cui_id id = 0;
+    for (int i = 0; i < 3; i++) {
+        cui_begin_frame(ui, 1 / 60.0f);
+        cui_column(ui, .pad = 20, .width = CUI_PX(400)) {
+            cui_markdown(ui, "t", "| a | b | c |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n", .table_grid = grid);
+            id = cui_make_id(ui, "t");
+        }
+        cui_end_frame(ui);
+    }
+    cui_rect r = rect_of(ui, id);
+    *height = r.h;
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    unsigned char *px = malloc((size_t)dd->width_px * (size_t)dd->height_px * 4);
+    cui_sw_render(g_sw, dd, px, dd->width_px, dd->height_px, dd->width_px * 4, CUI_SW_RGBA);
+    int y = (int)((r.y + r.h - 12) * cui_dpi_scale(ui)), n = 0;
+    const unsigned char *row = px + (size_t)y * (size_t)dd->width_px * 4;
+    int from = (int)((r.x + 4) * cui_dpi_scale(ui)), to = (int)((r.x + r.w - 4) * cui_dpi_scale(ui));
+    for (int x = from + 1; x < to; x++) if (memcmp(row + x * 4, row + (x - 1) * 4, 3) && !memcmp(row + (x - 1) * 4, row + from * 4, 3)) n++;
+    free(px);
+    cui_destroy(ui);
+    return n;
+}
+
+static void test_table_grid(void) {
+    printf("table grid: a line between columns, and the same layout\n");
+    float with, without;
+    CHECK(table_lines(false, &without) == 0);
+    CHECK(table_lines(true, &with) == 2);
+    CHECK(with == without);
+}
+
 typedef struct { char buf[512]; char other[32]; int flags; cui_id id, other_id; } area_ctx;
 static void build_area(cui_ctx *ui, void *u) {
     area_ctx *a = u;
@@ -11730,6 +11764,7 @@ int main(void) {
     test_tag_limit_batch();
     test_extras();
     test_toast_deadline();
+    test_table_grid();
     test_reorder();
     test_reorder_shrink();
     test_chrome();

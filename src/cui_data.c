@@ -306,7 +306,7 @@ struct cui_table_build {
     int col;              /* next cell index */
     int row_index;
     bool in_row;
-    bool compact, striped, selectable, passive;
+    bool compact, striped, selectable, passive, grid;
     bool scroll;
     struct cui_table_build *prev;
 };
@@ -330,6 +330,18 @@ static void cui__paint_table_focus(cui_ctx *ui, cui_node *n, void *unused) {
                          CUI_TRANSPARENT, CUI_C(ui, FOCUS_RING), 2);
 }
 
+typedef struct { int n, *cell; } cui__table_grid;   /* the header's cells */
+
+/** The lines between columns, over the rows: they take no room, so the cells stay where they are without them. */
+static void cui__paint_table_grid(cui_ctx *ui, cui_node *n, void *data) {
+    const cui__table_grid *g = data;
+    for (int k = 1; k < g->n; k++) {
+        cui_rect a = ui->nodes[g->cell[k - 1]].rect, b = ui->nodes[g->cell[k]].rect;
+        float x = b.x >= a.x ? b.x : a.x;   /* right to left: the next column is at the left */
+        cui_draw_rect(ui, (cui_rect){ roundf(x * ui->scale) / ui->scale, n->rect.y, 1, n->rect.h }, CUI_CORNERS(0), CUI_C(ui, BORDER));
+    }
+}
+
 /** Begin a table with keyboard focus indicators for its sortable headers. */
 bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column *cols, int ncols, const cui_table_opts *o) {
     cui_table_opts d;
@@ -338,7 +350,7 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
     cui_id id = cui_make_id(ui, id_str);
     struct cui_table_build *t = cui__frame_alloc(ui, sizeof *t);
     t->id = id; t->cols = cols; t->ncols = ncols;
-    t->compact = o->compact; t->striped = o->striped; t->selectable = o->selectable; t->passive = o->passive && !o->selectable;
+    t->compact = o->compact; t->striped = o->striped; t->selectable = o->selectable; t->passive = o->passive && !o->selectable; t->grid = o->grid;
     t->prev = ui->building.table;
     ui->building.table = t;
     cui_push_id(ui, id_str);
@@ -368,6 +380,15 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
     ct->pref_hint = min_w;
     ct->self_align = CUI_ALIGN_STRETCH;
     if (o->height.kind) ct->h = CUI_FILL;
+    cui__table_grid *grid = NULL;
+    if (o->grid) {
+        grid = cui__frame_alloc(ui, sizeof *grid);
+        grid->n = ncols;
+        grid->cell = cui__frame_alloc(ui, sizeof(int) * (size_t)(ncols > 0 ? ncols : 1));
+        ct->paint = cui__paint_table_grid;
+        ct->paint_data = grid;
+        ct->flags |= CUI_NF_PAINT_AFTER;
+    }
     cui__open(ui, content);
     /* header */
     int head = cui__node_new(ui, 0);
@@ -393,6 +414,7 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
             }
         }
         int cell = cui__node_new(ui, hid);
+        if (grid) grid->cell[k] = cell;
         cui_node *cn = &ui->nodes[cell];
         cn->dir = CUI_ROW; cn->align = CUI_ALIGN_CENTER; cn->gap = 4;
         cn->w = c->width.kind ? c->width : CUI_FILL;
@@ -443,7 +465,7 @@ bool cui_table_row(cui_ctx *ui, bool selected) {
     cui__table_close_row(ui, t);
     if (t->row_index > 0) {
         int line = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
-        ui->nodes[line].bg = CUI_C(ui, BORDER_SUBTLE);
+        ui->nodes[line].bg = t->grid ? CUI_C(ui, BORDER) : CUI_C(ui, BORDER_SUBTLE);
     }
     int ri = t->row_index++;
     cui_id rid = cui__hash(&ri, sizeof ri, t->id ^ 0x20Bu);

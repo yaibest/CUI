@@ -1790,6 +1790,7 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     cui_table_opts to;
     memset(&to, 0, sizeof to);
     to.compact = true;
+    to.grid = c->table_grid;
     md_block *block = NULL;
     if (raws) {
         md_line z = L[j - 1];
@@ -2020,7 +2021,7 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
     c.image = o->image; c.image_user = o->image_user;
     c.inline_image = o->inline_image; c.inline_image_user = o->inline_image_user;
     c.html = o->html; c.html_scan = MD_HTML_SCAN;
-    c.tags = o->inline_html; c.tasks_fixed = o->tasks_read_only;
+    c.tags = o->inline_html; c.tasks_fixed = o->tasks_read_only; c.table_grid = o->table_grid;
     c.code_link = o->code_link; c.code_link_user = o->code_link_user;
     md_collect_defs(&c, text, len);
     if (o->definitions) md_collect_defs(&c, o->definitions, o->definitions_length > 0 ? o->definitions_length : (int)strlen(o->definitions));
