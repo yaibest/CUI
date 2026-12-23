@@ -1847,16 +1847,37 @@ typedef struct cui_file_browser_opts {
      * skeleton rows); since: when the wait began (cui_time), first: nothing was shown before it (the first folder) */
     void (*waiting)(cui_ctx *ui, void *user, double since, bool first);
     void *waiting_user;
+    bool multi;                /* many entries selected at once: Cmd (Ctrl) with a click adds or takes one away, Shift with
+                                * a click or the arrows takes a range, Cmd (Ctrl) + A all of them; a click on the empty
+                                * part none. The entries: cui_file_browser_selection */
+    bool drag;                 /* the selected rows can be dragged out of the list (result.dragging, .dropped): what they
+                                * are dropped on, and what follows the pointer meanwhile, is the app's */
+    unsigned generation;       /* another number than last frame's: the folder is read again (the app changed it), what was
+                                * selected still selected by its name */
+    const char *select;        /* with a new generation: the entry of this name selected and scrolled to once it is there */
+    char *rename;              /* not NULL: the selected entry's name is a field over this text (yours, the name to begin
+                                * with), until result.renamed says how it ended */
+    size_t rename_cap;
 } cui_file_browser_opts;
+enum { CUI_FILE_RENAME_NONE = 0, CUI_FILE_RENAME_DONE /* Enter, or a click elsewhere */, CUI_FILE_RENAME_CANCEL /* Esc */ };
 typedef struct cui_file_browser_result {
     const char *picked;        /* a file double-clicked or Entered, as a full path; valid this frame */
     const char *selected;      /* the selected entry as a full path, or NULL; valid this frame */
     bool navigated;            /* the folder in *path changed */
     bool error;                /* the folder could not be read */
     bool pending;              /* the lister has not answered for *path yet (CUI_FILE_LIST_PENDING) */
+    int count;                 /* entries shown (the filter's), and how many of them are selected */
+    int selected_count;
+    bool dragging;             /* .drag: the selected rows are held by the pointer, out of a click's reach */
+    bool dropped;              /* .drag: they were let go this frame, at cui_mouse_pos */
+    int renamed;               /* .rename: CUI_FILE_RENAME_* */
+    bool focused;              /* the list has the keyboard */
 } cui_file_browser_result;
 /* path: the folder shown, yours; the browser writes it as you move around. */
 CUI_API cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id, char *path, size_t path_cap, const cui_file_browser_opts *opts);
+/* What is selected in the browser of this id (same ID stack as the call that built it), in the order shown: each with its
+ * whole path as its name, valid this frame. Returns how many were written. */
+CUI_API int cui_file_browser_selection(cui_ctx *ui, const char *id, cui_file_entry *out, int cap);
 
 typedef struct cui_file_picker_opts {
     int _;

@@ -10582,6 +10582,94 @@ static void test_files(void) {
     cui_destroy(ui);
 }
 
+/* .multi, .drag, .rename, .generation: several entries at once, what an app does with them */
+typedef struct { char path[256]; cui_file_browser_result r; cui_rect lr; unsigned gen; const char *select; char *rename; char buf[64]; int n, drops, ended; char names[8][64]; bool menu; } fbm_ctx;
+static void build_fbm(cui_ctx *ui, void *u) {
+    fbm_ctx *c = u;
+    c->r = cui_file_browser(ui, "fbm", c->path, sizeof c->path, .list = fb_list, .no_places = true, .height = CUI_PX(300), .multi = true, .drag = true,
+                            .generation = c->gen, .select = c->select, .rename = c->rename, .rename_cap = sizeof c->buf);
+    c->lr = cui_last_rect(ui);
+    cui_context_menu(ui, "m") { c->menu = true; cui_menu_item(ui, "Move to trash"); }
+    c->drops += c->r.dropped;
+    if (c->r.renamed) { c->ended = c->r.renamed; c->rename = NULL; }
+    cui_file_entry e[8];
+    c->n = cui_file_browser_selection(ui, "fbm", e, 8);
+    for (int i = 0; i < c->n; i++) snprintf(c->names[i], sizeof c->names[i], "%s", e[i].name);
+}
+static void fbm_click(cui_ctx *ui, fbm_ctx *c, int row, int mods) {
+    run(ui, build_fbm, c, 30);   /* (not a double click) */
+    cui_input_key(ui, CUI_KEY_NONE, false, mods);
+    click_at(ui, build_fbm, c, c->lr.x + 40, c->lr.y + 31 + 15 + 30 * (float)row);
+    cui_input_key(ui, CUI_KEY_NONE, false, 0);
+}
+static void test_files_multi(void) {
+    cui_ctx *ui = new_ctx();
+    fbm_ctx c = { "/w" };
+    run(ui, build_fbm, &c, 3);   /* Alpha, beta, img2, img10, notes, zeta */
+    CHECK(c.r.count == 6 && c.n == 0);
+    fbm_click(ui, &c, 1, 0);
+    CHECK(c.n == 1 && c.r.selected_count == 1 && !strcmp(c.names[0], "/w/beta"));
+    fbm_click(ui, &c, 3, CUI_MOD_SHIFT);
+    CHECK(c.n == 3 && !strcmp(c.names[2], "/w/img10.png"));
+    fbm_click(ui, &c, 2, CUI_MOD_PRIMARY);
+    CHECK(c.n == 2 && !strcmp(c.names[0], "/w/beta") && !strcmp(c.names[1], "/w/img10.png"));
+    /* read again: the same two; asked for by name: that one alone */
+    c.gen++;
+    run(ui, build_fbm, &c, 2);
+    CHECK(c.n == 2 && !strcmp(c.names[1], "/w/img10.png"));
+    c.gen++; c.select = "notes.md";
+    run(ui, build_fbm, &c, 2);
+    c.select = NULL;
+    CHECK(c.n == 1 && !strncmp(c.names[0], "/w/notes", 8));
+    /* a range from the keyboard, all of them, none */
+    fbm_click(ui, &c, 0, 0);
+    key(ui, build_fbm, &c, CUI_KEY_DOWN, CUI_MOD_SHIFT); key(ui, build_fbm, &c, CUI_KEY_DOWN, CUI_MOD_SHIFT);
+    CHECK(c.n == 3);
+    key(ui, build_fbm, &c, CUI_KEY_A, CUI_MOD_PRIMARY);
+    CHECK(c.n == 6);
+    click_at(ui, build_fbm, &c, c.lr.x + 40, c.lr.y + c.lr.h - 12);
+    CHECK(c.n == 0);
+    /* dragging: from a selected row all of them go, and stay selected; a click on one of them leaves it alone */
+    fbm_click(ui, &c, 1, 0); fbm_click(ui, &c, 2, CUI_MOD_SHIFT);
+    run(ui, build_fbm, &c, 30);
+    float y = c.lr.y + 31 + 45;
+    cui_input_mouse_move(ui, c.lr.x + 40, y); run(ui, build_fbm, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_fbm, &c, 1);
+    CHECK(!c.r.dragging);
+    cui_input_mouse_move(ui, c.lr.x + 400, y + 300); run(ui, build_fbm, &c, 2);
+    CHECK(c.r.dragging && c.n == 2 && !c.drops);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_fbm, &c, 1);
+    CHECK(c.drops == 1);
+    run(ui, build_fbm, &c, 2);
+    CHECK(c.drops == 1 && !c.r.dragging && c.n == 2);
+    fbm_click(ui, &c, 1, 0);
+    CHECK(c.n == 1);
+    /* a right click selects what is under it, and the menu after the browser opens */
+    run(ui, build_fbm, &c, 30);
+    cui_input_mouse_move(ui, c.lr.x + 40, c.lr.y + 31 + 15 + 30 * 4); run(ui, build_fbm, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, true); run(ui, build_fbm, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, false); run(ui, build_fbm, &c, 2);
+    CHECK(c.menu && c.n == 1 && !strncmp(c.names[0], "/w/notes", 8));
+    key(ui, build_fbm, &c, CUI_KEY_ESCAPE, 0);
+    run(ui, build_fbm, &c, 30);
+    /* renaming: Esc gives up, Enter takes the text, a press on another row too without selecting it */
+    snprintf(c.buf, sizeof c.buf, "notes.md"); c.rename = c.buf;
+    run(ui, build_fbm, &c, 3);
+    cui_input_text(ui, "todo"); run(ui, build_fbm, &c, 1);
+    CHECK(!strcmp(c.buf, "todo.md") && !c.ended);
+    key(ui, build_fbm, &c, CUI_KEY_ESCAPE, 0);
+    CHECK(c.ended == CUI_FILE_RENAME_CANCEL && !c.rename);
+    run(ui, build_fbm, &c, 1); c.ended = 0; c.rename = c.buf;
+    run(ui, build_fbm, &c, 3);
+    key(ui, build_fbm, &c, CUI_KEY_ENTER, 0);
+    CHECK(c.ended == CUI_FILE_RENAME_DONE);
+    run(ui, build_fbm, &c, 1); c.ended = 0; c.rename = c.buf;
+    run(ui, build_fbm, &c, 3);
+    fbm_click(ui, &c, 0, 0);
+    CHECK(c.ended == CUI_FILE_RENAME_DONE && c.n == 1 && !strncmp(c.names[0], "/w/notes", 8));
+    cui_destroy(ui);
+}
+
 /* a lister that answers later (CUI_FILE_LIST_PENDING): asked again each frame, the folder shown
  * before held meanwhile and not picked from, the waiting hook, `hidden` changed reads again */
 typedef struct { bool ready; int calls, waits; bool first_wait; bool hidden; char path[256]; cui_file_browser_result r; cui_rect lr; } fbp_ctx;
@@ -11348,6 +11436,7 @@ int main(void) {
     test_photo();
     test_wheel_in_moved_node();
     test_files();
+    test_files_multi();
     test_files_pending();
     test_files_place_list();
     test_fs_list_full_names();

@@ -228,7 +228,18 @@ typedef struct {
     uint32_t order_key;
     int sort; bool desc;            /* 0 name, 1 date, 2 size */
     char query[128];
-    int sel;                        /* index into ent, -1 */
+    int sel;                        /* index into ent, -1: the one the keys move from */
+    unsigned char *mark;            /* .multi: every selected entry, by its index; ent's size */
+    int anchor;                     /* .multi: where a range with Shift begins, -1 */
+    unsigned generation;
+    uint64_t *keep; int keep_n;     /* what was selected, by its name's hash, while the folder is read again; sorted */
+    uint64_t keep_sel;
+    char want[256];                 /* opts.select, until the folder is read */
+    int press; cui_vec2 press_at;   /* .drag: the row pressed, -1 */
+    bool drag, held;                /* .drag: under way; a press on a selected row, which selects only when let go */
+    bool rename_on, rename_had;     /* .rename: shown, and its field had the keyboard */
+    char folder[CUI__FB_PATH];      /* the folder of the last frame, for cui_file_browser_selection */
+    bool multi;
     char hist[CUI__FB_HIST][CUI__FB_PATH]; int hn, hpos;
     char typed[32]; int typed_n; double typed_at;
     bool error, init, reload, scroll_to_sel;
@@ -242,13 +253,71 @@ typedef struct {
 static void cui__fb_dtor(cui_ctx *ui, void *data) {
     cui__fb_state *s = data;
     cui__free(ui, s->ent); cui__free(ui, s->names); cui__free(ui, s->order);
-    cui__free(ui, s->places);
-    s->ent = NULL; s->names = NULL; s->order = NULL;
+    cui__free(ui, s->places); cui__free(ui, s->mark); cui__free(ui, s->keep);
+    s->ent = NULL; s->names = NULL; s->order = NULL; s->mark = NULL; s->keep = NULL;
+}
+
+/* a name for the selection kept over a reading of the folder */
+static uint64_t cui__fb_name_key(const char *name) { return (uint64_t)cui__hash_str(name, 0x0F13u) << 32 | cui__hash_str(name, 0x0F14u); }
+static int cui__fb_key_cmp(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* the same folder read again: what is selected remembered by name */
+static void cui__fb_keep(cui_ctx *ui, cui__fb_state *s) {
+    cui__free(ui, s->keep);
+    s->keep = NULL; s->keep_n = 0; s->keep_sel = 0;
+    if (s->sel >= 0 && s->sel < s->n) s->keep_sel = cui__fb_name_key(s->ent[s->sel].name);
+    int n = 0;
+    for (int i = 0; s->mark && i < s->n; i++) n += s->mark[i];
+    if (!n || !(s->keep = cui__alloc(ui, sizeof *s->keep * (size_t)n))) return;
+    for (int i = 0; i < s->n; i++) if (s->mark[i]) s->keep[s->keep_n++] = cui__fb_name_key(s->ent[i].name);
+    qsort(s->keep, (size_t)s->keep_n, sizeof *s->keep, cui__fb_key_cmp);
+}
+
+/* the folder read: what was kept (or asked for by name) selected again */
+static void cui__fb_restore(cui_ctx *ui, cui__fb_state *s) {
+    for (int i = 0; i < s->n && (s->keep_n || s->keep_sel || s->want[0]); i++) {
+        if (s->want[0]) {
+            if (strcmp(s->want, s->ent[i].name)) continue;
+            s->sel = s->anchor = i;
+            if (s->mark) s->mark[i] = 1;
+            s->scroll_to_sel = true;
+            break;
+        }
+        uint64_t k = cui__fb_name_key(s->ent[i].name);
+        if (k == s->keep_sel) s->sel = i;
+        if (s->mark && s->keep_n && bsearch(&k, s->keep, (size_t)s->keep_n, sizeof k, cui__fb_key_cmp)) s->mark[i] = 1;
+    }
+    cui__free(ui, s->keep);
+    s->keep = NULL; s->keep_n = 0; s->keep_sel = 0; s->want[0] = 0;
+}
+
+/* one entry selected; add: beside the others; range: with all between it and the anchor */
+static void cui__fb_select(cui__fb_state *s, int i, bool toggle, bool range) {
+    if (!s->multi || !s->mark) { s->sel = i; return; }
+    int a = -1, b = -1;
+    if (range && s->anchor >= 0) for (int k = 0; k < s->norder; k++) { if (s->order[k] == s->anchor) a = k; if (s->order[k] == i) b = k; }
+    if (a >= 0 && b >= 0) {
+        memset(s->mark, 0, (size_t)s->cap);
+        for (int k = CUI_MIN(a, b); k <= CUI_MAX(a, b); k++) s->mark[s->order[k]] = 1;
+        s->sel = i;
+        return;
+    }
+    if (toggle) s->mark[i] = !s->mark[i];
+    else { memset(s->mark, 0, (size_t)s->cap); s->mark[i] = 1; }
+    s->sel = s->anchor = i;
 }
 
 static void cui__fb_load(cui_ctx *ui, cui__fb_state *s, const char *path, const cui_file_browser_opts *o) {
     int cap = o->max_entries > 0 ? o->max_entries : 20000;
-    if (s->cap < cap) { cui__free(ui, s->ent); s->ent = cui__alloc(ui, sizeof(cui_file_entry) * (size_t)cap); s->cap = s->ent ? cap : 0; }
+    if (s->cap < cap) {
+        cui__free(ui, s->ent); cui__free(ui, s->mark);
+        s->ent = cui__alloc(ui, sizeof(cui_file_entry) * (size_t)cap); s->mark = NULL;
+        s->cap = s->ent ? cap : 0; s->n = 0;
+    }
+    if (o->multi && !s->mark && s->cap) { s->mark = cui__alloc(ui, (size_t)s->cap); if (s->mark) memset(s->mark, 0, (size_t)s->cap); }
     size_t ncap = (size_t)cap * 40;
     if (s->ncap < ncap) { cui__free(ui, s->names); s->names = cui__alloc(ui, ncap); s->ncap = s->names ? ncap : 0; }
     cui_file_list_fn fn = o->list ? o->list : cui_fs_list;
@@ -265,7 +334,9 @@ static void cui__fb_load(cui_ctx *ui, cui__fb_state *s, const char *path, const 
     s->n = n < 0 ? 0 : n;
     snprintf(s->loaded, sizeof s->loaded, "%s", path);
     s->order_key = 0;   /* sort again */
-    s->sel = -1;
+    s->sel = s->anchor = s->press = -1;
+    if (s->mark) memset(s->mark, 0, (size_t)s->cap);
+    cui__fb_restore(ui, s);
 }
 
 static cui__fb_state *cui__fb_sorting;   /* qsort has no user pointer; sorting is not reentrant */
@@ -467,6 +538,9 @@ typedef struct {
     bool go_back, go_fwd, go_up, reload;
     const char *go_to;
     int picked;                        /* an entry opened by Enter or a double click */
+    cui_id menu_id;                    /* the row right-clicked: a context menu after the browser is for it */
+    int renamed;
+    bool dropped;
     cui_path_bar_result pb;
     int nseg, root_len; size_t plen;   /* the path bar's segments */
 } cui__fb_frame;
@@ -655,6 +729,8 @@ static void cui__fb_keys(cui__fb_frame *f) {
     cui__fb_state *s = f->s;
     int pos = -1;
     for (int k = 0; k < s->norder; k++) if (s->order[k] == s->sel) { pos = k; break; }
+    if (s->multi && f->lr.focused && s->mark && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_A))
+        for (int k = 0; k < s->norder; k++) s->mark[s->order[k]] = 1;
     if (f->lr.focused && s->norder > 0) {
         int np = pos, page = (int)CUI_MAX(1.0f, (f->pr.h - 80) / CUI__FB_ROW);
         if (cui_key_pressed(ui, CUI_KEY_DOWN)) np = pos < 0 ? 0 : pos + 1;
@@ -664,7 +740,7 @@ static void cui__fb_keys(cui__fb_frame *f) {
         if (cui_key_pressed(ui, CUI_KEY_HOME)) np = 0;
         if (cui_key_pressed(ui, CUI_KEY_END)) np = s->norder - 1;
         if (cui_key_pressed(ui, CUI_KEY_ENTER) && pos >= 0) f->picked = s->sel;
-        if (ui->text_in_len > 0 && !(ui->mods & (CUI_MOD_CTRL | CUI_MOD_ALT))) {
+        if (ui->text_in_len > 0 && !(ui->mods & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER))) {
             if (ui->time - s->typed_at > 1.0) s->typed_n = 0;
             for (int k = 0; k < ui->text_in_len && s->typed_n < 31; k++) s->typed[s->typed_n++] = ui->text_in[k];
             s->typed[s->typed_n] = 0;
@@ -672,10 +748,10 @@ static void cui__fb_keys(cui__fb_frame *f) {
             int k = cui__fb_type_ahead(s, pos);
             if (k >= 0) np = k;
         }
-        if (np != pos) { np = CUI_CLAMP(np, 0, s->norder - 1); s->sel = s->order[np]; pos = np; s->scroll_to_sel = true; }
+        if (np != pos) { np = CUI_CLAMP(np, 0, s->norder - 1); cui__fb_select(s, s->order[np], false, (ui->mods & CUI_MOD_SHIFT) != 0); pos = np; s->scroll_to_sel = true; }
     }
     if (f->lr.focused || ui->focus == 0) {
-        if (cui_key_pressed(ui, CUI_KEY_BACKSPACE) && f->lr.focused) f->go_up = true;
+        if (cui_key_pressed(ui, CUI_KEY_BACKSPACE) && f->lr.focused && !(ui->mods & (CUI_MOD_CTRL | CUI_MOD_SUPER))) f->go_up = true;
         if (cui_key_pressed(ui, CUI_KEY_LEFT) && (ui->mods & CUI_MOD_ALT)) f->go_back = true;
         if (cui_key_pressed(ui, CUI_KEY_RIGHT) && (ui->mods & CUI_MOD_ALT)) f->go_fwd = true;
         if (cui_key_pressed(ui, CUI_KEY_F5)) f->reload = true;
@@ -690,11 +766,75 @@ static void cui__fb_keys(cui__fb_frame *f) {
     }
 }
 
+/* a row's presses with .multi or .drag: selecting, the range, the drag that begins on a selected row */
+static void cui__fb_row_press(cui__fb_frame *f, int i, const cui_interact *rr) {
+    cui_ctx *ui = f->ui;
+    cui__fb_state *s = f->s;
+    bool shift = (ui->mods & CUI_MOD_SHIFT) != 0, primary = (ui->mods & CUI_MOD_PRIMARY) != 0;
+    bool in = s->multi && s->mark ? s->mark[i] : i == s->sel;
+    if (f->o->rename) {   /* (a press elsewhere ends the renaming, and that is all it does) */
+        if ((rr->pressed && ui->mpressed[0]) || rr->right_clicked) f->renamed = CUI_FILE_RENAME_DONE;
+        return;
+    }
+    if (rr->pressed && ui->mpressed[0]) {
+        ui->focus = f->lid;
+        s->press = i; s->press_at.x = ui->mx; s->press_at.y = ui->my;
+        s->held = in && !shift && !primary;   /* (one of several: only it once let go, unless they are dragged) */
+        if (!s->held) cui__fb_select(s, i, primary, shift);
+    } else if (rr->clicked && s->held && !s->drag) { cui__fb_select(s, i, false, false); s->held = false; }
+    if (rr->right_clicked) {
+        ui->focus = f->lid;
+        if (!in) cui__fb_select(s, i, false, false);
+        f->menu_id = cui__hash(&i, sizeof i, f->id ^ 0x20E5u);
+    }
+}
+
+/* the drag's steps, wherever the pointer is */
+static void cui__fb_drag(cui__fb_frame *f) {
+    cui_ctx *ui = f->ui;
+    cui__fb_state *s = f->s;
+    if (f->o->drag && s->press >= 0 && ui->mdown[0] && !s->drag) {
+        float dx = ui->mx - s->press_at.x, dy = ui->my - s->press_at.y;
+        s->drag = dx * dx + dy * dy > 36;
+    }
+    if (!ui->mdown[0]) {
+        if (s->drag && ui->mreleased[0]) f->dropped = true;
+        s->drag = s->held = false;
+        s->press = -1;
+    }
+}
+
+/* the selected row's name as a field */
+static void cui__fb_rename_field(cui__fb_frame *f) {
+    cui_ctx *ui = f->ui;
+    cui__fb_state *s = f->s;
+    cui_input_opts io;
+    memset(&io, 0, sizeof io);
+    io.size = CUI_SIZE_SM; io.width = CUI_FILL; io.autofocus = true;
+    if (f->renamed) return;
+    bool esc = s->rename_had && cui_key_pressed(ui, CUI_KEY_ESCAPE);   /* (the field itself lets go of the keyboard on Esc) */
+    int r = cui_input_ex(ui, "rename", f->o->rename, f->o->rename_cap, &io);
+    cui_id fid = ui->last_id;
+    bool has = ui->focus == fid;
+    if (!s->rename_on) {   /* it just appeared: the name selected up to its extension, as file managers do */
+        cui_edit_state *e = cui_state(ui, fid, sizeof *e);
+        const char *dot = s->ent[s->sel].dir ? NULL : strrchr(f->o->rename, '.');
+        e->anchor = 0;
+        e->cursor = dot && dot > f->o->rename ? (int)(dot - f->o->rename) : (int)strlen(f->o->rename);
+        s->rename_on = true;
+    }
+    if (esc) { f->renamed = CUI_FILE_RENAME_CANCEL; ui->focus = f->lid; }
+    else if (r & CUI_SUBMITTED) { f->renamed = CUI_FILE_RENAME_DONE; ui->focus = f->lid; }
+    else if (s->rename_had && !has) f->renamed = CUI_FILE_RENAME_DONE;
+    s->rename_had = has;
+}
+
 /* the rows in view, or why there are none */
 static void cui__fb_build_rows(cui__fb_frame *f) {
     cui_ctx *ui = f->ui;
     cui__fb_state *s = f->s;
-    if (s->pending && (!s->loaded[0] || f->ui->time - s->pending_since >= 0.15)) {   /* a quick answer shows no flash */
+    /* (a quick answer shows no flash; the same folder read again keeps its rows however long that takes) */
+    if (s->pending && (!s->loaded[0] || (f->ui->time - s->pending_since >= 0.15 && strcmp(s->loaded, f->path)))) {
         bool first = !s->loaded[0];
         if (f->o->waiting) { f->o->waiting(ui, f->o->waiting_user, s->pending_since, first); return; }
         int col = cui__node_new(ui, 0);
@@ -728,9 +868,12 @@ static void cui__fb_build_rows(cui__fb_frame *f) {
         const cui_file_entry *e = &s->ent[i];
         cui_id rid = cui__hash(&i, sizeof i, f->id ^ 0x20E5u);
         cui_interact rr = cui__interact(ui, rid, CUI_IF_KEEP_FOCUS);
-        if (rr.clicked || (rr.pressed && ui->mpressed[0])) { s->sel = i; ui->focus = f->lid; }
-        if (rr.clicked && ui->click_count >= 2) f->picked = i;
-        bool sel = i == s->sel;
+        bool field = f->o->rename && i == s->sel;
+        if (field) {}
+        else if (s->multi || f->o->drag) cui__fb_row_press(f, i, &rr);
+        else if (rr.clicked || (rr.pressed && ui->mpressed[0])) { s->sel = i; ui->focus = f->lid; }
+        if (rr.clicked && ui->click_count >= 2 && !field && !(ui->mods & (CUI_MOD_SHIFT | CUI_MOD_PRIMARY))) f->picked = i;
+        bool sel = s->multi && s->mark ? s->mark[i] : i == s->sel;
         int row = cui__node_new(ui, rid);
         cui_node *rn = &ui->nodes[row];
         rn->dir = CUI_ROW; rn->gap = 12; rn->align = CUI_ALIGN_CENTER; rn->w = CUI_FILL; rn->h = CUI_PX(CUI__FB_ROW);
@@ -742,8 +885,11 @@ static void cui__fb_build_rows(cui__fb_frame *f) {
         ui->nodes[nm].dir = CUI_ROW; ui->nodes[nm].gap = 8; ui->nodes[nm].align = CUI_ALIGN_CENTER; ui->nodes[nm].w = CUI_FILL;
         cui__open(ui, nm);
         cui__icon_node(ui, cui__file_icon(e), 15, e->dir ? CUI_C(ui, FOREGROUND) : CUI_C(ui, TEXT_SECONDARY));
-        int t = cui__text_node(ui, e->name, -1, CUI_FONT_BODY, f->fs, CUI_C(ui, FOREGROUND), false);
-        ui->nodes[t].w = CUI_FILL; ui->nodes[t].line_height = 1.3f;
+        if (field) cui__fb_rename_field(f);
+        else {
+            int t = cui__text_node(ui, e->name, -1, CUI_FONT_BODY, f->fs, CUI_C(ui, FOREGROUND), false);
+            ui->nodes[t].w = CUI_FILL; ui->nodes[t].line_height = 1.3f;
+        }
         cui__close(ui);
         if (!f->narrow && !f->o->names_only) {
             int dt = cui__text_node(ui, cui__file_date(ui, e->modified, now), -1, CUI_FONT_BODY, f->fx, CUI_C(ui, TEXT_SECONDARY), false);
@@ -797,10 +943,18 @@ cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, cha
     cui__fb_state *s = f.s = cui_state(ui, f.id, sizeof *s);
     cui__state_set_dtor(ui, f.id, cui__fb_dtor);
     if (!*path) snprintf(path, path_cap, ".");
-    if (!s->init) { s->sel = -1; s->init = true; }
+    if (!s->init) { s->sel = s->anchor = s->press = -1; s->generation = o->generation; s->init = true; }
+    s->multi = o->multi;
+    if (s->generation != o->generation) {   /* the app changed the folder: read again */
+        s->generation = o->generation;
+        snprintf(s->want, sizeof s->want, "%s", o->select ? o->select : "");
+        s->reload = true;
+    }
     char before[CUI__FB_PATH];
     snprintf(before, sizeof before, "%s", path);
     if (s->reload) s->places_init = false;
+    if (s->reload && !s->pending && !strcmp(s->loaded, path)) cui__fb_keep(ui, s);
+    else if (strcmp(s->loaded, path)) { cui__free(ui, s->keep); s->keep = NULL; s->keep_n = 0; s->keep_sel = 0; }
     if (s->reload || s->pending || strcmp(s->loaded, path) != 0 || (s->loaded[0] && s->hidden_loaded != o->hidden)) {
         cui__fb_load(ui, s, path, o);   /* (and every frame while the lister has not answered) */
         s->reload = false;
@@ -837,8 +991,11 @@ cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, cha
     cui__open(ui, list);
     f.fs = cui__fs(ui, ui->theme.text_sm); f.fx = cui__fs(ui, ui->theme.text_xs);
     cui__fb_build_header(&f);
-    cui__fb_keys(&f);
+    if (!o->rename) { cui__fb_keys(&f); s->rename_on = s->rename_had = false; }
+    if (o->rename && f.lr.pressed && ui->mpressed[0]) f.renamed = CUI_FILE_RENAME_DONE;
+    else if (o->multi && f.lr.pressed && ui->mpressed[0]) { s->sel = s->anchor = -1; if (s->mark) memset(s->mark, 0, (size_t)s->cap); }
     cui__fb_build_rows(&f);
+    cui__fb_drag(&f);
     cui__close(ui);   /* list */
     cui__close(ui);   /* body */
     cui__close(ui);   /* column */
@@ -854,8 +1011,30 @@ cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, cha
     }
     res.error = s->error && !s->pending;
     res.pending = s->pending;
-    ui->last_id = f.lid;
+    res.count = s->norder;
+    for (int k = 0; o->multi && s->mark && !res.navigated && k < s->norder; k++) res.selected_count += s->mark[s->order[k]];
+    if (!o->multi) res.selected_count = res.selected != NULL;
+    res.dragging = s->drag; res.dropped = f.dropped; res.renamed = f.renamed; res.focused = f.lr.focused;
+    snprintf(s->folder, sizeof s->folder, "%s", path);
+    ui->last_id = f.menu_id ? f.menu_id : f.lid;
     return res;
+}
+
+int cui_file_browser_selection(cui_ctx *ui, const char *id, cui_file_entry *out, int cap) {
+    cui__fb_state *s = cui_state(ui, cui_make_id(ui, id ? id : "files"), sizeof *s);
+    int n = 0;
+    if (!s->init || s->pending || strcmp(s->folder, s->loaded)) return 0;
+    for (int k = 0; k < s->norder && n < cap; k++) {
+        int i = s->order[k];
+        if (s->multi && s->mark ? !s->mark[i] : i != s->sel) continue;
+        size_t len = strlen(s->folder) + strlen(s->ent[i].name) + 2;
+        char *full = cui__frame_alloc(ui, len);
+        if (!full) break;
+        cui__path_join(full, len, s->folder, s->ent[i].name);
+        out[n] = s->ent[i];
+        out[n++].name = full;
+    }
+    return n;
 }
 
 /* ------------------------------------------------------------------------ */

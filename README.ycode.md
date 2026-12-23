@@ -12,6 +12,7 @@ To take a newer upstream: rebase this branch on it (the commits below are ycode'
 | Change | Why ycode needs it |
 |---|---|
 | `cui_scroll_get` | rows built only in view |
+| file browser: `.multi`, `cui_file_browser_selection`, `.drag`, `.rename`, `.generation`, `.select` | YRemote's two-pane file manager (its plan 13, T2) |
 | `cui_paint_rtl` | YKit's painted parts (breadcrumb, segmented control) mirrored right to left |
 | two-month range calendar: the months read once a frame (fix) | the frame its "previous month" arrow was pressed showed one month twice, each day twice under one id (YKit's gallery fuzzer found it) |
 | `cui_input_preedit` (Cocoa, Win32, SDL2, X11) | input method text in place |
