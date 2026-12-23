@@ -24,8 +24,13 @@ typedef struct {
     bool unit, code;       /* one thing: a caret stands only at its ends; a code block's line (tabs, its own paint) */
 } md_piece;
 
+typedef struct { cui_md_block_info i; int edge, cell; } md_placed;   /* a table or code block laid out: its rows' tops and bottoms, its columns' lefts and rights (rows * 2 + cols * 2 from edge), its cells (rows * cols from cell) */
+
 typedef struct {
     md_piece *p; int n, cap;
+    md_placed *b; int bn, bcap;
+    float *edge; int en, ecap;
+    int *cell; int cn, ccap;
     char *text; int tn, tcap;
     int comp_at, comp_len;   /* the composition among the offsets kept (md_piece's count it in) */
     float dx, dy;            /* screen minus layout coordinates */
@@ -124,6 +129,16 @@ int cui__md_part(md_ctx *c, int b, int e, int copy, bool weak) {
 }
 void cui__md_part_end(md_ctx *c, int part) { c->ed.part[part].node1 = c->ui->node_count; }
 
+md_block *cui__md_block_begin(md_ctx *c, cui_md_block_kind kind, int b, int e) {
+    md_edit_ctx *d = &c->ed;
+    d->block = md_grow(c->ui, d->block, d->nblock, &d->block_cap, sizeof *d->block);
+    md_block *k = &d->block[d->nblock++];
+    memset(k, 0, sizeof *k);
+    k->kind = kind; k->b = b; k->e = e;
+    k->node0 = k->node1 = c->ui->node_count;
+    return k;
+}
+
 /* a line with nothing on it but, maybe, spaces: a row of its height for the caret */
 void cui__md_empty_line(md_ctx *c, md_line L, float lh) {
     cui_ctx *ui = c->ui;
@@ -160,6 +175,9 @@ void cui__md_raw_line(md_ctx *c, md_line L, float W) {
 static void md_edit_free(cui_ctx *ui, void *p) {
     md_edit_state *st = p;
     cui__free(ui, st->p);
+    cui__free(ui, st->b);
+    cui__free(ui, st->edge);
+    cui__free(ui, st->cell);
     cui__free(ui, st->text);
 }
 
@@ -257,6 +275,30 @@ static void md_collect_tail(md_ctx *c, md_edit_state *st, int caret) {
     add.r.w = md_edit_width(c->ui, was.font, was.size, was.code, c->src + from, caret - from);
     memmove(&st->p[best + 2], &st->p[best + 1], sizeof *st->p * (size_t)(st->n - best - 2));
     st->p[best + 1] = add;
+}
+
+static void md_blocks_collect(cui_ctx *ui, md_edit_state *st, const md_edit_ctx *d) {
+    st->bn = st->en = st->cn = 0;
+    for (int k = 0; k < d->nblock; k++) {
+        const md_block *s = &d->block[k];
+        if (s->node1 <= s->node0) continue;
+        CUI__GROW(ui, st->b, st->bn, st->bcap, 1);
+        md_placed *q = &st->b[st->bn++];
+        memset(q, 0, sizeof *q);
+        q->i.kind = s->kind; q->i.from = s->b; q->i.to = s->e;
+        q->i.r = md_nodes_box(ui, s->node0, s->node1);
+        q->i.shown_open = s->open;
+        q->i.rows = s->rows; q->i.cols = s->cols;
+        q->edge = st->en; q->cell = st->cn;
+        int edges = (s->rows + s->cols) * 2, cells = s->rows * s->cols;
+        if (!cells) continue;
+        CUI__GROW(ui, st->edge, st->en, st->ecap, edges);
+        CUI__GROW(ui, st->cell, st->cn, st->ccap, cells);
+        for (int r = 0; r < s->rows; r++) { cui_rect n = ui->nodes[s->row[r]].rect; st->edge[st->en++] = n.y; st->edge[st->en++] = n.y + n.h; }
+        for (int c = 0; c < s->cols; c++) { cui_rect n = ui->nodes[s->col[c]].rect; st->edge[st->en++] = n.x; st->edge[st->en++] = n.x + n.w; }
+        memcpy(st->cell + st->cn, s->cell, sizeof(int) * (size_t)cells);
+        st->cn += cells;
+    }
 }
 
 static void md_edit_collect(cui_ctx *ui, md_edit_state *st, const md_edit_paint *ep, int root) {
@@ -475,6 +517,44 @@ int cui_markdown_stop(cui_ctx *ui, const char *id, int offset, int dir) {
     return -1;
 }
 
+static int md_nearest_span(const float *e, int n, float v) {   /* the one of n [from, to] pairs v is in, or next to */
+    for (int k = 0; k + 1 < n; k++) if (v < e[k * 2 + 2]) return k;
+    return n - 1;
+}
+
+static int md_row_cell(const int *cell, int cols, int row, int col) {   /* where a cell's words begin; one not written: the last that is */
+    for (int c = col; c >= 0; c--) if (cell[row * cols + c] >= 0) return cell[row * cols + c];
+    return -1;
+}
+
+bool cui_markdown_block_at(cui_ctx *ui, const char *id, cui_vec2 at, float margin, cui_md_block_info *out) {
+    md_edit_state *st = md_edit_find(ui, id);
+    if (!st) return false;
+    float x = at.x - st->dx, y = at.y - st->dy;
+    for (int k = 0; k < st->bn; k++) {
+        const md_placed *q = &st->b[k];
+        cui_rect r = q->i.r;
+        if (x < r.x - margin || x > r.x + r.w + margin || y < r.y - margin || y > r.y + r.h + margin) continue;
+        *out = q->i;
+        out->from = md_to_app(st, out->from);
+        out->to = md_to_app(st, out->to);
+        out->r.x += st->dx; out->r.y += st->dy;
+        out->cell = out->last_row = out->last_col = out->from;
+        if (q->i.rows && q->i.cols) {
+            const float *ey = st->edge + q->edge, *ex = ey + q->i.rows * 2;
+            const int *cell = st->cell + q->cell;
+            int row = out->row = md_nearest_span(ey, q->i.rows, y), col = out->col = md_nearest_span(ex, q->i.cols, x), n = q->i.cols;
+            out->row_r = (cui_rect){ out->r.x, ey[row * 2] + st->dy, r.w, ey[row * 2 + 1] - ey[row * 2] };
+            out->col_r = (cui_rect){ ex[col * 2] + st->dx, out->r.y, ex[col * 2 + 1] - ex[col * 2], r.h };
+            out->cell = md_to_app(st, md_row_cell(cell, n, row, col));
+            out->last_row = md_to_app(st, md_row_cell(cell, n, q->i.rows - 1, col));
+            out->last_col = md_to_app(st, md_row_cell(cell, n, row, n - 1));
+        }
+        return true;
+    }
+    return false;
+}
+
 /* ---- painting ---- */
 
 static void md_paint_edit(cui_ctx *ui, cui_node *n, void *data) {
@@ -488,6 +568,7 @@ static void md_paint_edit(cui_ctx *ui, cui_node *n, void *data) {
     st->frame = ui->frame;
     int root = (int)(n - ui->nodes), cover_of = -1, cover = -1;
     md_edit_collect(ui, st, ep, root);
+    md_blocks_collect(ui, st, &ep->c->ed);
     if (ep->e.sel_to <= ep->e.sel_from) return;
     for (int k = 0; k < st->n; k++) {
         const md_piece *q = &st->p[k];

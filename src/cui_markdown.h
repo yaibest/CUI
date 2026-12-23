@@ -67,7 +67,11 @@ typedef struct {
     bool post_line;              /* post is a line of its own (a setext heading's) */
     md_line open, close;         /* the code block being built: its fences' lines, shown (s NULL: none) */
     cui_color mark_c;
+    struct md_block *block; int nblock, block_cap;   /* the tables and fenced code, to be asked about (cui_markdown_block_at) */
 } md_edit_ctx;
+/* one of them while it is built: its nodes [node0, node1), its bytes; a table's rows and header cells as nodes, and where
+ * each cell's words begin (rows * cols; -1 a cell not written) */
+typedef struct md_block { cui_md_block_kind kind; int node0, node1, b, e; bool open; int rows, cols, *row, *col, *cell; } md_block;
 
 enum { TK_TXT, TK_DELIM, TK_CODE, TK_BR, TK_LOPEN, TK_LCLOSE, TK_AUTO, TK_TAG, TK_IMG };   /* TK_TAG, TK_IMG: HTML's */
 typedef struct {
@@ -197,6 +201,7 @@ bool cui__md_on(const md_ctx *c, int b, int e);
 bool cui__md_on_line(const md_ctx *c, md_line L);
 int cui__md_part(md_ctx *c, int b, int e, int copy, bool weak);
 void cui__md_part_end(md_ctx *c, int part);
+md_block *cui__md_block_begin(md_ctx *c, cui_md_block_kind kind, int b, int e);   /* the nodes from here to node1 (set when it is built; the pointer holds until the next one begins) */
 void cui__md_empty_line(md_ctx *c, md_line L, float lh);
 void cui__md_raw_line(md_ctx *c, md_line L, float W);
 

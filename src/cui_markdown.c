@@ -1235,17 +1235,19 @@ float cui__md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang) 
     md_line fence[2] = { c->ed.open, c->ed.close };
     bool open = false;   /* the caret is in it: its fences shown in place of its title */
     c->ed.open.s = c->ed.close.s = NULL;
+    md_block *block = NULL;
     if (from) {
         c->ed.copy[copy].len = o;
         cui__md_copied(c, nf);
         md_line a = fence[0].s ? fence[0] : n ? L[0] : (md_line){ NULL, 0, 0 }, z = fence[1].s ? fence[1] : n ? L[n - 1] : a;
         open = a.s && cui__md_on(c, a.off, z.off + z.len);
+        if (fence[0].s) { block = cui__md_block_begin(c, CUI_MD_CODE, a.off, z.off + z.len); block->open = open; }
         if (open && fence[0].s) cui__md_raw_line(c, fence[0], 1e6f);
         if (!open && fence[0].s && c->code_block) {
             int part = cui__md_part(c, a.off, z.off + z.len, -1, false);
             bool built = c->code_block(ui, c->code_block_user, lg, buf, o, c->code_seq);
             cui__md_part_end(c, part);
-            if (built) { c->code_seq++; return c->fit ? widest + 42 : 0; }
+            if (built) { block->node1 = ui->node_count; c->code_seq++; return c->fit ? widest + 42 : 0; }
             c->ed.npart--;
         }
     } else if (c->code_block && c->code_block(ui, c->code_block_user, lg, buf, o, c->code_seq)) {   /* the app built it */
@@ -1263,6 +1265,7 @@ float cui__md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang) 
     cui_code_block_ex(ui, cui__frame_printf(ui, "code%d", c->code_seq++), buf, &co);
     if (part >= 0) cui__md_part_end(c, part);
     if (open && fence[1].s) cui__md_raw_line(c, fence[1], 1e6f);
+    if (block) block->node1 = ui->node_count;
     return c->fit ? widest + 42 : 0;
 }
 
@@ -1718,10 +1721,10 @@ static void md_cell_emit(md_ctx *c, const md_inline *in, md_line raw, const md_f
     raw.len = 0;
     cui__md_empty_line(c, raw, f->lh);
 }
-typedef struct { const md_line *raw; md_ctx *c; const md_inline *cells; int n; const md_font *f; const uint8_t *align; const float *colw; } md_head;
+typedef struct { const md_line *raw; md_ctx *c; const md_inline *cells; int n; const md_font *f; const uint8_t *align; const float *colw; md_block *block; } md_head;
 static void md_head_cell(cui_ctx *ui, void *user, int k) {
     const md_head *h = user;
-    (void)ui;
+    if (h->block) { h->block->col[k] = cui__current(ui); if (!k) h->block->row[0] = ui->nodes[cui__current(ui)].parent; }
     if (k < h->n) md_cell_emit(h->c, &h->cells[k], h->raw[k], h->f, h->c->fg2, h->align[k], h->colw[k] - 16);
 }
 
@@ -1787,19 +1790,31 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     cui_table_opts to;
     memset(&to, 0, sizeof to);
     to.compact = true;
-    md_head head = { raws ? raws : raw_one, c, cells, rowc[0], &hf, align, colw };
+    md_block *block = NULL;
+    if (raws) {
+        md_line z = L[j - 1];
+        block = cui__md_block_begin(c, CUI_MD_TABLE, L[i].off, z.off + z.len);
+        block->rows = nrows + 1; block->cols = ncols;
+        block->row = cui__frame_alloc(ui, sizeof(int) * (size_t)(nrows + 1 + ncols + (nrows + 1) * ncols));
+        block->col = block->row + nrows + 1;
+        block->cell = block->col + ncols;
+        for (int r = 0; r <= nrows; r++) for (int k = 0; k < ncols; k++) block->cell[r * ncols + k] = k < rowc[r] ? raws[r * MD_MAX_COLS + k].off : -1;
+    }
+    md_head head = { raws ? raws : raw_one, c, cells, rowc[0], &hf, align, colw, block };
     to.header = md_head_cell;
     to.header_user = &head;
     to.passive = true;   /* a press on it selects its text (cui_selectable) */
     cui_table_begin_ex(ui, cui__frame_printf(ui, "table%d", c->table_seq++), cols, ncols, &to);
     for (int r = 1; r <= nrows; r++) {
         cui_table_row(ui, false);
+        if (block) block->row[r] = cui__current(ui);
         for (int k = 0; k < ncols; k++) {
             cui_table_cell(ui);
             if (k < rowc[r]) md_cell_emit(c, &cells[r * ncols + k], raws ? raws[r * MD_MAX_COLS + k] : (md_line){ "", 0, 0 }, &f, b->fg, align[k], colw[k] - 16);
         }
     }
     cui_table_end(ui);
+    if (block) block->node1 = ui->node_count;
     if (nat) *nat = natural;
     return j;
 }

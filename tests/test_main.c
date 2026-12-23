@@ -8737,6 +8737,25 @@ static void test_markdown_edit(void) {
     CHECK_SAME(md_edit_shown(ui, &c, 29), "a bold in b\nHead\n&amp; * c");
     CHECK_SAME(md_edit_shown(ui, &c, 35), "a bold in b\nHead\n& \\* c");
     CHECK_SAME(md_edit_shown(ui, &c, 39), "a bold in b\nHead\n& * `c`");
+    /* the table or the code a point is in (cui_markdown_block_at) */
+    c.text = "words\n\n| a | b |\n| - | - |\n| c d | |\n| x |\n\n```py\nx = 1\n```\n";
+    md_edit_at(ui, &c, 0);
+    cui_md_block_info bi;
+    cui_rect cr;
+    const char *cd = strstr(c.text, "c d"), *fence = strstr(c.text, "```py");
+    CHECK(cui_markdown_caret(ui, "md", (int)(cd - c.text), false, &cr));
+    CHECK(!cui_markdown_block_at(ui, "md", (cui_vec2){ 5, 5 }, 0, &bi));
+    CHECK(cui_markdown_block_at(ui, "md", (cui_vec2){ cr.x, cr.y + 3 }, 0, &bi) && bi.kind == CUI_MD_TABLE && bi.rows == 3 && bi.cols == 2);
+    CHECK(bi.row == 1 && bi.col == 0 && bi.cell == (int)(cd - c.text) && bi.from == (int)(strchr(c.text, '|') - c.text));
+    CHECK(bi.last_row == (int)(strstr(c.text, "x |") - c.text) && bi.last_col > bi.cell && c.text[bi.last_col] == '|' && bi.to == (int)(fence - c.text) - 2);
+    CHECK(bi.row_r.y > bi.r.y && bi.row_r.y + bi.row_r.h < bi.r.y + bi.r.h && bi.col_r.x >= bi.r.x && bi.col_r.w > 40);
+    cui_rect tr = bi.r;
+    CHECK(cui_markdown_block_at(ui, "md", (cui_vec2){ tr.x + tr.w + 9, tr.y + tr.h + 9 }, 10, &bi) && bi.row == 2 && bi.col == 1 && c.text[bi.cell] == 'x');
+    CHECK(cui_markdown_caret(ui, "md", (int)(strstr(c.text, "x = 1") - c.text), false, &cr));
+    CHECK(cui_markdown_block_at(ui, "md", (cui_vec2){ cr.x, cr.y + 3 }, 0, &bi) && bi.kind == CUI_MD_CODE && bi.from == (int)(fence - c.text) && !bi.shown_open);
+    md_edit_at(ui, &c, (int)(strstr(c.text, "x = 1") - c.text));
+    CHECK(cui_markdown_caret(ui, "md", c.e.caret, false, &cr) && cui_markdown_block_at(ui, "md", (cui_vec2){ cr.x, cr.y + 3 }, 0, &bi) && bi.shown_open);
+    CHECK(bi.r.y < cr.y - 10 && bi.to == (int)strlen(c.text) - 1);
     /* a composition is laid out at the caret and moves nothing of the text's offsets */
     c.text = "ab cd";
     md_edit_at(ui, &c, 2);

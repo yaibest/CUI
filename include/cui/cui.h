@@ -2083,6 +2083,22 @@ CUI_API bool cui_markdown_caret(cui_ctx *ui, const char *id, int offset, bool up
 CUI_API bool cui_markdown_row(cui_ctx *ui, const char *id, int offset, bool upstream, bool down, float want_x, cui_md_pos *out);
 CUI_API bool cui_markdown_row_edge(cui_ctx *ui, const char *id, int offset, bool upstream, bool end, cui_md_pos *out);
 CUI_API int cui_markdown_stop(cui_ctx *ui, const char *id, int offset, int dir);
+/* The table or fenced code block of an edited view that a point is in, or within `margin` of (the first such one), for
+ * controls the app puts around it. Screen points, as laid out last: they may reach past the view. In a table, `row` and
+ * `col` are the ones at the point, or the nearest: their rectangles, and where in the text the words of their cell begin,
+ * of the last row's cell in that column (`last_row`) and of the row's last cell (`last_col`). A row written shorter than
+ * the table gives its last cell. `shown_open` is a code block whose fences are shown (`reveal` is in it). */
+typedef enum { CUI_MD_TABLE, CUI_MD_CODE } cui_md_block_kind;
+typedef struct cui_md_block_info {
+    cui_md_block_kind kind;
+    int from, to;              /* its bytes in the text: from its first line's words to its last line's end */
+    cui_rect r;
+    bool shown_open;
+    int row, col, rows, cols;  /* row 0: the header */
+    cui_rect row_r, col_r;     /* each across the whole table */
+    int cell, last_row, last_col;
+} cui_md_block_info;
+CUI_API bool cui_markdown_block_at(cui_ctx *ui, const char *id, cui_vec2 at, float margin, cui_md_block_info *out);
 #ifndef __cplusplus
 #define cui_markdown(ui, id, text, ...) cui_markdown_ex((ui), (id), (text), CUI__OPTS(cui_markdown_opts, __VA_ARGS__))
 #define cui_selectable(ui, id, ...) CUI__SCOPE(cui_selectable_begin((ui), (id), CUI__OPTS(cui_selectable_opts, __VA_ARGS__)), cui_selectable_end(ui))
