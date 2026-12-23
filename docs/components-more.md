@@ -874,6 +874,19 @@ With `.html` set, the HTML a README writes shows as GitHub shows it. A line that
 
 `cui_markdown_blocks(ui, id, out, cap)` tells where the top-level blocks (paragraphs, headings, lists, quotes, code, tables, rules) were laid out: each one's first byte in the text and its top and height from the view's top. Call it in the scope of the `cui_markdown` with that id; the first call starts the recording (only views asked about keep it), so it answers from the next layout on. A source editor and its preview use it to scroll together: the block that holds a line gives that line's place in the preview, and back.
 
+A markdown view can be edited as it looks. The text, its undo and its keys stay yours; give the view a `cui_md_edit` and it draws what you tell it to, a caret, a selection, an input method's composition, in the laid out words:
+
+```c
+cui_text_pointer mouse;
+cui_selectable(ui, "page", .pointer = &mouse) {            /* what the pointer does over the text, told to you */
+    cui_md_pos at;
+    if (mouse.pressed && cui_markdown_hit(ui, "doc", mouse.at, &at)) caret = at.offset;
+    cui_markdown(ui, "doc", text, .edit = &(cui_md_edit){ .caret = caret, .reveal = caret, .focused = mouse.focused });
+}
+```
+
+Offsets are bytes of the text. The marks of the element at `.reveal` are shown, dimmed: the `**` around a bold word, a heading's `#`, a link's address, the cell's own text in a table, a code block's fences, an HTML block as it is written; elsewhere the text looks as it always does. Hold `.reveal` while the pointer is down, so nothing moves under it. `cui_markdown_stop` is the next offset a caret can be at (marks not shown are stepped over), `cui_markdown_row` the row above or below, `cui_markdown_row_edge` a row's two ends, `cui_markdown_caret` an offset's rectangle, to scroll to it. They answer from the latest layout, in the scope the view was built in; a key handler that runs between frames keeps that scope with `cui_id_scope_now` and enters it again with `cui_push_id_scope`.
+
 ### Code editor
 
 An editable code field with syntax highlighting, for shader editors, script consoles and config files.

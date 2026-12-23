@@ -8642,6 +8642,185 @@ static void test_markdown_more(void) {
     cui_destroy(ui);
 }
 
+/* cui_markdown_opts.edit: every offset a caret can be at has its own place, and a click there answers the same offset;
+ * the marks at the caret show and the others do not */
+typedef struct { const char *text; float width; cui_md_edit e; cui_markdown_result res; } md_edit_ctx_t;
+static bool md_edit_code(cui_ctx *ui, void *user, const char *lang, const char *code, int len, int index) {
+    (void)user; (void)code; (void)len; (void)index;
+    if (strcmp(lang, "mermaid")) return false;
+    cui_box(ui, .width = CUI_PX(100), .height = CUI_PX(50)) {}
+    return true;
+}
+static void build_md_edit(cui_ctx *ui, void *u) {
+    md_edit_ctx_t *c = u;
+    cui_column(ui, .width = CUI_PX(c->width)) {
+        cui_selectable(ui, "s") { c->res = cui_markdown(ui, "md", c->text, .length = (int)strlen(c->text), .edit = &c->e, .html = true, .code_block = md_edit_code); }
+    }
+}
+static void md_edit_at(cui_ctx *ui, md_edit_ctx_t *c, int at) {
+    c->e.caret = c->e.reveal = at;
+    c->e.sel_from = c->e.sel_to = 0;
+    run(ui, build_md_edit, c, 2);
+}
+#define CHECK_SAME(a, b) do { const char *a__ = (a); g_checks++; if (strcmp(a__, (b))) { g_failed++; printf("  FAIL %d: shown \"%s\"\n", __LINE__, a__); } } while (0)
+static const char *md_edit_shown(cui_ctx *ui, md_edit_ctx_t *c, int at) {   /* the text drawn with the caret there */
+    md_edit_at(ui, c, at);
+    run(ui, build_md_edit, c, 60);   /* (apart from the last press: no double click) */
+    cui_input_mouse_move(ui, 1, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_md_edit, c, 1);
+    cui_input_mouse_move(ui, c->width - 1, 600);
+    run(ui, build_md_edit, c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_md_edit, c, 1);
+    const char *s = cui_selectable_text(ui, "s");
+    return s ? s : "";
+}
+static int md_edit_walk(cui_ctx *ui, md_edit_ctx_t *c, bool *back_ok) {   /* the stops from the first to the last, each checked */
+    int n = (int)strlen(c->text), at = 0, stops = 0, bad = 0;
+    md_edit_at(ui, c, 0);
+    at = cui_markdown_stop(ui, "md", 0, 0);
+    while (at >= 0 && at <= n) {
+        md_edit_at(ui, c, at);
+        cui_rect r;
+        cui_md_pos p;
+        for (int up = 0; up < 2; up++) {
+            if (!cui_markdown_caret(ui, "md", at, up != 0, &r) || !(r.h > 0)) { bad++; continue; }
+            if (!cui_markdown_hit(ui, "md", (cui_vec2){ r.x + 0.01f, r.y + r.h * 0.5f }, &p)) { bad++; continue; }
+            if (p.offset != at) { printf("    offset %d of \"%.40s\": a click answers %d (upstream %d)\n", at, c->text, p.offset, up); bad++; }
+        }
+        int nx = cui_markdown_stop(ui, "md", at, 1);
+        if (nx >= 0 && nx <= at) { bad++; break; }
+        if (nx >= 0) {   /* and back again, from the layout with the caret there */
+            md_edit_at(ui, c, nx);
+            int back = cui_markdown_stop(ui, "md", nx, -1);
+            if (back >= nx || back < 0) { *back_ok = false; printf("    from %d back to %d of \"%.40s\"\n", nx, back, c->text); }
+        }
+        at = nx;
+        stops++;
+    }
+    CHECK(bad == 0);
+    return stops;
+}
+static void test_markdown_edit(void) {
+    printf("markdown: a caret in the laid out text (.edit)\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 700, 700, 1);
+    static const char *const texts[] = {
+        "Plain words.", "a **bold** b *em* c ~~out~~ `code` d", "# Title\n\nText after it\ngoes on here.\n",
+        "> quoted words\n> go on **here**\n>\n> and again\n", "- one\n  goes on\n- two\n  - inner *x*\n- [ ] task\n- \n",
+        "1. first\n2. second\n\nEnd", "See [the docs](https://a.b/c) and https://x.y/z now.", "Fish &amp; chips, \\*not em\\* <kbd>K</kbd>.<br>Next",
+        "```c\nint x;\n\tint y;\n\n```\nafter", "| a | b |\n| - | - |\n| c d | |\n| `x\\|y` | **z** |\n",
+        "\xe4\xb8\xad\xe6\x96\x87**\xe5\xad\x97\xe4\xbd\x93**\xe6\x98\xaf\xe4\xb8\x80\xe6\xae\xb5\xe5\xbe\x88\xe9\x95\xbf\xe7\x9a\x84\xe8\xaf\x9d\xef\xbc\x8c\xe4\xbc\x9a\xe6\x8a\x98\xe8\xa1\x8c",
+        "Title\n=====\n\n---\n\ntext", "one  \ntwo\\\nthree", "    code\n    more\n\ntext", "***both*** **a *b*** _c_",
+        "```mermaid\ngraph TD\n```\n\ntext", "<div align=\"center\">\n\nwords **in** it\n\n</div>\n\nafter", "a [ref][r] b\n\n[r]: https://e.f\n", "", "x\n\n\n" };
+    for (int k = 0; k < (int)(sizeof texts / sizeof *texts); k++) {
+        for (int w = 0; w < 2; w++) {
+            md_edit_ctx_t c = { texts[k], w ? 70 : 600, { .caret = -1, .reveal = -1, .focused = true }, { 0 } };
+            bool back_ok = true;
+            int stops = md_edit_walk(ui, &c, &back_ok);
+            CHECK(stops > 0);
+            CHECK(back_ok);
+            for (int at = 0; at <= (int)strlen(texts[k]); at++) {   /* any offset has a place, shown or not */
+                md_edit_at(ui, &c, at);
+                cui_rect r;
+                CHECK(cui_markdown_caret(ui, "md", at, false, &r) && r.h > 0);
+            }
+        }
+    }
+    md_edit_ctx_t c = { "a **bold *in*** b\n\n# Head\n\n&amp; \\* `c`", 600, { .caret = -1, .reveal = -1, .focused = true }, { 0 } };
+    CHECK_SAME(md_edit_shown(ui, &c, -1), "a bold in b\nHead\n& * c");
+    CHECK_SAME(md_edit_shown(ui, &c, 0), "a bold in b\nHead\n& * c");
+    CHECK_SAME(md_edit_shown(ui, &c, 5), "a **bold in** b\nHead\n& * c");
+    CHECK_SAME(md_edit_shown(ui, &c, 11), "a **bold *in*** b\nHead\n& * c");
+    CHECK_SAME(md_edit_shown(ui, &c, 22), "a bold in b\n# Head\n& * c");
+    CHECK_SAME(md_edit_shown(ui, &c, 29), "a bold in b\nHead\n&amp; * c");
+    CHECK_SAME(md_edit_shown(ui, &c, 35), "a bold in b\nHead\n& \\* c");
+    CHECK_SAME(md_edit_shown(ui, &c, 39), "a bold in b\nHead\n& * `c`");
+    /* a composition is laid out at the caret and moves nothing of the text's offsets */
+    c.text = "ab cd";
+    md_edit_at(ui, &c, 2);
+    cui_rect r0, r1;
+    CHECK(cui_markdown_caret(ui, "md", 5, false, &r0));
+    c.e.preedit = "ni hao";
+    c.e.preedit_caret = 6;
+    md_edit_at(ui, &c, 2);
+    CHECK(cui_markdown_caret(ui, "md", 5, false, &r1));
+    CHECK(r1.x > r0.x + 20);
+    CHECK(strcmp(c.text, "ab cd") == 0);
+    c.e.preedit = NULL;
+    /* spaces at the end move the caret; rows: down and up keep the x, over what has no words */
+    c.text = "ab  ";
+    md_edit_at(ui, &c, 4);
+    cui_rect e2, e4;
+    CHECK(cui_markdown_caret(ui, "md", 2, false, &e2) && cui_markdown_caret(ui, "md", 4, false, &e4) && e4.x > e2.x + 3);
+    c.text = "one two\n\nthree four\n\n- five six";
+    md_edit_at(ui, &c, 5);
+    cui_md_pos p;
+    CHECK(cui_markdown_caret(ui, "md", 5, false, &r0));
+    CHECK(cui_markdown_row(ui, "md", 5, false, true, r0.x, &p) && p.offset >= 13 && p.offset <= 16);
+    CHECK(cui_markdown_row(ui, "md", p.offset, false, false, r0.x, &p) && p.offset == 5);
+    CHECK(!cui_markdown_row(ui, "md", 5, false, false, r0.x, &p));
+    CHECK(cui_markdown_row(ui, "md", -1, false, true, 0, &p) && p.offset == 0);
+    CHECK(cui_markdown_row(ui, "md", -1, false, false, 1000, &p) && p.offset == (int)strlen(c.text));
+    CHECK(cui_markdown_row_edge(ui, "md", 12, false, true, &p) && p.offset == 19);
+    CHECK(cui_markdown_row_edge(ui, "md", 12, false, false, &p) && p.offset == 9);
+    cui_destroy(ui);
+}
+
+/* cui_selectable_opts.pointer: the app is told what the pointer does over the text; cui_push_id_scope: a view is asked about
+ * outside the build, in the scope it was built in */
+typedef struct { cui_text_pointer p; cui_id scope, id; cui_md_edit e; } text_pointer_ctx;
+static void build_text_pointer(cui_ctx *ui, void *u) {
+    text_pointer_ctx *c = u;
+    cui_push_id(ui, "tab");
+    cui_column(ui, .pad = 20, .width = CUI_PX(400)) {
+        c->id = cui_make_id(ui, "text");
+        cui_selectable(ui, "text", .pointer = &c->p) {
+            c->scope = cui_id_scope_now(ui);
+            cui_markdown(ui, "doc", "Some words and [a link](https://x.y).", .edit = &c->e);
+        }
+    }
+    cui_pop_id(ui);
+}
+static void test_selectable_pointer(void) {
+    printf("selectable: the pointer given to the app; a view asked about outside the build\n");
+    cui_ctx *ui = new_ctx();
+    text_pointer_ctx c = { .e = { .caret = -1, .reveal = -1 } };
+    run(ui, build_text_pointer, &c, 3);
+    cui_rect a, z;
+    cui_md_pos at;
+    CHECK(!cui_markdown_caret(ui, "doc", 0, false, &a));   /* not in its scope */
+    cui_push_id_scope(ui, c.scope);
+    bool ok = cui_markdown_caret(ui, "doc", 5, false, &a) && cui_markdown_caret(ui, "doc", 18, false, &z);
+    ok = ok && cui_markdown_hit(ui, "doc", (cui_vec2){ a.x + 1, a.y + a.h / 2 }, &at);
+    cui_pop_id(ui);
+    CHECK(ok && at.offset == 5);
+    cui_input_mouse_move(ui, a.x, a.y + a.h / 2);
+    run(ui, build_text_pointer, &c, 2);
+    CHECK(c.p.over && !c.p.pressed && !c.p.held && !c.p.focused);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_text_pointer, &c, 1);
+    CHECK(c.p.pressed && c.p.held && c.p.clicks == 1 && fabsf(c.p.at.x - a.x) < 0.5f);
+    cui_input_mouse_move(ui, a.x + 40, a.y + 200);         /* held wherever it goes */
+    run(ui, build_text_pointer, &c, 1);
+    CHECK(!c.p.pressed && c.p.held && c.p.focused);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_text_pointer, &c, 2);
+    CHECK(!c.p.held && c.p.focused);
+    cui_input_mouse_move(ui, z.x + 4, z.y + z.h / 2);      /* a link takes its own click */
+    run(ui, build_text_pointer, &c, 2);
+    CHECK(!c.p.over);
+    cui_destroy(ui);
+    ui = new_ctx();                                        /* the keyboard given by the app */
+    memset(&c.p, 0, sizeof c.p);
+    run(ui, build_text_pointer, &c, 2);
+    cui_request_component_focus(ui, c.id);
+    run(ui, build_text_pointer, &c, 2);
+    CHECK(c.p.focused);
+    cui_destroy(ui);
+}
+
 /* cui_markdown_blocks: the top-level blocks' first bytes and places from the latest layout */
 typedef struct { const char *text; int n; cui_markdown_block b[8]; } md_blocks_ctx;
 static void build_md_blocks(cui_ctx *ui, void *u) {
@@ -11468,6 +11647,8 @@ int main(void) {
     test_markdown();
     test_markdown_blocks();
     test_markdown_more();
+    test_markdown_edit();
+    test_selectable_pointer();
     test_markdown_images();
     test_markdown_html();
     test_selectable_code_table();

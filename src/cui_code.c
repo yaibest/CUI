@@ -360,7 +360,7 @@ typedef struct {
 static void cui__paint_code(cui_ctx *ui, cui_node *n, void *data);
 
 /* tabs count four spaces, as painted */
-static float cui__code_line_w(cui_ctx *ui, float size, const char *s, int len) {
+float cui__code_line_w(cui_ctx *ui, float size, const char *s, int len) {
     float w = 0, tab = cui__text_width(ui, CUI_FONT_MONO, size, "    ", 4, true);
     int st = 0;
     for (int k = 0; k <= len; k++) {
@@ -374,7 +374,8 @@ static float cui__code_line_w(cui_ctx *ui, float size, const char *s, int len) {
 
 /* a code block's lines as runs of a selectable scope (cui_selectable.c): one a line, empty ones too,
  * so a selection can start, end and pass in code and copies its lines and indentation */
-int cui__code_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap) {
+int cui__code_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap) { return cui__code_runs_from(ui, n, node_index, 0, out, cap); }
+int cui__code_runs_from(cui_ctx *ui, const cui_node *n, int node_index, int skip, cui__text_run *out, int cap) {
     if (n->paint != cui__paint_code) return 0;
     const cui__code_paint *p = n->paint_data;
     float x0 = n->rect.x + p->pad + p->gutter, y = n->rect.y + p->pad - 1;
@@ -383,6 +384,7 @@ int cui__code_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run
         if (i == p->len && p->len > 0 && p->code[p->len - 1] == '\n') break;   /* no phantom line after a final newline */
         int e = i;
         while (e < p->len && p->code[e] != '\n') e++;
+        if (skip > 0) { skip--; y += p->lh; if (e >= p->len) break; i = e + 1; continue; }
         cui__text_run *r = &out[k++];
         r->r = (cui_rect){ x0, y, cui__code_line_w(ui, p->size, p->code + i, e - i), p->lh };
         r->s = p->code + i;

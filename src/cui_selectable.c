@@ -30,6 +30,7 @@ typedef struct cui__sel_paint {
     cui_id id; int first, last; cui_color color;
     struct cui__sel_paint *prev;        /* the scope around it while building */
     cui__sel_ext *ext; int next, ext_cap;
+    bool app;                           /* the app's own selection (cui_selectable_opts.pointer) */
 } cui__sel_paint;
 
 /* a component's bands for its own paint (cui_selectable_bands), kept in its state for this frame */
@@ -96,6 +97,10 @@ static void cui__sel_collect(cui_ctx *ui, cui__sel_state *st, const cui__sel_pai
     st->n = 0;
     st->text_len = 0;
     st->next_ids = 0;
+    if (p->app) {   /* the app selects: only whose press is ours */
+        for (int e = 0; e < p->next && e < CUI__SEL_EXT_IDS; e++) st->ext_ids[st->next_ids++] = p->ext[e].id;
+        return;
+    }
     cui__text_run tmp[512];
     int e = 0;
     for (int i = p->first; i < p->last && i < ui->node_count; i++) {
@@ -205,8 +210,12 @@ static void cui__sel_band_out(cui_ctx *ui, const cui__sel_paint *p, int scope, c
         b->c = p->color;
         return;
     }
-    if (r->own_paint) { cui__code_select(ui, &ui->nodes[r->node], band, p->color); return; }
-    if (*cover_of != r->node) { *cover_of = r->node; *cover = cui__sel_cover(ui, r->node, scope); }
+    cui__sel_behind(ui, scope, r->node, r->own_paint, band, p->color, cover_of, cover);
+}
+
+void cui__sel_behind(cui_ctx *ui, int scope, int node, bool own_paint, cui_rect band, cui_color color, int *cover_of, int *cover) {
+    if (own_paint) { cui__code_select(ui, &ui->nodes[node], band, color); return; }
+    if (*cover_of != node) { *cover_of = node; *cover = cui__sel_cover(ui, node, scope); }
     cui_node *c = *cover >= 0 ? &ui->nodes[*cover] : NULL;
     if (c && c->paint != cui__paint_under) {
         if (c->paint && (c->flags & CUI_NF_PAINT_AFTER)) c = NULL;   /* one paint slot, taken after the children: drawn by the scope */
@@ -215,12 +224,12 @@ static void cui__sel_band_out(cui_ctx *ui, const cui__sel_paint *p, int scope, c
             memset(u, 0, sizeof *u);
             u->orig = c->paint;
             u->orig_data = c->paint_data;
-            u->c = p->color;
+            u->c = color;
             c->paint = cui__paint_under;
             c->paint_data = u;
         }
     }
-    if (!c) { cui_draw_rect(ui, band, CUI_CORNERS(2), p->color); return; }
+    if (!c) { cui_draw_rect(ui, band, CUI_CORNERS(2), color); return; }
     cui__sel_under *u = c->paint_data;
     if (u->n == u->cap) {
         int cap = u->cap ? u->cap * 2 : 8;
@@ -305,15 +314,35 @@ static void cui__sel_input(cui_ctx *ui, cui_id id, cui__sel_state *st, cui_inter
     (void)id;
 }
 
+/* the app selects (cui_selectable_opts.pointer): what the pointer does over the text */
+static void cui__sel_pointer(cui_ctx *ui, cui__sel_state *st, cui_interact r, cui_text_pointer *out) {
+    memset(out, 0, sizeof *out);
+    bool over = r.hovered;
+    for (int k = 0; k < st->next_ids && !over; k++) over = ui->hot && ui->hot == st->ext_ids[k];
+    out->over = over;
+    out->at = (cui_vec2){ ui->mx, ui->my };
+    out->pressed = over && ui->mpressed[0];
+    out->right = over && ui->mpressed[1];
+    out->clicks = ui->click_count;
+    if (out->pressed) st->dragging = true;
+    else if (!ui->mdown[0]) st->dragging = false;
+    out->held = st->dragging;
+    out->focused = r.focused;
+    st->has = false;
+    if (over || st->dragging) cui__set_cursor(ui, CUI_CURSOR_TEXT);
+}
+
 void cui_selectable_begin(cui_ctx *ui, const char *id_str, const cui_selectable_opts *o) {
     cui_selectable_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
     cui_id id = cui_make_id(ui, id_str);
-    cui_interact r = cui__interact(ui, id, CUI_IF_DRAG);
+    int flags = CUI_IF_DRAG | (o->pointer ? CUI_IF_FOCUSABLE | CUI_IF_COMPONENT_INPUT | CUI_IF_TEXT : 0);
+    cui_interact r = cui__interact(ui, id, flags);
     cui__sel_state *st = cui_state(ui, id, sizeof *st);
     cui_state_on_free(ui, id, cui__sel_free);
-    cui__sel_input(ui, id, st, r);
+    if (o->pointer) cui__sel_pointer(ui, st, r, o->pointer);
+    else cui__sel_input(ui, id, st, r);
     int i = cui__node_new(ui, id);
     cui_box b;
     memset(&b, 0, sizeof b);
@@ -321,11 +350,12 @@ void cui_selectable_begin(cui_ctx *ui, const char *id_str, const cui_selectable_
     b.height = o->height;
     b.gap = o->gap;
     cui__apply_box(ui, &ui->nodes[i], &b);
-    cui__mark_interactive(ui, i, CUI_IF_DRAG);
+    cui__mark_interactive(ui, i, flags);
     cui__sel_paint *p = cui__frame_alloc(ui, sizeof *p);
     memset(p, 0, sizeof *p);
     p->id = id;
     p->first = i + 1;
+    p->app = o->pointer != NULL;
     p->color = ui->accent == CUI_ACCENT_NEUTRAL ? cui_alpha(cui_oklch(0.6f, 0.13f, 250, 1), 0.28f) : cui_alpha(CUI_C(ui, ACCENT), 0.26f);
     ui->nodes[i].paint = cui__paint_selection;
     ui->nodes[i].paint_data = p;
@@ -340,6 +370,7 @@ void cui_selectable_end(cui_ctx *ui) {
         cui__sel_paint *p = ui->nodes[i].paint_data;
         p->last = ui->node_count;
         if (ui->building.selectable == p) ui->building.selectable = p->prev;
+        if (p->app) ui->last_id = p->id;   /* a context menu after it is the text's */
     }
     cui__close(ui);
 }

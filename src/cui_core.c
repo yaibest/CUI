@@ -487,6 +487,11 @@ void cui_push_id_int(cui_ctx *ui, int v) {
     if (ui->id_depth < CUI_ID_STACK) { ui->auto_counter[ui->id_depth] = 0; ui->id_stack[ui->id_depth++] = id; }
 }
 
+cui_id cui_id_scope_now(cui_ctx *ui) { return cui__seed(ui); }
+void cui_push_id_scope(cui_ctx *ui, cui_id scope) {
+    if (ui->id_depth < CUI_ID_STACK) { ui->auto_counter[ui->id_depth] = 0; ui->id_stack[ui->id_depth++] = scope; }
+}
+
 void cui_pop_id(cui_ctx *ui) { if (ui->id_depth > 0) ui->id_depth--; }
 
 cui_id cui_last_id(cui_ctx *ui) { return ui->last_id; }

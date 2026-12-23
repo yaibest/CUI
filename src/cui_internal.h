@@ -886,6 +886,11 @@ typedef struct cui__text_run {
 /* the runs of a markdown inline block (cui_markdown.c); 0 when n is not one */
 int cui__markdown_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap);
 int cui__code_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap);   /* a code block's lines (cui_code.c) */
+int cui__code_runs_from(cui_ctx *ui, const cui_node *n, int node_index, int skip, cui__text_run *out, int cap);   /* from its line skip on */
+float cui__code_line_w(cui_ctx *ui, float size, const char *s, int len);   /* a line of code's width, tabs four spaces */
+/* a selection's band where node's text is, behind it: drawn by the scope, or by the box with a background between them;
+ * *cover_of, *cover (-1 at first): the box found for the node asked about last (cui_selectable.c) */
+void cui__sel_behind(cui_ctx *ui, int scope, int node, bool own_paint, cui_rect band, cui_color color, int *cover_of, int *cover);
 void cui__code_select(cui_ctx *ui, cui_node *n, cui_rect band, cui_color c);                    /* the selection's band over one of them */
 
 /* ---- text editing primitives (cui_textedit.c), shared with the code editor ---- */

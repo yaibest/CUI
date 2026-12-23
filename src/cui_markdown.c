@@ -23,10 +23,6 @@
 /* Inline parsing                                                           */
 /* ------------------------------------------------------------------------ */
 
-enum { MS_STRONG = 1, MS_EM = 2, MS_STRIKE = 4, MS_CODE = 8, MS_BREAK = 16, MS_IMAGE = 32, MS_SUP = 64, MS_SUB = 128 };   /* MS_IMAGE: an app's picture, p its source */
-typedef struct { const char *p; int len; uint8_t style; int link; float iw, ih; cui_texture tex; } md_run;   /* iw, ih, tex: MS_IMAGE's */
-typedef struct { md_run *runs; int nruns; md_link *links; int nlinks; } md_inline;
-
 static bool md_punct(unsigned char c) { return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126); }
 /* what a bare URL may follow: a space, an opening mark, or a character of a script written without spaces (every
  * byte past ASCII): "访问https://a.b" is a link, "xhttps://a.b" is not */
@@ -254,11 +250,11 @@ static void md_emit(md_run *runs, int *nr, const char *p, int len, int style, in
     if (len <= 0 && !(style & MS_BREAK)) return;
     if (*nr > 0 && !(style & MS_BREAK)) {
         md_run *q = &runs[*nr - 1];
-        if (q->style == style && q->link == link && q->p + q->len == p) { q->len += len; return; }
+        if (q->style == style && q->link == link && q->p + q->len == p && !q->u1) { q->len += len; return; }
     }
     md_run *r = &runs[(*nr)++];
-    r->p = p; r->len = len; r->style = (uint8_t)style; r->link = link;
-    r->iw = r->ih = 0; r->tex = 0;
+    r->p = p; r->len = len; r->style = (uint16_t)style; r->link = link;
+    r->iw = r->ih = 0; r->tex = 0; r->u0 = r->u1 = 0;
 }
 
 /* .inline_html: whether a tag among words styles them: <b>, <i>, <s>, <code>, <kbd>, <sup>, <sub> and their like, with
@@ -303,12 +299,16 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
     int tag_open[6] = { 0, 0, 0, 0, 0, 0 }, tag_a = -1, no_cmt = n + 1;   /* HTML's: open <b> <i> <s> <code> <sup> <sub>, the open <a> */
     bool no_close[6] = { false, false, false, false, false, false };       /* (.inline_html) no closing tag of this kind ahead */
     int i = 0, ts = 0;
+    const int rv = c0->ed.on ? cui__md_reveal_in(c0, s, n) : -1;   /* the caret whose element shows its marks */
+    int tag_at[6] = { 0 }, tag_a_at = 0;   /* the open tags' tokens */
+#define MD_ELEM(t, a, b, x, xn, y, yn) do { if (t) { (t)->e0 = (a); (t)->e1 = (b); (t)->m0 = (x); (t)->m0n = (xn); (t)->m1 = (y); (t)->m1n = (yn); } } while (0)
 #define MD_FLUSH() do { if (i > ts) md_add(&T, TK_TXT, s + ts, i - ts); } while (0)
     while (i < n) {
         unsigned char c = (unsigned char)s[i];
         if (c == '\\' && i + 1 < n && md_punct((unsigned char)s[i + 1])) {
             MD_FLUSH();
-            md_add(&T, TK_TXT, s + i + 1, 1);
+            md_tok *t = md_add(&T, TK_TXT, s + i + 1, 1);
+            MD_ELEM(t, i, i + 2, i, 1, 0, 0);
             i += 2; ts = i;
             continue;
         }
@@ -339,6 +339,7 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
                     links[nl] = (md_link){ .url = s + cs, .len = ce - cs, .autolink = true, .code = true };
                     t->link = nl++;
                 }
+                MD_ELEM(t, i, close >= 0 ? close + k : n, i, cs - i, ce, close >= 0 ? close + k - ce : 0);
                 i = close >= 0 ? close + k : n;
             } else {
                 md_add(&T, TK_TXT, s + i, k);
@@ -379,6 +380,7 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
                 if (t) {
                     links[nl] = (md_link){ .url = d->url, .len = d->ulen, .note = true };
                     t->link = nl++;
+                    MD_ELEM(t, i, j + 1, i, 2, j, 1);
                 }
                 i = j + 1; ts = i;
                 continue;
@@ -423,6 +425,14 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
                 T.t[ob].link = nl;
                 md_tok *t = md_add(&T, TK_LCLOSE, s + i, 0);
                 if (t) t->link = nl;
+                if (st == 1 && c0->ed.on) {
+                    md_tok *o = &T.t[ob];
+                    int from = (int)(o->p - s);
+                    MD_ELEM(o, from, end, from, o->len, 0, 0);
+                    MD_ELEM(t, from, end, i, end - i, 0, 0);
+                    L->e0 = cui__md_src(c0, s + from);
+                    L->e1 = cui__md_src_end(c0, s + from, end - from);
+                }
                 nl++;
                 bool image = T.t[ob].image;
                 nb--;
@@ -442,7 +452,13 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
         }
         if (c == '<') {
             int e = md_br_tag(s, n, i);
-            if (e > 0) { MD_FLUSH(); md_add(&T, TK_BR, s + i, 0); i = e; ts = i; continue; }
+            if (e > 0) {
+                MD_FLUSH();
+                md_tok *t = md_add(&T, TK_BR, s + i, 0);
+                MD_ELEM(t, i, e, i, e - i, 0, 0);
+                i = e; ts = i;
+                continue;
+            }
             e = md_autolink(s, n, i);
             bool mail = e < 0 && (e = md_automail(s, n, i)) > 0;
             if (e > 0 && nl < link_cap) {
@@ -451,6 +467,7 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
                 if (t) {
                     links[nl] = (md_link){ .url = s + i + 1, .len = e - i - 1, .autolink = true, .mail = mail };
                     t->link = nl++;
+                    MD_ELEM(t, i, e + 1, i, 1, e, 1);
                 }
                 i = e + 1; ts = i;
                 continue;
@@ -458,7 +475,22 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
             md_tag tg;
             if ((c0->html || c0->tags) && (e = cui__md_tag_at(s, n, i, &tg, &no_cmt)) > 0 && (c0->html || md_style_tag(&tg, s, n, e, tail, tag_open, no_close))) {
                 MD_FLUSH();
+                int before = T.n, a_was = tag_a;
                 cui__md_inline_tag(&T, &tg, s + i, links, &nl, link_cap, tag_open, &tag_a);
+                if (c0->ed.on) {
+                    md_tok *t = T.n > before ? &T.t[T.n - 1] : md_add(&T, TK_TAG, s + i, 0);   /* (one that shows nothing: its text when the caret is on it) */
+                    MD_ELEM(t, i, e, i, e - i, 0, 0);
+                    if (t && t->kind == TK_IMG) {
+                        t->u0 = i; t->u1 = e;
+                        links[t->link].e0 = cui__md_src(c0, s + i);
+                        links[t->link].e1 = cui__md_src_end(c0, s + i, e - i);
+                    }
+                    int q = tg.kind - HT_B, *open = tg.kind >= HT_B && tg.kind <= HT_SUB ? &tag_at[q] : tg.kind == HT_A ? &tag_a_at : NULL;
+                    if (t && open && T.n > before) {   /* a pair: both show when the caret is in it */
+                        if (!tg.close) *open = T.n - 1;
+                        else if (tg.kind != HT_A || a_was >= 0) { T.t[*open].e1 = e; t->e0 = T.t[*open].e0; }
+                    }
+                }
                 i = e; ts = i;
                 continue;
             }
@@ -468,7 +500,9 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
             int el = md_entity(s, n, i, is);
             if (el > 0) {
                 MD_FLUSH();
-                md_add(&T, TK_TXT, cui__frame_strdup(ui, is, -1), (int)strlen(is));
+                md_tok *t = md_add(&T, TK_TXT, cui__frame_strdup(ui, is, -1), (int)strlen(is));
+                MD_ELEM(t, i, i + el, 0, 0, 0, 0);
+                if (t) { t->u0 = i; t->u1 = i + el; }
                 i += el; ts = i;
                 continue;
             }
@@ -491,6 +525,7 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
     }
     MD_FLUSH();
 #undef MD_FLUSH
+#undef MD_ELEM
     /* an unclosed [ at the end may still become a link: hold it back */
     if (tail) for (int q = 0; q < nb; q++) T.t[stack[q]].hidden = 1;
 
@@ -515,6 +550,16 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
             int use = C->ch == '~' ? 2 : (O->count >= 2 && C->count >= 2 ? 2 : 1);
             int st = C->ch == '~' ? 2 : (use == 2 ? 0 : 1);
             O->post[st]++; C->pre[st]++;
+            if (rv >= 0) {   /* its marks: the opener's from its inside end, the closer's from its left */
+                int oa = (int)(O->p - s) + O->shut + O->count - use, ca = (int)(C->p - s) + C->shut;
+                if (rv >= oa && rv <= ca + use) {
+                    for (int q = 0; q < use; q++) {
+                        O->seen |= 1ull << ((oa - (int)(O->p - s) + q) & 63);
+                        C->seen |= 1ull << ((C->shut + q) & 63);
+                    }
+                }
+            }
+            C->shut = (int16_t)(C->shut + use);
             O->count = (int16_t)(O->count - use); C->count = (int16_t)(C->count - use);
             for (int k = found + 1; k < ci; k++) T.t[dl[k]].can_open = T.t[dl[k]].can_close = 0;
         }
@@ -530,16 +575,28 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
     }
 
     /* runs */
-    md_run *runs = cui__frame_alloc(ui, sizeof(md_run) * (size_t)(T.n + 1));
+    md_run *runs = cui__frame_alloc(ui, sizeof(md_run) * (size_t)(T.n * (rv >= 0 ? 6 : 3) + 1));
     int nr = 0, cnt[6] = { 0, 0, 0, 0, 0, 0 }, cur = -1;
     for (int k = 0; k < T.n; k++) {
         md_tok *t = &T.t[k];
         for (int q = 0; q < 6; q++) cnt[q] -= t->pre[q];
         int style = (cnt[0] > 0 ? MS_STRONG : 0) | (cnt[1] > 0 ? MS_EM : 0) | (cnt[2] > 0 ? MS_STRIKE : 0) | (cnt[3] > 0 ? MS_CODE : 0) |
                     (cnt[4] > 0 ? MS_SUP : cnt[5] > 0 ? MS_SUB : 0);
+        bool show = rv >= 0 && t->e1 > 0 && rv >= t->e0 && rv <= t->e1;
+        if (show && t->u1) {   /* what it was written as, in place of what it stands for */
+            md_emit(runs, &nr, s + t->u0, t->u1 - t->u0, MS_MARK, -1);
+            for (int q = 0; q < 6; q++) cnt[q] += t->post[q];
+            continue;
+        }
+        if (show && t->m0n) md_emit(runs, &nr, s + t->m0, t->m0n, MS_MARK, -1);
         switch (t->kind) {
         case TK_TXT: md_emit(runs, &nr, t->p, t->len, style, cur); break;
-        case TK_DELIM: if (!t->hidden && t->count > 0) md_emit(runs, &nr, t->p, t->count, style, cur); break;
+        case TK_DELIM:
+            if (t->hidden) break;
+            for (int a = 0; t->seen && a < t->shut; a++) if (t->seen >> (a & 63) & 1) md_emit(runs, &nr, t->p + a, 1, MS_MARK, -1);
+            if (t->count > 0) md_emit(runs, &nr, t->p + t->shut, t->count, style, cur);
+            for (int a = t->shut + t->count; t->seen && a < t->orig; a++) if (t->seen >> (a & 63) & 1) md_emit(runs, &nr, t->p + a, 1, MS_MARK, -1);
+            break;
         case TK_CODE: md_emit(runs, &nr, t->p, t->len, style | MS_CODE, cur >= 0 ? cur : t->link); break;
         case TK_BR: md_emit(runs, &nr, t->p, 0, MS_BREAK, -1); break;
         case TK_LOPEN:
@@ -551,6 +608,11 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
         case TK_IMG: md_emit(runs, &nr, t->p, t->len, style, t->link); break;   /* (its picture's link, inside an <a> too) */
         default: break;
         }
+        if (t->u1 && nr) {   /* (just added: its own words are not the text's) */
+            runs[nr - 1].u0 = cui__md_src(c0, s + t->u0);
+            runs[nr - 1].u1 = cui__md_src_end(c0, s + t->u0, t->u1 - t->u0);
+        }
+        if (show && t->m1n) md_emit(runs, &nr, s + t->m1, t->m1n, MS_MARK, -1);
         for (int q = 0; q < 6; q++) cnt[q] += t->post[q];
     }
     out.runs = runs; out.nruns = nr; out.links = links; out.nlinks = nl;
@@ -561,16 +623,15 @@ static md_inline md_parse_inline(md_ctx *c0, const char *s, int n, bool tail) {
 /* Inline layout                                                            */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { const char *p; int len; float x, w; int line, run, link; uint8_t style, lead; float ih; cui_texture tex; } md_seg;
 typedef struct { md_seg *seg; int n, cap; int lines; float widest; } md_lay;
 
-static cui_font md_font_of(const md_font *f, int style) { return (style & MS_CODE) ? f->mono : (style & MS_STRONG) ? f->bold : f->reg; }
-static float md_size_of(const md_font *f, int style) { return ((style & MS_CODE) ? f->mono_size : f->size) * ((style & (MS_SUP | MS_SUB)) ? 0.75f : 1.0f); }
+cui_font cui__md_font_of(const md_font *f, int style) { return (style & MS_CODE) ? f->mono : (style & MS_STRONG) ? f->bold : f->reg; }
+float cui__md_size_of(const md_font *f, int style) { return ((style & MS_CODE) ? f->mono_size : f->size) * ((style & (MS_SUP | MS_SUB)) ? 0.75f : 1.0f); }
 static bool md_space_char(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
 static float md_piece_w(cui_ctx *ui, const md_font *f, const md_run *R, int b, int e) {
     if (R->style & MS_IMAGE) return R->iw;
-    float w = cui__text_width(ui, md_font_of(f, R->style), md_size_of(f, R->style), R->p + b, e - b, false);
+    float w = cui__text_width(ui, cui__md_font_of(f, R->style), cui__md_size_of(f, R->style), R->p + b, e - b, false);
     if (R->style & MS_CODE) { if (b == 0) w += f->pad; if (e == R->len) w += f->pad; }
     return w;
 }
@@ -586,11 +647,11 @@ static float md_runs_width(cui_ctx *ui, const md_inline *in, const md_font *f) {
     return CUI_MAX(best, w);
 }
 
-static void md_seg_add(cui_ctx *ui, md_lay *L, const md_inline *in, int run, const char *p, int len, float x, float w) {
+static md_seg *md_seg_add(cui_ctx *ui, md_lay *L, const md_inline *in, int run, const char *p, int len, float x, float w) {
     const md_run *R = &in->runs[run];
     if (L->n > 0) {
         md_seg *q = &L->seg[L->n - 1];
-        if (q->line == L->lines && q->run == run && q->p + q->len == p) { q->len += len; q->w = x + w - q->x; return; }
+        if (q->line == L->lines && q->run == run && q->p + q->len == p && !q->u1) { q->len += len; q->w = x + w - q->x; return q; }
     }
     if (L->n == L->cap) {
         int ncap = L->cap ? L->cap * 2 : 32;
@@ -602,6 +663,8 @@ static void md_seg_add(cui_ctx *ui, md_lay *L, const md_inline *in, int run, con
     s->p = p; s->len = len; s->x = x; s->w = w; s->line = L->lines; s->run = run; s->link = R->link;
     s->style = R->style; s->lead = (R->style & MS_CODE) && p == R->p;
     s->ih = R->ih; s->tex = R->tex;
+    s->u0 = R->u0; s->u1 = R->u1;
+    return s;
 }
 
 /* the end of the word that starts at b in R: a picture is one word */
@@ -649,10 +712,11 @@ static void md_finish_line(md_lay *L, int *first, float x, float W, int align) {
 
 /* Greedy word wrap across runs. A word that does not fit where it is goes piece by piece when it has Chinese, Japanese
  * or Korean in it (md_piece_end), so its line is filled first; pieces wider than the line break between characters. */
-static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float W, int align, md_lay *L) {
+static void md_layout(md_ctx *c, const md_inline *in, const md_font *f, float W, int align, md_lay *L) {
+    cui_ctx *ui = c->ui;
     memset(L, 0, sizeof *L);
     float x = 0;
-    int first = 0, ri = 0, bi = 0, sp_run = -1;
+    int first = 0, ri = 0, bi = 0, sp_run = -1, sp_n = 0;
     bool pieces = false;   /* inside a word set piece by piece */
     const char *sp_p = NULL;
     while (ri < in->nruns) {
@@ -660,8 +724,11 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
         if (R->style & MS_BREAK) { md_finish_line(L, &first, x, W, align); x = 0; sp_run = -1; ri++; bi = 0; continue; }
         if (bi >= R->len) { ri++; bi = 0; continue; }
         if (!(R->style & MS_IMAGE) && md_space_char(R->p[bi])) {
-            if (sp_run < 0) { sp_run = ri; sp_p = R->p + bi; }
+            int from = bi;
+            bool starts = sp_run < 0;
+            if (starts) { sp_run = ri; sp_p = R->p + bi; }
             while (bi < R->len && md_space_char(R->p[bi])) bi++;
+            if (starts) sp_n = bi - from;
             continue;
         }
         float ww = 0;
@@ -676,7 +743,10 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
         float sw = 0;
         if (sp_run >= 0 && x > 0) {
             const md_run *S = &in->runs[sp_run];
-            sw = cui__text_width(ui, md_font_of(f, S->style), md_size_of(f, S->style), " ", 1, false);
+            sw = cui__text_width(ui, cui__md_font_of(f, S->style), cui__md_size_of(f, S->style), " ", 1, false);
+            if (c->ed.on && sp_n > 1) {   /* several spaces are one, but under the caret as many as there are */
+                if (cui__md_on(c, cui__md_src(c, sp_p), cui__md_src_end(c, sp_p, sp_n))) sw *= (float)sp_n;
+            }
         }
         if (pieces || x + sw + ww > W) {
             pieces = md_piece_end(in, ri, bi, &er, &eb);
@@ -689,7 +759,14 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
         }
         bool one = er == ri || (er == ri + 1 && eb == 0);   /* all in this run: ww is its width */
         if (x > 0 && x + sw + ww > W) { md_finish_line(L, &first, x, W, align); x = 0; sw = 0; }
-        if (sw > 0) { md_seg_add(ui, L, in, sp_run, *sp_p == ' ' ? sp_p : " ", 1, x, sw); x += sw; }
+        if (sw > 0) { 
+            if (c->ed.on && (sp_n > 1 || *sp_p != ' ')) {   /* one piece that stands for them all */
+                md_seg *g = md_seg_add(ui, L, in, sp_run, " ", 1, x, sw);
+                g->u0 = cui__md_src(c, sp_p);
+                g->u1 = cui__md_src_end(c, sp_p, sp_n);
+            } else md_seg_add(ui, L, in, sp_run, *sp_p == ' ' ? sp_p : " ", 1, x, sw);
+            x += sw;
+        }
         sp_run = -1;
         bool split = ww > W - x;
         while (ri < in->nruns && (ri < er || (ri == er && bi < eb))) {
@@ -703,8 +780,8 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
                     md_seg_add(ui, L, in, ri, Q->p + bi, e - bi, x, pw);
                     x += pw;
                 } else {
-                    cui_font qf = md_font_of(f, Q->style);
-                    float qs = md_size_of(f, Q->style);
+                    cui_font qf = cui__md_font_of(f, Q->style);
+                    float qs = cui__md_size_of(f, Q->style);
                     bool code = (Q->style & MS_CODE) != 0;
                     float x0 = x;
                     if (code && bi == 0) x += f->pad;
@@ -736,14 +813,6 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
 /* Painting                                                                 */
 /* ------------------------------------------------------------------------ */
 
-typedef struct {
-    const md_seg *seg; int n;
-    md_font f;
-    cui_color fg, link_c, code_bg;
-    const float *hover, *focus;   /* per link of the block */
-    const md_link *links;
-    bool underline_rest;          /* links keep a full underline (text on a colored surface) */
-} md_paint;
 
 /* Slants the glyphs drawn since v0 around the baseline: a synthesized italic. */
 static void md_shear(cui_ctx *ui, int v0, float base) {
@@ -766,10 +835,10 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
             cui_draw_image(ui, s->tex, (cui_rect){ x, top + (f->lh - s->ih) * 0.5f, s->w, s->ih }, (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(0), cui__rgba(255, 255, 255, 255));
             continue;
         }
-        cui_font font = md_font_of(f, s->style);
-        float size = md_size_of(f, s->style);
+        cui_font font = cui__md_font_of(f, s->style);
+        float size = cui__md_size_of(f, s->style);
         bool code_link = s->link >= 0 && p->links[s->link].code;   /* looks like the code it is until the pointer is on it */
-        cui_color col = s->link >= 0 && !code_link ? p->link_c : p->fg;
+        cui_color col = s->style & MS_MARK ? p->mark_c : s->link >= 0 && !code_link ? p->link_c : p->fg;
         float hv = s->link >= 0 ? p->hover[s->link] : 0;
         if (s->style & MS_CODE) {
             float ch = f->mono_size * 1.5f;
@@ -797,6 +866,8 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
     }
 }
 
+const md_paint *cui__md_painted(const cui_node *n) { return n->paint == md_paint_inline ? n->paint_data : NULL; }
+
 int cui__markdown_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text_run *out, int cap) {
     if (n->paint != md_paint_inline) return 0;
     const md_paint *p = n->paint_data;
@@ -808,8 +879,8 @@ int cui__markdown_runs(cui_ctx *ui, const cui_node *n, int node_index, cui__text
         r->r = (cui_rect){ n->rect.x + sg->x, n->rect.y + (float)sg->line * p->f.lh, sg->w, p->f.lh };
         r->s = sg->p;
         r->len = sg->len;
-        r->font = md_font_of(&p->f, sg->style);
-        r->size = md_size_of(&p->f, sg->style);
+        r->font = cui__md_font_of(&p->f, sg->style);
+        r->size = cui__md_size_of(&p->f, sg->style);
         r->pad_left = sg->lead ? p->f.pad : 0;
         r->own_paint = false;
         r->node = node_index;
@@ -978,6 +1049,7 @@ static const md_inline *md_pictures(md_ctx *c, const md_inline *in, const md_fon
         int li = R->link;
         const md_link *lk = li >= 0 ? &in->links[li] : NULL;
         if (!lk || !lk->image || lk->pending) { runs[nr++] = *R; pic_link = -1; continue; }
+        if (!got[li] && lk->e1 && cui__md_on(c, lk->e0, lk->e1)) got[li] = -1;   /* the caret is on it: what it was written as */
         if (!got[li]) got[li] = c->inline_image(ui, c->inline_image_user, lk->url, lk->len, &pic[li]) && pic[li].tex && pic[li].w > 0 && pic[li].h > 0 ? 1 : -1;
         if (got[li] < 0) { runs[nr++] = *R; pic_link = -1; continue; }
         if (pic_link == li) continue;   /* the rest of its alt text */
@@ -989,18 +1061,20 @@ static const md_inline *md_pictures(md_ctx *c, const md_inline *in, const md_fon
         memset(o, 0, sizeof *o);
         o->p = lk->url; o->len = lk->len > 0 ? lk->len : 1; o->style = MS_IMAGE; o->link = -1;   /* (a picture, not a link) */
         o->iw = w; o->ih = h; o->tex = pic[li].tex;
+        o->u0 = lk->e0; o->u1 = lk->e1;
     }
     *out = *in;
     out->runs = runs; out->nruns = nr;
     return out;
 }
 
-static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cui_color fg, int align, float W) {
+float cui__md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cui_color fg, int align, float W) {
     cui_ctx *ui = c->ui;
-    md_inline with_pics;
+    md_inline with_pics, none = { NULL, 0, NULL, 0 };
+    if (!in) in = &none;
     if (c->inline_image && in->nlinks > 0) in = md_pictures(c, in, f, CUI_MAX(W, 24.0f), &with_pics);
     md_lay L;
-    md_layout(ui, in, f, CUI_MAX(W, 24.0f), align, &L);
+    md_layout(c, in, f, CUI_MAX(W, 24.0f), align, &L);
     int base = c->link_seq;
     c->link_seq += in->nlinks;
     float *hover = cui__frame_alloc(ui, sizeof(float) * (size_t)(in->nlinks * 2 + 1)), *focus = hover + in->nlinks;
@@ -1011,6 +1085,7 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
         for (int q = 0; q < L.n && !shown; q++) shown = L.seg[q].link == k;
         ids[k] = 0;
         if (!shown || lk->pending) continue;   /* nothing to click yet */
+        if (lk->e1 && cui__md_on(c, lk->e0, lk->e1) && !(ui->mods & CUI_MOD_PRIMARY)) continue;   /* the caret is in it: a click places the caret */
         cui_id id = md_link_id(c, base + k);
         ids[k] = id;
         if (lk->note) {   /* a footnote's reference: its text while the pointer is on it */
@@ -1033,7 +1108,7 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
     int leaf = cui__leaf(ui, 0, CUI_FILL, CUI_PX((float)L.lines * f->lh));
     md_paint *p = cui__frame_alloc(ui, sizeof *p);
     p->seg = L.seg; p->n = L.n; p->f = *f;
-    p->fg = fg; p->link_c = c->custom_color ? fg : c->link_c; p->code_bg = c->code_bg;
+    p->fg = fg; p->link_c = c->custom_color ? fg : c->link_c; p->code_bg = c->code_bg; p->mark_c = c->ed.mark_c;
     p->hover = hover; p->focus = focus; p->links = in->links;
     p->underline_rest = c->custom_color;
     ui->nodes[leaf].paint = md_paint_inline;
@@ -1055,7 +1130,7 @@ static float md_inline_emit(md_ctx *c, const md_inline *in, const md_font *f, cu
 
 float cui__md_inline_block(md_ctx *c, const char *s, int n, const md_font *f, cui_color fg, bool tail, float W, int align) {
     md_inline in = md_parse_inline(c, s, n, tail);
-    return md_inline_emit(c, &in, f, fg, align, W);
+    return cui__md_inline_emit(c, &in, f, fg, align, W);
 }
 
 /* Joins paragraph lines: soft breaks become spaces, hard breaks '\n'. */
@@ -1068,7 +1143,8 @@ const char *cui__md_join(md_ctx *c, const md_line *L, int n, int *out_len) {
     int total = n;
     for (int k = 0; k < n; k++) total += L[k].len;
     char *buf = cui__frame_alloc(c->ui, (size_t)total + 1);
-    int o = 0;
+    int o = 0, nf = 0;
+    md_from *from = c->ed.on ? cui__md_copy(c, buf, 0, 2 * n) : NULL;
     for (int k = 0; k < n; k++) {
         int b;
         md_indent(L[k], &b);
@@ -1080,11 +1156,15 @@ const char *cui__md_join(md_ctx *c, const md_line *L, int n, int *out_len) {
             if (sp >= 2) hard = true;
             else if (sp == 0 && e > 0 && T.s[e - 1] == '\\') { hard = true; e--; }
         }
+        if (from && nf) from[nf - 1].end = T.off;   /* the break before it, up to its first word */
+        if (from) from[nf++] = (md_from){ o, T.off, -1 };
         memcpy(buf + o, T.s, (size_t)e);
         o += e;
+        if (from && !last) from[nf++] = (md_from){ o, T.off + e, -1 };
         if (!last) buf[o++] = hard ? '\n' : ' ';
     }
     buf[o] = 0;
+    if (from) { c->ed.copy[c->ed.ncopy - 1].len = o; cui__md_copied(c, nf); }
     *out_len = o;
     return buf;
 }
@@ -1106,7 +1186,20 @@ float cui__md_heading(md_ctx *c, const md_box *b, int level, const char *s, int 
     size *= scale;
     cui_font font = size >= 26 ? CUI_FONT_DISPLAY : CUI_FONT_MEDIUM;
     md_font f = cui__md_make_font(c, size, font, font, size >= 26 ? 1.2f : 1.35f);
-    return cui__md_inline_block(c, s, len, &f, level >= 6 ? c->fg2 : b->fg, tail, b->w, b->align);
+    md_inline in = md_parse_inline(c, s, len, tail);
+    if (c->ed.pre.s || c->ed.post.s) {   /* the caret is on it: its marks around its words */
+        md_run *r = cui__frame_alloc(c->ui, sizeof *r * (size_t)(in.nruns + 3));
+        int k = 0;
+        if (c->ed.pre.s) md_emit(r, &k, c->ed.pre.s, c->ed.pre.len, MS_MARK, -1);
+        if (in.nruns) memcpy(r + k, in.runs, sizeof *r * (size_t)in.nruns);
+        k += in.nruns;
+        if (c->ed.post.s && c->ed.post_line) md_emit(r, &k, c->ed.post.s, 0, MS_BREAK, -1);
+        if (c->ed.post.s) md_emit(r, &k, c->ed.post.s, c->ed.post.len, MS_MARK, -1);
+        in.runs = r;
+        in.nruns = k;
+        c->ed.pre.s = c->ed.post.s = NULL;
+    }
+    return cui__md_inline_emit(c, &in, &f, level >= 6 ? c->fg2 : b->fg, b->align, b->w);
 }
 
 static void md_lower(char *d, const char *s, int n) {
@@ -1119,10 +1212,17 @@ float cui__md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang) 
     int total = n + 1;
     for (int k = 0; k < n; k++) total += L[k].len;
     char *buf = cui__frame_alloc(ui, (size_t)total);
-    int o = 0;
+    int o = 0, nf = 0, copy = -1;
     float widest = 0;
+    md_from *from = c->ed.on ? cui__md_copy(c, buf, 0, 2 * n) : NULL;
+    if (from) copy = c->ed.ncopy - 1;
     for (int k = 0; k < n; k++) {
         md_line T = md_strip_cols(L[k], strip);
+        if (from) {
+            if (nf) from[nf - 1].end = T.off;
+            from[nf++] = (md_from){ o, T.off, -1 };
+            if (k < n - 1) from[nf++] = (md_from){ o + T.len, T.off + T.len, -1 };
+        }
         memcpy(buf + o, T.s, (size_t)T.len);
         o += T.len;
         if (k < n - 1) buf[o++] = '\n';
@@ -1132,7 +1232,23 @@ float cui__md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang) 
     char *lg = cui__frame_alloc(ui, 24);
     if (lang.len > 0 && lang.len < 24) md_lower(lg, lang.s, lang.len);
     else memcpy(lg, "text", 5);
-    if (c->code_block && c->code_block(ui, c->code_block_user, lg, buf, o, c->code_seq)) {   /* the app built it */
+    md_line fence[2] = { c->ed.open, c->ed.close };
+    bool open = false;   /* the caret is in it: its fences shown in place of its title */
+    c->ed.open.s = c->ed.close.s = NULL;
+    if (from) {
+        c->ed.copy[copy].len = o;
+        cui__md_copied(c, nf);
+        md_line a = fence[0].s ? fence[0] : n ? L[0] : (md_line){ NULL, 0, 0 }, z = fence[1].s ? fence[1] : n ? L[n - 1] : a;
+        open = a.s && cui__md_on(c, a.off, z.off + z.len);
+        if (open && fence[0].s) cui__md_raw_line(c, fence[0], 1e6f);
+        if (!open && fence[0].s && c->code_block) {
+            int part = cui__md_part(c, a.off, z.off + z.len, -1, false);
+            bool built = c->code_block(ui, c->code_block_user, lg, buf, o, c->code_seq);
+            cui__md_part_end(c, part);
+            if (built) { c->code_seq++; return c->fit ? widest + 42 : 0; }
+            c->ed.npart--;
+        }
+    } else if (c->code_block && c->code_block(ui, c->code_block_user, lg, buf, o, c->code_seq)) {   /* the app built it */
         c->code_seq++;
         return c->fit ? widest + 42 : 0;
     }
@@ -1142,7 +1258,11 @@ float cui__md_code(md_ctx *c, const md_line *L, int n, int strip, md_line lang) 
     co.size = c->body;
     if (c->code_spans) co.spans = c->code_spans(c->code_spans_user, lg, buf, o, &co.span_count);
     if (!co.spans) co.span_count = 0;
+    co.no_header = open && fence[0].s;
+    int part = from && n ? cui__md_part(c, 0, 0, copy, false) : -1;
     cui_code_block_ex(ui, cui__frame_printf(ui, "code%d", c->code_seq++), buf, &co);
+    if (part >= 0) cui__md_part_end(c, part);
+    if (open && fence[1].s) cui__md_raw_line(c, fence[1], 1e6f);
     return c->fit ? widest + 42 : 0;
 }
 
@@ -1290,7 +1410,7 @@ static int md_table_at(md_ctx *c, const md_line *L, int n, int i, uint8_t *align
 
 static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, float *nat) {
     cui_ctx *ui = c->ui;
-    typedef struct { int start, end, content_col; md_line first; bool task, checked; int task_off; } md_item;
+    typedef struct { int start, end, content_col; md_line first; bool task, checked; int task_off, gap; } md_item;   /* gap: the blank line after it with the caret on, -1 none */
     md_item *items = cui__frame_alloc(ui, sizeof(md_item) * (size_t)(n - i + 1));
     int count = 0;
     bool loose = false;
@@ -1335,6 +1455,7 @@ static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, f
         }
         it->end = last + 1;
         for (int q = it->start + 1; q < it->end; q++) if (md_blank(L[q])) loose = true;
+        it->gap = -1;
         /* the next item follows, maybe after blank lines */
         int k = it->end;
         while (k < n && md_blank(L[k])) k++;
@@ -1343,6 +1464,7 @@ static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, f
         md_marker mk;
         if (indk >= 4 || !md_list_marker(md_skip(L[k], kb), &mk) || mk.ordered != m0.ordered || mk.ch != m0.ch) { j = it->end; break; }
         if (k > it->end) loose = true;
+        for (int q = it->end; q < k && c->ed.on; q++) if (cui__md_on_line(c, L[q])) it->gap = q;
         j = k;
     }
     if (count == 0) return i + 1;
@@ -1405,9 +1527,12 @@ static int md_list(md_ctx *c, const md_box *b, const md_line *L, int n, int i, f
         ui->nodes[col].w = CUI_FILL;
         cui__open(ui, col);
         md_box cb = { b->w - colw, b->depth + 1, !loose, it->task && it->checked ? c->fg2 : b->fg, b->align };
-        float w = cui__md_blocks(c, sub, nl, &cb);
+        float w = 0;
+        if (c->ed.on && nl == 1 && md_blank(sub[0])) cui__md_empty_line(c, sub[0], f.lh);   /* nothing in it yet: the caret's place */
+        else w = cui__md_blocks(c, sub, nl, &cb);
         cui__close(ui);
         cui__close(ui);
+        if (it->gap >= 0) cui__md_empty_line(c, L[it->gap], f.lh);
         best = CUI_MAX(best, w + colw);
     }
     cui__close(ui);
@@ -1567,15 +1692,37 @@ static md_line md_unpipe(md_ctx *c, md_line C) {
         d[o++] = C.s[k];
     }
     d[o] = 0;
+    if (c->ed.on) {   /* where each part of it is in the text: "\\|" one unit */
+        int bars = 0, nf = 0, at = 0;
+        for (k = 0; k + 1 < C.len; k++) if (C.s[k] == '\\' && C.s[k + 1] == '|') { bars++; k++; }
+        md_from *from = cui__md_copy(c, d, o, 2 * bars + 1);
+        from[nf++] = (md_from){ 0, C.off, -1 };
+        for (k = 0; k < C.len; k++, at++)
+            if (C.s[k] == '\\' && k + 1 < C.len && C.s[k + 1] == '|') {
+                from[nf++] = (md_from){ at, C.off + k, C.off + k + 2 };
+                k++;
+                from[nf++] = (md_from){ at + 1, C.off + k + 1, -1 };
+            }
+        cui__md_copied(c, nf);
+    }
     return (md_line){ d, o, C.off };
 }
 
 /* a header cell: its words styled as a body cell's are, links and code too (cui_table_opts.header) */
-typedef struct { md_ctx *c; const md_inline *cells; int n; const md_font *f; const uint8_t *align; const float *colw; } md_head;
+/* an edited view's: the caret's place in a cell with nothing in it, after the space its "|" has */
+static void md_cell_emit(md_ctx *c, const md_inline *in, md_line raw, const md_font *f, cui_color fg, int align, float W) {
+    if (!c->ed.on || in->nruns) { cui__md_inline_emit(c, in, f, fg, align, W); return; }
+    int k = 0;
+    while (raw.off - k > 0 && md_sp(raw.s[-k - 1])) k++;
+    if (k > 1) { raw.s -= k - 1; raw.off -= k - 1; }
+    raw.len = 0;
+    cui__md_empty_line(c, raw, f->lh);
+}
+typedef struct { const md_line *raw; md_ctx *c; const md_inline *cells; int n; const md_font *f; const uint8_t *align; const float *colw; } md_head;
 static void md_head_cell(cui_ctx *ui, void *user, int k) {
     const md_head *h = user;
     (void)ui;
-    if (k < h->n) md_inline_emit(h->c, &h->cells[k], h->f, h->c->fg2, h->align[k], h->colw[k] - 16);
+    if (k < h->n) md_cell_emit(h->c, &h->cells[k], h->raw[k], h->f, h->c->fg2, h->align[k], h->colw[k] - 16);
 }
 
 static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, int ncols, const uint8_t *align, float *nat) {
@@ -1590,15 +1737,16 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     md_inline *cells = cui__frame_alloc(ui, sizeof(md_inline) * (size_t)((nrows + 1) * ncols));
     int *rowc = cui__frame_alloc(ui, sizeof(int) * (size_t)(nrows + 1));
     float *colw = cui__frame_alloc(ui, sizeof(float) * (size_t)ncols * 2), *floor_w = colw + ncols;
-    md_line raw[MD_MAX_COLS];
+    md_line raw_one[MD_MAX_COLS], *raws = c->ed.on ? cui__frame_alloc(ui, sizeof(md_line) * (size_t)((nrows + 1) * MD_MAX_COLS)) : NULL;
     for (int r = 0; r <= nrows; r++) {
+        md_line *raw = raws ? raws + r * MD_MAX_COLS : raw_one;
         md_line R = L[r == 0 ? i : i + (has_delim ? 2 : 1) + r - 1];
         int nc = md_cells(R, raw, MD_MAX_COLS);
         rowc[r] = CUI_MIN(nc, ncols);
         bool tail = r == nrows && md_tail(c, R);
         for (int k = 0; k < rowc[r]; k++) {
             md_inline *in = &cells[r * ncols + k];
-            md_line C = md_unpipe(c, raw[k]);
+            md_line C = c->ed.on && cui__md_reveal_in(c, raw[k].s, raw[k].len) >= 0 ? raw[k] : md_unpipe(c, raw[k]);   /* (the caret's cell: as written) */
             *in = md_parse_inline(c, C.s, C.len, tail && k == rowc[r] - 1);
             float w = md_runs_width(ui, in, r == 0 ? &hf : &f);
             if (r == 0) { floor_w[k] = w + 16; colw[k] = w + 16; }
@@ -1639,7 +1787,7 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
     cui_table_opts to;
     memset(&to, 0, sizeof to);
     to.compact = true;
-    md_head head = { c, cells, rowc[0], &hf, align, colw };
+    md_head head = { raws ? raws : raw_one, c, cells, rowc[0], &hf, align, colw };
     to.header = md_head_cell;
     to.header_user = &head;
     to.passive = true;   /* a press on it selects its text (cui_selectable) */
@@ -1648,7 +1796,7 @@ static int md_table(md_ctx *c, const md_box *b, const md_line *L, int n, int i, 
         cui_table_row(ui, false);
         for (int k = 0; k < ncols; k++) {
             cui_table_cell(ui);
-            if (k < rowc[r]) md_inline_emit(c, &cells[r * ncols + k], &f, b->fg, align[k], colw[k] - 16);
+            if (k < rowc[r]) md_cell_emit(c, &cells[r * ncols + k], raws ? raws[r * MD_MAX_COLS + k] : (md_line){ "", 0, 0 }, &f, b->fg, align[k], colw[k] - 16);
         }
     }
     cui_table_end(ui);
@@ -1670,7 +1818,15 @@ float cui__md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
     md_line *mut = NULL;   /* L copied once an HTML block ends inside a line: that line's rest put in its place */
     while (i < n) {
         md_line Li = L[i];
-        if (md_blank(Li)) { i++; continue; }
+        if (md_blank(Li)) {
+            if (c->ed.on && cui__md_on_line(c, Li)) {   /* the caret is on it: a line of its own */
+                md_space(c, md_gap_before(c, b, prev, BK_PARA, 0));
+                cui__md_empty_line(c, Li, cui__md_body(c).lh);
+                prev = BK_PARA;
+            }
+            i++;
+            continue;
+        }
         if (b->depth == 0 && c->blk_off && c->nblk < MD_MAX_BLOCKS) { c->blk_off[c->nblk] = Li.off; c->blk_node[c->nblk++] = ui->node_count; }
         int bytes, ind = md_indent(Li, &bytes);
         md_line T = md_skip(Li, bytes), info, content;
@@ -1692,18 +1848,32 @@ float cui__md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             int j = i + 1;
             while (j < n && !md_fence_close(L[j], fch, flen)) j++;
             md_space(c, md_gap_before(c, b, prev, BK_CODE, 0));
+            if (c->ed.on) { c->ed.open = T; if (j < n) c->ed.close = L[j]; }
             w = cui__md_code(c, L + i + 1, j - i - 1, ind, info);
             prev = BK_CODE;
             i = j < n ? j + 1 : n;
         } else if (md_atx(T, &level, &content)) {
             md_space(c, md_gap_before(c, b, prev, BK_HEADING, level));
+            if (c->ed.on && cui__md_on_line(c, Li)) {
+                md_line z = md_trim(T);
+                int k = (int)(content.s - T.s);
+                c->ed.pre = (md_line){ T.s, k, T.off };
+                k += content.len;
+                if (z.len > k) c->ed.post = md_skip(z, k);
+                c->ed.post_line = false;
+            }
             w = cui__md_heading(c, b, level, content.s, content.len, md_tail(c, Li));
             prev = BK_HEADING;
             i++;
         } else if (md_hrule(T)) {
             md_space(c, md_gap_before(c, b, prev, BK_HR, 0));
-            int r = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
-            ui->nodes[r].bg = c->rule_c;
+            if (c->ed.on && cui__md_on_line(c, Li)) cui__md_raw_line(c, md_trim(T), b->w);
+            else {
+                int part = c->ed.on ? cui__md_part(c, T.off, T.off + md_trim(T).len, -1, false) : -1;
+                int r = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
+                ui->nodes[r].bg = c->rule_c;
+                if (part >= 0) cui__md_part_end(c, part);
+            }
             prev = BK_HR;
             i++;
         } else if (T.s[0] == '>') {
@@ -1717,8 +1887,25 @@ float cui__md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
         } else if (c->html && cui__md_html_start(T)) {
             md_pos end;
             bool shows = cui__md_html_shows(T);
+            int part = -1;
+            if (c->ed.on) {
+                end = cui__md_html_extent(c, L, n, i, bytes);
+                int z = end.li < n ? end.li : n - 1;
+                int last = end.li < n && end.col == 0 && z > i ? z - 1 : z, to = L[last].off + (last == end.li && end.col < L[last].len ? end.col : L[last].len);
+                if (cui__md_on(c, T.off, to)) {   /* the caret is in it: what it was written as, whole lines */
+                    md_line none = { "", 0, 0 };
+                    md_space(c, md_gap_before(c, b, prev, BK_CODE, 0));
+                    w = cui__md_code(c, L + i, last - i + 1, 0, none);
+                    best = CUI_MAX(best, w);
+                    prev = BK_CODE;
+                    i = last + 1;
+                    continue;
+                }
+                part = cui__md_part(c, T.off, to, -1, true);
+            }
             if (shows) md_space(c, md_gap_before(c, b, prev, BK_HTML, 0));
             w = cui__md_html_block(c, b, L, n, i, bytes, &end);
+            if (part >= 0) cui__md_part_end(c, part);
             if (shows) prev = BK_HTML;
             if (end.li < n && end.col > 0 && !md_blank(md_skip(L[end.li], end.col))) {   /* the rest of its last line: next */
                 if (!mut) {
@@ -1738,7 +1925,14 @@ float cui__md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
                 md_space(c, md_gap_before(c, b, prev, BK_NOTE, 0));
                 i = md_footnote(c, b, &def, L, n, i, &w);
                 prev = BK_NOTE;
-            } else i++;
+            } else {
+                if (c->ed.on && cui__md_on_line(c, Li)) {
+                    md_space(c, md_gap_before(c, b, prev, BK_PARA, 0));
+                    cui__md_raw_line(c, md_trim(T), b->w);
+                    prev = BK_PARA;
+                }
+                i++;
+            }
         } else {   /* paragraph, or a setext heading */
             int j = i + 1, setext = 0;
             while (j < n && !md_blank(L[j])) {
@@ -1754,6 +1948,7 @@ float cui__md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
             } else if (setext) {
                 int len;
                 const char *s = cui__md_join(c, L + i, j - i, &len);
+                if (c->ed.on && cui__md_on(c, Li.off, L[j].off + L[j].len)) { c->ed.post = md_trim(L[j]); c->ed.post_line = true; }
                 md_space(c, md_gap_before(c, b, prev, BK_HEADING, setext));
                 w = cui__md_heading(c, b, setext, s, len, false);
                 prev = BK_HEADING;
@@ -1762,8 +1957,16 @@ float cui__md_blocks(md_ctx *c, const md_line *L, int n, const md_box *b) {
                 const char *src, *alt;
                 int slen, alen;
                 md_space(c, md_gap_before(c, b, prev, BK_PARA, 0));
-                bool pic = c->image && j - i == 1 && md_lone_image(L[i], &src, &slen, &alt, &alen) &&
-                           cui__md_picture_box(c, b, src, slen, alt, alen, b->w);   /* the app's picture, else its alt text */
+                bool pic = c->image && j - i == 1 && md_lone_image(L[i], &src, &slen, &alt, &alen);
+                if (pic) {
+                    bool on = c->ed.on && cui__md_on_line(c, Li);   /* the caret is on it: what it was written as, above it */
+                    int part = -1;
+                    if (on) { md_paragraph(c, b, L + i, 1); md_space(c, 4 * c->u); }
+                    else if (c->ed.on) part = cui__md_part(c, T.off, T.off + md_trim(T).len, -1, false);
+                    pic = cui__md_picture_box(c, b, src, slen, alt, alen, b->w);   /* the app's picture, else its alt text */
+                    if (part >= 0) { cui__md_part_end(c, part); if (!pic) c->ed.npart--; }
+                    pic |= on;
+                }
                 if (!pic && c->html) pic = cui__md_html_picture(c, b, L + i, j - i);
                 w = pic ? b->w : md_paragraph(c, b, L + i, j - i);
                 prev = BK_PARA;
@@ -1793,7 +1996,9 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
 
     md_ctx c;
     memset(&c, 0, sizeof c);
-    c.ui = ui; c.id = id; c.src = text; c.len = len; c.res = &res;
+    c.ui = ui; c.id = id; c.res = &res;
+    if (o->edit) text = cui__md_edit_open(&c, text, &len, o->edit);   /* (with the composition in it) */
+    c.src = text; c.len = len;
     c.streaming = o->streaming; c.compact = o->compact; c.fit = o->fit_content;
     c.code_spans = o->code_spans; c.code_spans_user = o->code_spans_user;
     c.code_block = o->code_block; c.code_block_user = o->code_block_user;
@@ -1876,11 +2081,12 @@ cui_markdown_result cui_markdown_ex(cui_ctx *ui, const char *id_str, const char 
         k = nl ? (int)(nl - text) : len;
         int e = k;
         if (e > st && text[e - 1] == '\r') e--;
-        if (!(k == len && st == len && n > 0)) { lines[n].s = text + st; lines[n].len = e - st; lines[n].off = st; n++; }
+        if (!(k == len && st == len && n > 0 && !c.ed.on)) { lines[n].s = text + st; lines[n].len = e - st; lines[n].off = st; n++; }
         st = k + 1;
     }
     md_box box = { W, 0, false, c.fg };
-    float natural = cui__md_blocks(&c, lines, len > 0 ? n : 0, &box);
+    float natural = cui__md_blocks(&c, lines, len > 0 || c.ed.on ? n : 0, &box);
+    if (c.ed.on) cui__md_edit_close(&c, root, o->edit);
     rp->nblk = c.nblk;
     rp->blk_off = c.blk_off;
     rp->blk_node = c.blk_node;

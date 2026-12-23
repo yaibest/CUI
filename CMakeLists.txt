@@ -52,6 +52,7 @@ set(CUI_CORE_SOURCES
     src/cui_code.c
     src/cui_markdown.c
     src/cui_markdown_html.c
+    src/cui_markdown_edit.c
     src/cui_selectable.c
     src/cui_editor.c
     src/cui_diff.c

@@ -606,6 +606,20 @@ bool cui__md_html_shows(md_line T) {
 
 /* the HTML block at L[i]'s byte col (cui__md_html_start): built, and *end the byte after it (the rest of that line is the next
  * block's). A comment or a stray closing tag shows nothing */
+/* where that block ends, nothing built */
+md_pos cui__md_html_extent(md_ctx *c, const md_line *L, int n, int i, int col) {
+    md_tag t;
+    int no_end = L[i].len + 1, e = cui__md_tag_at(L[i].s, L[i].len, col, &t, &no_end);
+    if (e < 0) {
+        for (int li = i + 1; li < n; li++)
+            for (int k = 0; k + 2 < L[li].len; k++) if (!memcmp(L[li].s + k, "-->", 3)) return (md_pos){ li, k + 3 };
+        return (md_pos){ n, 0 };
+    }
+    md_pos end = { i, e }, ie;
+    if (!t.comment && !t.close && !t.self && strcmp(t.name, "hr")) md_html_end(c, L, n, t.name, end, (md_pos){ n, 0 }, &ie, &end);
+    return end;
+}
+
 float cui__md_html_block(md_ctx *c, const md_box *b, const md_line *L, int n, int i, int col, md_pos *end) {
     md_tag t;
     int no_end = L[i].len + 1;

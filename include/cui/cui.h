@@ -691,6 +691,10 @@ CUI_API void cui_split_end(cui_ctx *ui);
 CUI_API cui_id cui_make_id(cui_ctx *ui, const char *str);
 CUI_API void cui_push_id(cui_ctx *ui, const char *str);
 CUI_API void cui_push_id_int(cui_ctx *ui, int value);
+/* The scope ids are made in now, and pushing it again elsewhere: an input callback that runs outside the build asks about a
+ * widget by its name (cui_scroll_get, cui_markdown_hit) as the code that built it would. */
+CUI_API cui_id cui_id_scope_now(cui_ctx *ui);
+CUI_API void cui_push_id_scope(cui_ctx *ui, cui_id scope);
 CUI_API void cui_pop_id(cui_ctx *ui);
 /* The id and rectangle of the most recent component (for tooltips, popovers). */
 CUI_API cui_id cui_last_id(cui_ctx *ui);
@@ -2000,6 +2004,21 @@ typedef bool (*cui_md_inline_image_fn)(cui_ctx *ui, void *user, const char *src,
 /* Whether an inline code span (`src/main.c:12`) is a link: it underlines under the pointer, and a click reports its text. */
 typedef bool (*cui_md_code_link_fn)(cui_ctx *ui, void *user, const char *code, int len);
 
+/* A markdown view whose text the app edits as it looks (.edit): the view stays laid out, and draws a caret and a
+ * selection in it; the app keeps the text and moves the caret. Offsets are bytes of text. The marks of the element at
+ * `reveal` are shown, dimmed ("**" around bold words, a heading's "#", a link's address), so they can be edited; a table's
+ * cell shows its own; a code block its fences, HTML and a block the app draws (.code_block) what they were written as. */
+typedef struct cui_md_edit {
+    int caret;                 /* -1: the caret is not in this text */
+    bool upstream;             /* it is at a wrapped row's end, not the start of the next one, which is the same offset */
+    int sel_from, sel_to;      /* the selected bytes; equal: none */
+    int reveal;                /* whose marks are shown: the caret's offset (hold it while the pointer is down, so nothing moves under it); -1 none */
+    const char *preedit;       /* an input method's composition, laid out at the caret and underlined; not in text. NULL none */
+    int preedit_caret;         /* the caret's byte in it */
+    bool focused;              /* the caret is drawn (it blinks) and the input method told where it is */
+} cui_md_edit;
+typedef struct cui_md_pos { int offset; bool upstream; } cui_md_pos;
+
 typedef struct cui_markdown_opts {
     int _;
     cui_size width;            /* default fill */
@@ -2028,6 +2047,7 @@ typedef struct cui_markdown_opts {
     const char *definitions;   /* more text whose link and footnote definitions ([id]: url, [^id]: text) hold in this one: a
                                   document shown a part at a time gives each part all of them; NULL none */
     int definitions_length;    /* its bytes, default strlen */
+    const cui_md_edit *edit;   /* a caret and a selection in the text (see cui_md_edit); NULL: only shown. Read during the call */
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
     const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL; frame memory */
@@ -2050,6 +2070,19 @@ CUI_API bool cui_markdown_apply_task(char *text, const cui_markdown_result *resu
  * preview scrolled together. Returns how many were written to `out` (up to cap). */
 typedef struct cui_markdown_block { int offset; float y, h; } cui_markdown_block;
 CUI_API int cui_markdown_blocks(cui_ctx *ui, const char *id, cui_markdown_block *out, int cap);
+/* An edited view (.edit), asked about its latest layout, in the id scope of the cui_markdown with the same id. All return
+ * false (cui_markdown_stop -1) when it has none: not built with .edit yet, or not in view.
+ *   hit       the offset nearest to a point (screen points, as the pointer's)
+ *   caret     where an offset is: a caret's rectangle
+ *   row       the next row down, or up, from an offset, nearest to want_x; from offset -1: the first row, or the last (up)
+ *   row_edge  the start or the end of the row an offset is on
+ *   stop      the next offset a caret can be at, after (dir 1) or before (-1): marks that are not shown are stepped over;
+ *             dir 0: the offset itself, or the nearest one that is shown */
+CUI_API bool cui_markdown_hit(cui_ctx *ui, const char *id, cui_vec2 at, cui_md_pos *out);
+CUI_API bool cui_markdown_caret(cui_ctx *ui, const char *id, int offset, bool upstream, cui_rect *out);
+CUI_API bool cui_markdown_row(cui_ctx *ui, const char *id, int offset, bool upstream, bool down, float want_x, cui_md_pos *out);
+CUI_API bool cui_markdown_row_edge(cui_ctx *ui, const char *id, int offset, bool upstream, bool end, cui_md_pos *out);
+CUI_API int cui_markdown_stop(cui_ctx *ui, const char *id, int offset, int dir);
 #ifndef __cplusplus
 #define cui_markdown(ui, id, text, ...) cui_markdown_ex((ui), (id), (text), CUI__OPTS(cui_markdown_opts, __VA_ARGS__))
 #define cui_selectable(ui, id, ...) CUI__SCOPE(cui_selectable_begin((ui), (id), CUI__OPTS(cui_selectable_opts, __VA_ARGS__)), cui_selectable_end(ui))
@@ -2065,10 +2098,22 @@ CUI_API int cui_markdown_blocks(cui_ctx *ui, const char *id, cui_markdown_block 
  *     cui_selectable(ui, "answer") { cui_markdown(ui, "md", reply); }
  *
  * Code blocks and text fields keep their own selection. */
+typedef struct cui_text_pointer {
+    bool over;                 /* the pointer is over the text, not over a link or a button in it */
+    bool pressed;              /* the left button went down there this frame, for the `clicks`th time in a row */
+    int clicks;
+    bool held;                 /* it is still down, wherever the pointer is now */
+    bool right;                /* the right button went down there */
+    cui_vec2 at;
+    bool focused;              /* the scope has the keyboard: a press gives it (or cui_request_component_focus with its id) */
+} cui_text_pointer;
 typedef struct cui_selectable_opts {
     int _;
     cui_size width, height;    /* default fill and fit */
     float gap;                 /* between children, as a column */
+    cui_text_pointer *pointer; /* the app moves a caret and a selection of its own through the text (cui_markdown_opts.edit):
+                                  what the pointer does over it is written here, nothing is selected or copied by the scope, and it
+                                  takes the keyboard as a canvas with .component_input does. NULL: it selects */
 } cui_selectable_opts;
 CUI_API void cui_selectable_begin(cui_ctx *ui, const char *id, const cui_selectable_opts *opts);
 CUI_API void cui_selectable_end(cui_ctx *ui);
