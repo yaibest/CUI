@@ -339,6 +339,9 @@ CUI_API void cui_input_preedit(cui_ctx *ui, const char *utf8, int caret);
 CUI_API const char *cui_preedit_text(cui_ctx *ui, int *caret);
 CUI_API void cui_set_text_input_rect(cui_ctx *ui, cui_rect caret);
 CUI_API void cui_input_focus(cui_ctx *ui, bool window_focused);
+/* Whether any of the window can be seen: false while it is minimized, hidden or, where the
+ * platform tells, wholly covered. True until told otherwise, and again with the focus. */
+CUI_API void cui_input_visible(cui_ctx *ui, bool window_visible);
 /* Files dragged from the OS: hover while a drag is over the window (where the
  * platform reports it), then the drop itself. Paths are UTF-8 and copied. */
 CUI_API void cui_input_file_hover(cui_ctx *ui, bool hovering, float x, float y);
@@ -5604,6 +5607,9 @@ CUI_API cui_id cui_focused_id(cui_ctx *ui);
  * cui_hovered_id(ui) == cui_make_id(ui, "row") before cui_canvas(ui, "row", ...). */
 CUI_API cui_id cui_hovered_id(cui_ctx *ui);
 CUI_API bool cui_window_focused(cui_ctx *ui);
+/* False while nobody can see the window (cui_input_visible): an animation of your own needs
+ * no frames then. A window beside the one in use is visible without the focus. */
+CUI_API bool cui_window_visible(cui_ctx *ui);
 
 /* Whether `id` has keyboard focus with its ring showing; for a painter. */
 CUI_API bool cui_focus_visible(cui_ctx *ui, cui_id id);

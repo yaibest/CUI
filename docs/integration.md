@@ -53,6 +53,7 @@ An idle CUI app costs nothing: with no input and nothing animating, `cui_needs_r
 | `cui_input_key(ui, key, down, mods)` | `CUI_KEY_*` and `CUI_MOD_SHIFT`, `CTRL`, `ALT`, `SUPER`. Send key repeats as additional presses |
 | `cui_input_text(ui, utf8)` | Typed characters after keyboard layout and IME processing |
 | `cui_input_focus(ui, focused)` | Window focus changes |
+| `cui_input_visible(ui, visible)` | Nobody can see the window: minimized, hidden or wholly covered. Optional: visible until told otherwise |
 
 ### Component input
 
@@ -76,6 +77,7 @@ Inside the route, `cui_input_repeated` identifies repeated key-down events.
 keys whose presses were handled by the route. Committed text arrives as a
 separate event even if the route handled the preceding key press.
 Use `cui_focused_id` and `cui_window_focused` to inspect focus directly.
+`cui_window_visible` says whether an animation of your own is worth its frames.
 
 ### Platform services
 

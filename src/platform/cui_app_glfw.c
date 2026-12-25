@@ -108,6 +108,7 @@ static void cb_char(GLFWwindow *w, unsigned int cp) {
     cui_input_text(cui__glfw_app(w)->ui, buf);
 }
 static void cb_focus(GLFWwindow *w, int f) { cui_input_focus(cui__glfw_app(w)->ui, f != 0); }
+static void cb_iconify(GLFWwindow *w, int i) { cui_input_visible(cui__glfw_app(w)->ui, i == 0); }
 static void cb_close(GLFWwindow *w) { cui__glfw_app(w)->running = false; }
 static void cb_refresh(GLFWwindow *w) { cui_request_redraw(cui__glfw_app(w)->ui); }
 static void cb_geometry(GLFWwindow *w, int a, int b) { (void)a; (void)b; cui__g(cui__glfw_app(w))->geometry_changed = true; }
@@ -200,6 +201,7 @@ bool cui__plat_init(cui_app *app) {
     glfwSetKeyCallback(g->win, cb_key);
     glfwSetCharCallback(g->win, cb_char);
     glfwSetWindowFocusCallback(g->win, cb_focus);
+    glfwSetWindowIconifyCallback(g->win, cb_iconify);
     glfwSetWindowCloseCallback(g->win, cb_close);
     glfwSetWindowRefreshCallback(g->win, cb_refresh);
     glfwSetDropCallback(g->win, cb_drop);

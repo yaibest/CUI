@@ -81,7 +81,7 @@ typedef struct {
     cui_cursor current_cursor;
     int resize_edge;            /* -1 none, or 0..7 while the pointer sits on a custom_titlebar resize border */
     int last_root_x, last_root_y;
-    bool maximized;             /* cached from _NET_WM_STATE (PropertyNotify) */
+    bool maximized, minimized;  /* cached from _NET_WM_STATE (PropertyNotify) */
     int width, height;     /* pixels */
     float scale;
     GC gc;
@@ -370,7 +370,7 @@ bool cui__plat_init(cui_app *app) {
     swa.background_pixel = ((unsigned long)bg.r << 16) | ((unsigned long)bg.g << 8) | bg.b;
     swa.event_mask = ExposureMask | KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
                      PointerMotionMask | EnterWindowMask | LeaveWindowMask | StructureNotifyMask | FocusChangeMask |
-                     PropertyChangeMask;
+                     PropertyChangeMask | VisibilityChangeMask;
     x->event_mask = swa.event_mask;
     x->width = (int)(app->desc.width * x->scale);
     x->height = (int)(app->desc.height * x->scale);
@@ -967,6 +967,11 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
             cui_request_redraw(ui);
         }
         break;
+    /* unmapped: minimized or hidden. Mapped again, a VisibilityNotify says how much is seen; under a compositing
+     * window manager a covered window counts as seen (its picture is kept whole) */
+    case UnmapNotify: cui_input_visible(ui, false); break;
+    case MapNotify: cui_input_visible(ui, true); break;
+    case VisibilityNotify: cui_input_visible(ui, ev->xvisibility.state != VisibilityFullyObscured); break;
     case Expose:
         app->force_present = true;
         cui_request_redraw(ui);
@@ -975,6 +980,7 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
         if (ev->xproperty.atom == x->net_wm_state) {
             bool max = false, min = false;
             cui__x11_read_state(x, &max, &min);
+            if (min != x->minimized) { x->minimized = min; cui_input_visible(ui, !min); }   /* (some keep it mapped) */
             if (max != x->maximized) {
                 x->maximized = max;
                 if (max) cui__x11_update_resize_cursor(x, -1);

@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_window_visible` (from `cui_input_visible`): whether any of the window can be seen, so an app's own animations go on in a window beside the one in use and stop when nobody sees them. The backends tell when it is minimized or hidden; macOS also when it is wholly covered, on another space or behind the lock screen, X11 also when it is covered with no compositor running. See [Integration](docs/integration.md#input-reference).
 - `cui_markdown_opts.edit` (`cui_md_edit`): a markdown view edited as it looks. The app keeps the text and moves a caret in it; the view draws the caret, a selection and an input method's composition in the laid out words, and shows the marks of the element the caret is in (`**`, `#`, a link's address), dimmed. `cui_markdown_hit`, `cui_markdown_caret`, `cui_markdown_row`, `cui_markdown_row_edge` and `cui_markdown_stop` ask its latest layout. See [Markdown view](docs/components-more.md#markdown-view).
 - `cui_markdown_block_at` (`cui_md_block_info`): in an edited markdown view, the table or fenced code block at a point, with the row and column there, their rectangles and where their cells are in the text, for buttons an app puts around it.
 - `cui_table_opts.grid` and `cui_markdown_opts.table_grid`: a line between a table's columns too, for cells with little or nothing in them.

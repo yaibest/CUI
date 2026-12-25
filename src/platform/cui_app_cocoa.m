@@ -358,6 +358,15 @@ static void cui__mac_wake(void) {
 - (void)windowDidChangeBackingProperties:(NSNotification *)n { (void)n; if (self.gl) [self.gl update]; cui_request_redraw(self.app->ui); }
 - (void)windowDidBecomeKey:(NSNotification *)n { (void)n; cui_input_focus(self.app->ui, true); }
 - (void)windowDidResignKey:(NSNotification *)n { (void)n; cui_input_focus(self.app->ui, false); }
+/* Covered by other windows, minimized, hidden, on another space or behind the lock screen. The notification may come
+ * without an event, so a loop asleep in nextEventMatchingMask: is woken for the frame. */
+- (void)windowDidChangeOcclusionState:(NSNotification *)n {
+    (void)n;
+    bool visible = (self.window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+    if (visible == cui_window_visible(self.app->ui)) return;
+    cui_input_visible(self.app->ui, visible);
+    cui__mac_wake();
+}
 @end
 
 static CUIPlat *cui__p(cui_app *app) { return (__bridge CUIPlat *)app->plat; }

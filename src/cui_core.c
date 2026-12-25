@@ -245,7 +245,7 @@ cui_ctx *cui_create(const cui_ctx_desc *desc) {
     ui->state_buckets = cui__alloc(ui, sizeof(int) * (size_t)ui->bucket_count);
     for (int i = 0; i < ui->bucket_count; i++) ui->state_buckets[i] = -1;
     ui->state_free = -1;
-    ui->window_focused = true;
+    ui->window_focused = ui->window_visible = true;
     ui->wakeup = -1;
     ui->settle_frames = 2;
     ui->toast_next_handle = 1;
@@ -711,11 +711,18 @@ void cui_input_text(cui_ctx *ui, const char *utf8) {
     cui__poke(ui);
 }
 
+void cui_input_visible(cui_ctx *ui, bool visible) {
+    if (visible == ui->window_visible) return;
+    ui->window_visible = visible;
+    cui__poke(ui);
+}
+
 void cui_input_focus(cui_ctx *ui, bool focused) {
     const cui_input_event event = { .kind = CUI_INPUT_FOCUS, .focused = focused };
     if (cui__input_handled(ui, &event)) return;
     bool was = ui->window_focused;
     ui->window_focused = focused;
+    if (focused) ui->window_visible = true;   /* (a platform that reports only the hiding) */
     if (focused && !was) ui->caret_time = ui->time;   /* it blinks again from here */
     if (!focused && was) cui__close_popups_on_blur(ui);   /* another window or app took the keyboard: menus and popovers go */
     if (!focused) {
@@ -884,6 +891,7 @@ bool cui_component_has_input(cui_ctx *ui, cui_id id) {
 
 bool cui_input_repeated(cui_ctx *ui) { return ui->component_input.repeated; }
 bool cui_window_focused(cui_ctx *ui) { return ui->window_focused; }
+bool cui_window_visible(cui_ctx *ui) { return ui->window_visible; }
 bool cui_key_action_down(cui_ctx *ui, cui_key key) {
     return cui_key_down(ui, key) && !ui->component_input.blocked_keys[key];
 }

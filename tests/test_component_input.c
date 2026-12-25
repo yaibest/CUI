@@ -253,6 +253,24 @@ static void test_cursor(cui_ctx *ui) {
     cui_set_platform(ui, NULL);
 }
 
+/* whether anybody can see the window: told by the host, true until then */
+static void test_visible(cui_ctx *ui) {
+    CHECK(cui_window_visible(ui));
+    cui_input_focus(ui, false);
+    CHECK(cui_window_visible(ui));   /* beside the window in use */
+    for (int i = 0; i < 4; i++) { cui_begin_frame(ui, 1.0f / 60); cui_end_frame(ui); }
+    CHECK(!cui_needs_redraw(ui));
+    cui_input_visible(ui, true);
+    CHECK(!cui_needs_redraw(ui));    /* no news, no frame */
+    cui_input_visible(ui, false);
+    CHECK(!cui_window_visible(ui) && cui_needs_redraw(ui));
+    cui_input_visible(ui, true);
+    CHECK(cui_window_visible(ui));
+    cui_input_visible(ui, false);
+    cui_input_focus(ui, true);
+    CHECK(cui_window_visible(ui));   /* with the focus it is seen */
+}
+
 /* the caret blinks (a frame every half second) only while the window has the focus */
 static void test_caret_rests(cui_ctx *ui) {
     static char text[32] = "abc";
@@ -286,6 +304,7 @@ int main(void) {
     test_cursor(ui);
     test_ctrl_tab_release(ui);
     test_modal_canvas_with_popovers(ui);
+    test_visible(ui);
     test_caret_rests(ui);
     cui_destroy(ui);
     cui_sw_destroy(sw);

@@ -631,7 +631,7 @@ struct cui_ctx {
     struct { bool key_down; bool waiting; int mods; } late_mods;
     char text_in[256]; int text_in_len;
     struct { char text[256]; int len, caret; } preedit;   /* the input method's text being composed (cui_input_preedit) */
-    bool window_focused;
+    bool window_focused, window_visible;
     bool input_this_frame;
 
     /* theme */

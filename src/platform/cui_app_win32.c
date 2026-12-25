@@ -381,10 +381,13 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         if (w) {
             w->width = LOWORD(lp);
             w->height = HIWORD(lp);
+            if (wp == SIZE_MINIMIZED) cui_input_visible(ui, false);
+            else if (IsWindowVisible(hwnd)) cui_input_visible(ui, true);
             cui_request_redraw(ui);
             if (w->in_size_move && w->width > 0 && w->height > 0) cui__app_live_frame(app);
         }
         return 0;
+    case WM_SHOWWINDOW: cui_input_visible(ui, wp && !IsIconic(hwnd)); break;   /* (covered by other windows: Windows does not tell) */
     case WM_ENTERSIZEMOVE: if (w) w->in_size_move = true; return 0;
     case WM_SYSCOMMAND: {   /* the title bar's buttons and double-click, the taskbar */
         UINT cmd = (UINT)wp & 0xFFF0;
