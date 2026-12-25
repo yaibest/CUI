@@ -175,7 +175,9 @@ int cui__text_hit(cui_ctx *ui, cui_font font, float size, const char *text, int 
 /* Word wrap into lines. Returns line count; writes up to max lines. */
 int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
                    cui_text_layout_line *lines, int max_lines);
-/* The same, and a line may also break before any character inside [free_from, free_to) (an input method's composition) */
+/* For text being edited: every line as full as it can be (cui__text_wrap may draw the lines in for a better looking
+ * end), and a line may also break before any character inside [free_from, free_to) (an input method's composition;
+ * -1: none) */
 int cui__text_wrap_ex(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
                       cui_text_layout_line *lines, int max_lines, int free_from, int free_to);
 float cui__text_min_width(cui_ctx *ui, cui_font font, float size, const char *text, int len);

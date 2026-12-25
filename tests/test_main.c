@@ -5656,6 +5656,38 @@ static void test_composition_wrap(void) {
     cui_destroy(ui);
 }
 
+/* text being typed fills its lines: the pass that keeps a paragraph from ending in one lone word is not for a text
+ * area, where it moved the breaks a fifth of the width in as one typed; and in text without spaces between its words a
+ * last line of many characters is no lone word */
+static void test_cjk_wrap_fills(void) {
+    printf("text: Chinese with a few spaces in it fills its lines\n");
+    cui_ctx *ui = new_ctx();
+    run(ui, build_empty, NULL, 1);
+    /* the message this was seen with: two spaces before the last line, none in it */
+    const char *t = "结合分析下，当前产品形态。因为我们的产品很复杂，所以部署更新也很复杂。我们的产品主要是docker部署，但是还有一些"
+                    "监测工具，是linux service部署。然后，我们的产品可能几个docker之间要共享一些环境变量。比如 数据库等，所以也是"
+                    "比较麻烦的。然后，我们的";
+    int len = (int)strlen(t);
+    float word = cui_measure_text(ui, CUI_FONT_BODY, 14, "docker", 6).width + 3 * 14;   /* a word, and characters kept with it */
+    float worst_edit = 0, worst_text = 0;
+    struct cui_text_layout_line lines[32];
+    for (float w = 300; w <= 900; w += 5) {
+        int n = cui__text_wrap_ex(ui, CUI_FONT_BODY, 14, t, len, w, lines, 32, -1, -1);
+        for (int i = 0; i < n - 1; i++) worst_edit = w - lines[i].width > worst_edit ? w - lines[i].width : worst_edit;
+        n = cui__text_wrap(ui, CUI_FONT_BODY, 14, t, len, w, lines, 32);
+        for (int i = 0; i < n - 1; i++) worst_text = w - lines[i].width > worst_text ? w - lines[i].width : worst_text;
+    }
+    if (worst_edit > word || worst_text > word) printf("  empty at a line's end: typed %.0f, text %.0f (at most %.0f)\n", worst_edit, worst_text, word);
+    CHECK(worst_edit <= word);
+    CHECK(worst_text <= word);
+    /* words with spaces, typed: the last one alone on its line stays there */
+    const char *e = "one two three four five six seven";
+    float full = cui_measure_text(ui, CUI_FONT_BODY, 14, e, (int)strlen(e)).width;
+    int n = cui__text_wrap_ex(ui, CUI_FONT_BODY, 14, e, (int)strlen(e), full - 1, lines, 32, -1, -1);
+    CHECK(n == 2 && lines[1].start == (int)strlen(e) - 5);
+    cui_destroy(ui);
+}
+
 /* truncated labels -------------------------------------------------------- */
 
 typedef struct { float w; int clicks; } trunc_ctx;
@@ -11871,6 +11903,7 @@ int main(void) {
     test_scroll_fade();
     test_pretty_wrap();
     test_composition_wrap();
+    test_cjk_wrap_fills();
     test_truncated_tooltip();
     test_tooltip_hover_delay();
     test_truncated_tooltip_covered();

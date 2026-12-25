@@ -680,8 +680,16 @@ static int cui__text_wrap_greedy(cui_ctx *ui, cui_font font, float size, const c
     return count;
 }
 
-static bool cui__span_has_space(const char *text, int s, int e) {
-    for (int i = s; i < e; i++) if (text[i] == ' ' || text[i] == '\t') return true;
+/* Whether a line may break inside [s, e): more than one word. Chinese and Japanese have no spaces between theirs, so
+ * a last line of many characters is no lone word. */
+static bool cui__span_breaks(const char *text, int s, int e) {
+    uint32_t prev = 0;
+    while (s < e) {
+        uint32_t c;
+        s += cui__utf8_decode(text + s, e - s, &c);
+        if (cui__is_space(c) || (prev && cui__cjk_break(prev, c))) return true;
+        prev = c;
+    }
     return false;
 }
 static int cui__span_spaces(const char *text, int s, int e) {
@@ -690,14 +698,8 @@ static int cui__span_spaces(const char *text, int s, int e) {
     return n;
 }
 
-/* Greedy wrapping, then a "pretty" pass: when the last line would be a single
- * word under a line of three or more, wrap a little narrower so a second word
- * comes down with it. The line count never changes, so neither does the height. */
-int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
-                   cui_text_layout_line *lines, int max_lines) {
-    return cui__text_wrap_ex(ui, font, size, text, len, width, lines, max_lines, -1, -1);
-}
-
+/* Greedy wrapping only, every line as full as it can be: text being edited, whose breaks must not move while the end
+ * of it is typed. */
 int cui__text_wrap_ex(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
                       cui_text_layout_line *lines, int max_lines, int free_from, int free_to) {
 #ifdef CUI_TEXT_SHAPING
@@ -749,15 +751,26 @@ int cui__text_wrap_ex(cui_ctx *ui, cui_font font, float size, const char *text, 
         return n;
     }
 #endif
+    return cui__text_wrap_greedy(ui, font, size, text, len, width, lines, max_lines, free_from, free_to);
+}
+
+/* Greedy wrapping, then a "pretty" pass: when the last line would be a single
+ * word under a line of three or more, wrap a little narrower so a second word
+ * comes down with it. The line count never changes, so neither does the height. */
+int cui__text_wrap(cui_ctx *ui, cui_font font, float size, const char *text, int len, float width,
+                   cui_text_layout_line *lines, int max_lines) {
+#ifdef CUI_TEXT_SHAPING
+    if (cui__text_needs_shaping(ui, text, len)) return cui__text_wrap_ex(ui, font, size, text, len, width, lines, max_lines, -1, -1);
+#endif
     enum { CAP = 96 };
     cui_text_layout_line tmp[CAP];
-    int n = cui__text_wrap_greedy(ui, font, size, text, len, width, tmp, CAP, free_from, free_to);
+    int n = cui__text_wrap_greedy(ui, font, size, text, len, width, tmp, CAP, -1, -1);
     bool orphan = false;
     if (n >= 2 && n <= CAP) {
         const cui_text_layout_line *a = &tmp[n - 2], *b = &tmp[n - 1];
         bool same_paragraph = true;
         for (int i = a->end; i < b->start; i++) if (text[i] == '\n') { same_paragraph = false; break; }
-        orphan = same_paragraph && b->end > b->start && !cui__span_has_space(text, b->start, b->end) && cui__span_spaces(text, a->start, a->end) >= 2;
+        orphan = same_paragraph && b->end > b->start && !cui__span_breaks(text, b->start, b->end) && cui__span_spaces(text, a->start, a->end) >= 2;
     }
     /* headings balance their lines: the narrowest width that keeps the same
      * number of lines, so a title breaks into even halves, not a full line
@@ -770,11 +783,11 @@ int cui__text_wrap_ex(cui_ctx *ui, cui_font font, float size, const char *text, 
             float lo = width * 0.5f, hi = width, best = width;
             for (int k = 0; k < 9; k++) {
                 float mid = (lo + hi) * 0.5f;
-                if (cui__text_wrap_greedy(ui, font, size, text, len, mid, alt, CAP, free_from, free_to) == n) { best = mid; hi = mid; }
+                if (cui__text_wrap_greedy(ui, font, size, text, len, mid, alt, CAP, -1, -1) == n) { best = mid; hi = mid; }
                 else lo = mid;
             }
             if (best < width) {
-                int m = cui__text_wrap_greedy(ui, font, size, text, len, best + 0.5f, alt, CAP, free_from, free_to);
+                int m = cui__text_wrap_greedy(ui, font, size, text, len, best + 0.5f, alt, CAP, -1, -1);
                 if (m == n) {
                     if (lines) for (int i = 0; i < m && i < max_lines; i++) lines[i] = alt[i];
                     return m;
@@ -786,16 +799,16 @@ int cui__text_wrap_ex(cui_ctx *ui, cui_font font, float size, const char *text, 
         cui_text_layout_line alt[CAP];
         for (int k = 1; k <= 10; k++) {
             float w = width * (1.0f - 0.03f * (float)k);
-            int m = cui__text_wrap_greedy(ui, font, size, text, len, w, alt, CAP, free_from, free_to);
+            int m = cui__text_wrap_greedy(ui, font, size, text, len, w, alt, CAP, -1, -1);
             if (m != n) break;   /* would add a line: keep the original */
-            if (cui__span_has_space(text, alt[m - 1].start, alt[m - 1].end)) {
+            if (cui__span_breaks(text, alt[m - 1].start, alt[m - 1].end)) {
                 if (lines) for (int i = 0; i < m && i < max_lines; i++) lines[i] = alt[i];
                 return m;
             }
         }
     }
     if (lines) for (int i = 0; i < n && i < max_lines && i < CAP; i++) lines[i] = tmp[i];
-    if (n > CAP && lines) return cui__text_wrap_greedy(ui, font, size, text, len, width, lines, max_lines, free_from, free_to);
+    if (n > CAP && lines) return cui__text_wrap_greedy(ui, font, size, text, len, width, lines, max_lines, -1, -1);
     return n;
 }
 

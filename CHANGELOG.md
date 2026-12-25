@@ -168,6 +168,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Text areas and the chat composer: every line is filled while typing. The pass that keeps a paragraph from ending on one lone word ran on edited text too and could draw its lines in by up to 30 %. In any wrapped text, a last line of Chinese or Japanese without spaces is no longer taken for one word.
 - Markdown: a line breaks between Chinese, Japanese and Korean characters after a word, a link or code too, instead of taking the whole run to the next line, and never before a closing mark or after an opening one. `**` and `~~` work beside those characters without a space (`**foo()**是`), and a bare URL ends where they go on after it. A table's header keeps its links and code, `\|` in a cell is a pipe.
 - Text: a line no longer ends with an opening bracket or quote of Chinese, Japanese or Korean.
 - A window without the keyboard focus no longer draws two frames a second for a text field's blinking caret: the caret stands still, shown, and blinks again from the moment the window is back.
