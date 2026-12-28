@@ -10293,6 +10293,56 @@ static void test_title_bar_system_buttons(void) {
     cui_destroy(ui);
 }
 
+/* A bar the app paints itself: drag areas between its controls, and its own maximize button. */
+typedef struct { bool popup; int areas, clicks; } dbar_ctx;
+static void build_dbar(cui_ctx *ui, void *u) {
+    dbar_ctx *t = u;
+    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(34)) {
+        cui_window_drag_area(ui, "left", CUI_PX(60), CUI_FILL);
+        cui_canvas(ui, "tool", CUI_PX(40), CUI_FILL, NULL, NULL, 0);
+        cui_window_drag_area(ui, "mid", CUI_FILL, CUI_FILL);
+        if (cui_canvas(ui, "max", CUI_PX(46), CUI_FILL, NULL, NULL, 0).clicked) t->clicks++;
+        cui_window_maximize_button(ui);
+        cui_canvas(ui, "close", CUI_PX(46), CUI_FILL, NULL, NULL, 0);
+    }
+    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(20))
+        for (int k = 0; k < t->areas; k++) {
+            char id[16];
+            snprintf(id, sizeof id, "more%d", k);
+            cui_window_drag_area(ui, id, CUI_PX(10), CUI_FILL);
+        }
+    if (t->popup) cui_dialog(ui, "Over it", &t->popup) cui_label(ui, "text");
+}
+static void test_window_drag_area(void) {
+    printf("title bar: the app's own, drag areas and a maximize button\n");
+    tbar_ctx sys = { .custom = true, .system_draws = true, .system_buttons = { 13, 12, 54, 16 } };
+    cui_ctx *ui = tbar_ctx_new(&sys);
+    dbar_ctx t = { .areas = 0 };
+    run(ui, build_dbar, &t, 2);
+    cui_rect mid = rect_of(ui, cui_make_id(ui, "mid")), mx = rect_of(ui, cui_make_id(ui, "max"));
+    CHECK(mid.x == 100 && mid.h == 34 && mx.w == 46);
+    CHECK(!cui_needs_redraw(ui));   /* (the left one is under the system's buttons: it leaves no room and asks for no frame) */
+    CHECK(cui_title_bar_hit_test(ui, 30, 17) == CUI_TITLE_BAR_CAPTION);
+    CHECK(cui_title_bar_hit_test(ui, 80, 17) == CUI_TITLE_BAR_NONE);
+    CHECK(cui_title_bar_hit_test(ui, mid.x + mid.w / 2, 17) == CUI_TITLE_BAR_CAPTION);
+    CHECK(cui_title_bar_hit_test(ui, center(mx).x, 17) == CUI_TITLE_BAR_MAXIMIZE);
+    CHECK(cui_title_bar_hit_test(ui, mx.x + mx.w + 20, 17) == CUI_TITLE_BAR_NONE);
+    CHECK(cui_title_bar_hit_test(ui, mid.x + 20, 60) == CUI_TITLE_BAR_NONE);
+    click_at(ui, build_dbar, &t, center(mx).x, 17);
+    CHECK(t.clicks == 1);
+    t.popup = true;
+    run(ui, build_dbar, &t, 3);
+    CHECK(cui_title_bar_hit_test(ui, mid.x + 20, 17) == CUI_TITLE_BAR_NONE);
+    CHECK(cui_title_bar_hit_test(ui, center(mx).x, 17) == CUI_TITLE_BAR_NONE);
+    t.popup = false;
+    /* the thirteenth more is the sixteenth in all, the next one no longer counts */
+    t.areas = 14;
+    run(ui, build_dbar, &t, 30);
+    CHECK(cui_title_bar_hit_test(ui, 125, 44) == CUI_TITLE_BAR_CAPTION);
+    CHECK(cui_title_bar_hit_test(ui, 135, 44) == CUI_TITLE_BAR_NONE);
+    cui_destroy(ui);
+}
+
 static void test_title_bar(void) {
     printf("title bar: caption, window buttons, segments and fallback\n");
     tbar_ctx t = { .custom = true, .resizable = true, .sidebar = true };
@@ -21702,6 +21752,7 @@ int main(void) {
     test_chrome();
     test_title_bar();
     test_title_bar_system_buttons();
+    test_window_drag_area();
     test_dock();
     test_virtual_list();
     test_split_minimums();

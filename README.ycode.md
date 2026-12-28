@@ -24,7 +24,7 @@ To take a newer upstream: merge it into this branch (`git merge`, never a rebase
 | `cui_missing_glyphs` | per-character system font fallback |
 | `cui_syntax_span`, `.spans`, `.code_spans`, `cui_theme.syntax[]`, 13 more built-in languages | ycode's own highlighter and colors |
 | twelve finer `cui_syntax_kind`s (`BUILTIN` … `WARNING`), `cui_theme.syntax[CUI_SYNTAX_SLOTS]` | a theme colors each of ycode's 21 token kinds on its own (docs/design/editor/custom-syntax.md, Y1) |
-| `cui_app_desc.custom_titlebar`, `cui_app_drag_window` (Cocoa, Win32, X11) | the app's own title bar (macOS transparent titlebar; Windows borderless `WM_NCCALCSIZE` + `HTCAPTION` drag + Win11 rounded corners; X11 Motif borderless + `_NET_WM_MOVERESIZE` drag/edge resize) |
+| `cui_app_desc.custom_titlebar`, `cui_app_drag_window` (Cocoa, Win32, X11), `cui_window_drag_area`, `cui_window_maximize_button` (over upstream's `cui_title_bar_hit_test`) | the app's own title bar (macOS transparent titlebar; Windows upstream's frame, snap layouts over our maximize button; X11 Motif borderless + `_NET_WM_MOVERESIZE` drag/edge resize) |
 | `cui_set_theme_builder` | the app's theme animating with light/dark |
 | `cui_font_set_plain_advances` | text widths like the editor it follows |
 | `cui_app_desc.hidden` (no Dock, no focus on macOS) | silent self tests |

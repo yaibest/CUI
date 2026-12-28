@@ -962,7 +962,6 @@ void cui_status_bar_progress_ex(cui_ctx *ui, float value, const cui_status_progr
 /* ------------------------------------------------------------------------ */
 
 #define CUI__WINDOW_BUTTON_W 46.0f   /* as wide as the system's own on Windows */
-#define CUI__TITLE_BARS (int)(sizeof ((cui__title_bar_list *)0)->bars / sizeof (cui_id))
 
 typedef struct { cui_window_frame frame; bool buttons, dim; } cui__title_bar_build;
 typedef struct { cui_window_button kind; cui_color c; } cui__window_glyph;
@@ -1121,6 +1120,29 @@ void cui_title_bar_end(cui_ctx *ui) {
     cui_pop_id(ui);
     cui__close(ui);
     ui->building.title_bar = NULL;
+}
+
+/* a part of a bar the app paints itself: listed as a segment that leaves no room */
+static void cui__title_bar_part(cui_ctx *ui, cui_id id) {
+    cui__title_bar_list *now = &ui->title_bar.now;
+    cui__title_bar_segment(ui, id);
+    if (now->bars[now->count - 1] == id) now->room[now->count - 1] = -1;
+}
+
+void cui_window_drag_area(cui_ctx *ui, const char *id_str, cui_size width, cui_size height) {
+    cui_id id = cui_make_id(ui, id_str);
+    int i = cui__node_new(ui, id);
+    ui->nodes[i].w = width;
+    ui->nodes[i].h = height;
+    cui__title_bar_part(ui, id);
+    ui->last_id = id;
+    ui->last_node = i;
+}
+
+void cui_window_maximize_button(cui_ctx *ui) {
+    if (!ui->last_id) return;
+    cui__title_bar_part(ui, ui->last_id);
+    ui->title_bar.now.maximize = ui->last_id;
 }
 
 /* ------------------------------------------------------------------------ */

@@ -151,12 +151,19 @@ Win32 software windows created with `cui_app_create_with_backdrop` keep their na
 cui_app_run(&(cui_app_desc){ .title = "Workspace", .custom_title_bar = true }, frame, NULL);
 ```
 
-An app that draws its own title bar (tabs in it, say) sets `custom_titlebar`. On macOS the content then reaches the window's top edge under a transparent title bar with no title; the window buttons stay, centered in the top `titlebar_height` points with the close button's left edge at `titlebar_buttons_left`. Start a window drag from a left press in your bar with `cui_app_drag_window(NULL)` and call `cui_app_titlebar_double_click(NULL)` on a double click there; `cui_app_titlebar_buttons_end(NULL)` says where the buttons end so the bar can start after them (0 in full screen). Other platforms keep the system title bar for now.
+An app that paints the whole bar itself (tabs in it, say) sets `custom_titlebar` instead. It works on macOS, Windows and X11; everywhere else the system keeps its title bar. The empty parts of the bar are [`cui_window_drag_area`](components-more.md#title-bar)s: the system moves the window by them, and a double click there maximizes it, or does what the user chose on macOS. On Windows and X11 the app draws the window buttons too: `cui_app_minimize`, `cui_app_maximize` or `cui_app_restore`, and `cui_app_quit`. After the maximize button call `cui_window_maximize_button`, which opens the snap layouts over it on Windows 11.
+
+On macOS the content reaches the window's top edge under a transparent title bar with no title. The system's window buttons stay, centered in the top `titlebar_height` points with the close button's left edge at `titlebar_buttons_left` (0 for either: where they are in `cui_title_bar`), and `cui_app_titlebar_buttons_end(NULL)` says where they end, so the bar can start after them (0 in full screen).
 
 ```c
 cui_app *app = cui_app_create(&(cui_app_desc){ .title = "Editor", .custom_titlebar = true,
                                                .titlebar_height = 52, .titlebar_buttons_left = 20 });
+
+/* in the frame, for each empty part of the bar */
+cui_window_drag_area(ui, "drag", CUI_FILL, CUI_FILL);
 ```
+
+A control that is dragged for something else in the bar can start a window drag itself from a left press with `cui_app_drag_window(NULL)`, and `cui_app_titlebar_double_click(NULL)` does what a double click on the bar does.
 
 `cui_app_native_window` returns the system's handle (an `HWND`, an `NSWindow *`, an X11 `Window`, a Wayland `wl_surface *`, an `SDL_Window *` or a `GLFWwindow *`) for the things CUI does not wrap, such as a window icon or a system tray entry. An X11 or Wayland call also needs the connection the window belongs to: `cui_app_native_display` returns the X11 backend's `Display *` or the Wayland backend's `wl_display *`, which must stay open, and `NULL` everywhere else. `cui_app_backend` names the backend in use.
 

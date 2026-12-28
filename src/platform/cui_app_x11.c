@@ -85,6 +85,9 @@ typedef struct {
     cui_cursor current_cursor;
     int resize_edge;            /* -1 none, or 0..7 while the pointer sits on a custom_titlebar resize border */
     int last_root_x, last_root_y;
+    Time caption_time;          /* the last press on the app's own title bar, 0 after a double click */
+    int caption_x, caption_y;   /* where, on the root window */
+    bool caption_held;          /* that press is still down and has not moved the window */
     bool maximized, minimized;  /* cached from _NET_WM_STATE (PropertyNotify) */
     int width, height;     /* pixels */
     float scale;
@@ -730,6 +733,24 @@ static void cui__x11_moveresize(cui__x11 *x, int rx, int ry, long dir) {
     XFlush(x->dpy);
 }
 
+static bool cui__x11_near_caption_press(const cui__x11 *x, int rx, int ry) {
+    float slop = 4 * x->scale;
+    return fabsf((float)(rx - x->caption_x)) <= slop && fabsf((float)(ry - x->caption_y)) <= slop;
+}
+
+/* A press on the empty part of the app's own title bar. The second of two close together maximizes
+ * the window or puts it back. The move starts once the pointer has moved with the button down: the
+ * window manager takes the pointer for it, and would take the second press too. */
+static void cui__x11_caption_press(cui_app *app, const XButtonEvent *b) {
+    cui__x11 *x = cui__x(app);
+    bool twice = x->caption_time && b->time - x->caption_time < 400 && cui__x11_near_caption_press(x, b->x_root, b->y_root);
+    x->caption_time = twice ? 0 : b->time;
+    x->caption_x = b->x_root;
+    x->caption_y = b->y_root;
+    x->caption_held = !twice;
+    if (twice) cui__plat_titlebar_double_click(app);
+}
+
 static int cui__x11_resize_edge(const cui_app *app, const cui__x11 *x, int mx, int my) {
     if (!app->title_bar || app->desc.fixed_size || x->maximized) return -1;
     int e = (int)(5.0f * x->scale + 0.5f);
@@ -1042,6 +1063,12 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
     case MotionNotify:
         x->last_root_x = ev->xmotion.x_root;
         x->last_root_y = ev->xmotion.y_root;
+        if (x->caption_held && !cui__x11_near_caption_press(x, ev->xmotion.x_root, ev->xmotion.y_root)) {
+            x->caption_held = false;
+            x->caption_time = 0;
+            cui__x11_moveresize(x, x->caption_x, x->caption_y, 8 /* _NET_WM_MOVERESIZE_MOVE */);
+            break;
+        }
         if (app->title_bar && !cui_mouse_down(ui, CUI_MOUSE_LEFT))
             cui__x11_update_resize_cursor(x, cui__x11_resize_edge(app, x, ev->xmotion.x, ev->xmotion.y));
         cui_input_mouse_move(ui, ev->xmotion.x / s, ev->xmotion.y / s);
@@ -1059,6 +1086,7 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
         unsigned int b = ev->xbutton.button;
         x->last_root_x = ev->xbutton.x_root;
         x->last_root_y = ev->xbutton.y_root;
+        if (b == Button1) x->caption_held = false;
         if (down && b == Button1) {
             int edge = cui__x11_resize_edge(app, x, ev->xbutton.x, ev->xbutton.y);
             if (edge >= 0) {
@@ -1067,6 +1095,11 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
             }
         }
         cui_input_mouse_move(ui, ev->xbutton.x / s, ev->xbutton.y / s);
+        if (down && b == Button1 && app->title_bar && !cui__plat_is_fullscreen(app) &&
+            cui_title_bar_hit_test(ui, ev->xbutton.x / s, ev->xbutton.y / s) == CUI_TITLE_BAR_CAPTION) {
+            cui__x11_caption_press(app, &ev->xbutton);
+            break;
+        }
         if (b == Button1) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, down);
         else if (b == Button2) cui_input_mouse_button(ui, CUI_MOUSE_MIDDLE, down);
         else if (b == Button3) cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, down);

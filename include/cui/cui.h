@@ -455,8 +455,8 @@ typedef struct cui_platform_iface {
 } cui_platform_iface;
 CUI_API void cui_set_platform(cui_ctx *ui, const cui_platform_iface *platform);
 /* For a platform layer whose window_frame hook returns true: what the last frame's cui_title_bar
- * has at x, y (window points). CUI_TITLE_BAR_CAPTION moves the window: the bar's empty space and
- * its title. CUI_TITLE_BAR_MAXIMIZE is the maximize button, where Windows 11 offers its snap
+ * (or cui_window_drag_area) has at x, y (window points). CUI_TITLE_BAR_CAPTION moves the window: the
+ * bar's empty space and its title. CUI_TITLE_BAR_MAXIMIZE is the maximize button, where Windows 11 offers its snap
  * layouts. CUI_TITLE_BAR_NONE is everything else: the controls, a popup or a dialog over the bar,
  * any point while a control is being dragged, and every point of a frame without a title bar. */
 typedef enum cui_title_bar_hit { CUI_TITLE_BAR_NONE = 0, CUI_TITLE_BAR_CAPTION, CUI_TITLE_BAR_MAXIMIZE } cui_title_bar_hit;
@@ -4211,7 +4211,7 @@ CUI_API void cui_status_bar_progress_ex(cui_ctx *ui, float value, const cui_stat
  *
  * A sidebar can reach up into the title bar: put a segment with .no_window_buttons at the top of
  * the sidebar and the main one at the top of the content beside it. Each segment moves the
- * window; up to four make up the title bar of one frame.
+ * window; up to sixteen make up the title bar of one frame.
  *
  *     cui_title_bar(ui, "title", .icon = CUI_ICON_NOTEBOOK_PEN, .title = "Notes") {
  *         cui_search(ui, "find", query, sizeof query, .size = CUI_SIZE_SM, .width = CUI_PX(240));
@@ -4228,6 +4228,16 @@ typedef struct cui_title_bar_opts {
 } cui_title_bar_opts;
 CUI_API void cui_title_bar_begin(cui_ctx *ui, const char *id, const cui_title_bar_opts *opts);
 CUI_API void cui_title_bar_end(cui_ctx *ui);
+/* For an app that paints its whole title bar itself (cui_app_desc.custom_titlebar), in place of
+ * cui_title_bar. A drag area is an empty part of the bar, of any size (CUI_FILL between two groups
+ * of buttons): the system moves the window by it, and a double click there does what it does on the
+ * system's title bar. It paints nothing, and controls or a popup over it stay theirs. The press does
+ * not reach the app, so the focus stays where it was.
+ * cui_window_maximize_button says that the item just built is the bar's maximize button: on
+ * Windows 11 its snap layouts open over it. The item is clicked as before.
+ * Up to sixteen of both and of cui_title_bar's segments count in one frame. */
+CUI_API void cui_window_drag_area(cui_ctx *ui, const char *id, cui_size width, cui_size height);
+CUI_API void cui_window_maximize_button(cui_ctx *ui);
 
 /* Document tabs: editor style tabs. Clicking selects (*selected is
  * updated), the x or a middle click asks to close, dragging reorders, and

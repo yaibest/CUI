@@ -496,11 +496,12 @@ cui_rect cui__prev_rect(cui_ctx *ui, cui_id id);
 bool cui__has_prev_rect(cui_ctx *ui, cui_id id);
 
 /* ---- interaction ---- */
-/* one frame's cui_title_bar segments and maximize button, for cui_title_bar_hit_test */
+/* one frame's cui_title_bar segments, cui_window_drag_area parts and maximize button, for cui_title_bar_hit_test */
+#define CUI__TITLE_BARS 16   /* one more in a frame is not listed: it does not move the window */
 #define CUI__TITLE_BAR_H 40.0f
 typedef struct {
-    cui_id bars[4]; int count; cui_id maximize; uint64_t frame;
-    cui_rect system_buttons; float room[4];   /* what the segments left free for the system's window buttons */
+    cui_id bars[CUI__TITLE_BARS]; int count; cui_id maximize; uint64_t frame;
+    cui_rect system_buttons; float room[CUI__TITLE_BARS];   /* what the segments left free for the system's window buttons; under zero: they leave none */
 } cui__title_bar_list;
 float cui__title_bar_room(cui_rect bar, cui_rect buttons);
 typedef struct cui_hit {

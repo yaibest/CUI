@@ -1649,7 +1649,7 @@ static void cui__title_bar_settle(cui_ctx *ui) {
     const cui__title_bar_list *now = &ui->title_bar.now;
     if (now->frame != ui->frame) return;
     for (int k = 0; k < now->count; k++)
-        if (fabsf(cui__title_bar_room(cui__prev_rect(ui, now->bars[k]), now->system_buttons) - now->room[k]) > 0.01f) cui_request_redraw(ui);
+        if (now->room[k] >= 0 && fabsf(cui__title_bar_room(cui__prev_rect(ui, now->bars[k]), now->system_buttons) - now->room[k]) > 0.01f) cui_request_redraw(ui);
 }
 
 void cui_end_frame(cui_ctx *ui) {
