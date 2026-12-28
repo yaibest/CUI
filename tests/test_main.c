@@ -18646,6 +18646,26 @@ static void test_strings(void) {
     cui_set_strings(ui, NULL);         /* back to English, exactly */
     run(ui, build_dates, &d, 3);
     CHECK(draw_hash(ui) == english);
+    /* the tooltip of the calendar's title, over its days, its months and its years */
+    static const cui_strings tips[3] = { { .choose_month = "Elegir mes" }, { .choose_year = "Elegir a\xc3\xb1o" }, { .back_to_days = "Volver" } };
+    cui_input_mouse_move(ui, 60, 30);
+    for (int k = 0; k < 3; k++) {
+        run(ui, build_dates, &d, 60);
+        uint64_t before = draw_hash(ui);
+        cui_set_strings(ui, &tips[k]);
+        run(ui, build_dates, &d, 3);
+        CHECK(draw_hash(ui) != before);
+        cui_set_strings(ui, NULL);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        run(ui, build_dates, &d, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        run(ui, build_dates, &d, 1);
+        cui_input_mouse_move(ui, 500, 550);   /* (a click hides the tooltip until the pointer has left) */
+        run(ui, build_dates, &d, 60);
+        cui_input_mouse_move(ui, 60, 30);
+    }
+    cui_input_mouse_move(ui, -1, -1);
+    run(ui, build_dates, &d, 60);
     /* day_first flips month/day order on date picker, date range picker, and gantt milestones */
     static const cui_strings df_on = { .day_first = true };
     static const cui_strings df_off = { .day_first = false };

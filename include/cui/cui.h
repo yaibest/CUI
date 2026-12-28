@@ -590,6 +590,10 @@ typedef struct cui_strings {
     const char *today;              /* "Today" */
     const char *month_year;         /* a calendar's title: "%M" the month's name, "%Y" the year; NULL "%M %Y" ("2026年%M") */
     const char *prev_month, *next_month;   /* the calendars' arrow tooltips: "Previous month", "Next month" */
+    const char *prev_year, *next_year, *prev_years, *next_years;   /* the same over its months and its years: "Previous
+                                     * year", "Next year", "Earlier years", "Later years" */
+    const char *choose_month, *choose_year, *back_to_days;   /* its title's tooltips: "Choose a month and year",
+                                     * "Choose a year", "Back to the days" */
     const char *details;            /* a markdown <details> with no <summary> (cui_markdown_opts.html): "Details" */
     const char *unchanged_line;     /* a diff's folded row hiding one line: "1 unchanged line" */
     const char *unchanged_lines;    /* hiding more: "%d unchanged lines", its first "%d" the count (the only thing

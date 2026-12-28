@@ -107,6 +107,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - **Selectable text** (`cui_selectable`): a box whose plain text and markdown can be selected with the pointer, across paragraphs and components, and copied with Cmd/Ctrl+C. Double click selects a word, triple click a paragraph; links and buttons inside keep their clicks. `cui_selectable_text` returns the selection.
 - Inline input method composition: `cui_input_preedit(ui, text, caret)` takes the text an input method is composing, and text fields, text areas and the chat composer draw it at their caret, underlined, until it is committed. The Cocoa backend (marked text), Win32 (`WM_IME_COMPOSITION`, the system composition window hidden), SDL2 (`SDL_TEXTEDITING`) and X11 call it. X11 asks the input method for on-the-spot composition (`XIMPreeditCallbacks`) first and falls back to the over-the-spot style when the input method does not offer it; GLFW has no API for it and still shows the composition in the input method's own window.
 - `cui_scroll_get(ui, scroll_id)` reads a scroll area's offset and the sizes of its content and visible part from the latest layout, for lists that build only the rows in view (the counterpart of `cui_scroll_to`).
+- `cui_strings` has the calendar's other words: `prev_year`, `next_year`, `prev_years`, `next_years` for its arrows over the months and the years, and `choose_month`, `choose_year`, `back_to_days` for the tooltip of its title.
 
 ### Changed
 

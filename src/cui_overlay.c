@@ -1425,16 +1425,17 @@ static void cui__calendar_head(cui_ctx *ui, cui__calendar_build *b) {
     ui->nodes[head].dir = CUI_ROW; ui->nodes[head].gap = 2; ui->nodes[head].align = CUI_ALIGN_CENTER;
     cui__open(ui, head);
     const char *text, *icon = CUI_ICON_CHEVRON_DOWN, *tip, *prev, *next;
-    int step;
     if (st->mode == CUI__CAL_YEARS) {
         text = cui__frame_printf(ui, "%d \xe2\x80\x93 %d", st->year0, st->year0 + 11);
-        icon = CUI_ICON_CHEVRON_UP; tip = "Back to the days"; prev = "Earlier years"; next = "Later years"; step = 12;
+        icon = CUI_ICON_CHEVRON_UP; tip = CUI__WORD(ui, back_to_days, "Back to the days");
+        prev = CUI__WORD(ui, prev_years, "Earlier years"); next = CUI__WORD(ui, next_years, "Later years");
     } else if (st->mode == CUI__CAL_MONTHS) {
         text = cui__frame_printf(ui, "%d", st->view_y);
-        tip = "Choose a year"; prev = "Previous year"; next = "Next year"; step = 12;
+        tip = CUI__WORD(ui, choose_year, "Choose a year");
+        prev = CUI__WORD(ui, prev_year, "Previous year"); next = CUI__WORD(ui, next_year, "Next year");
     } else {
         text = cui__month_title(ui, st->view_m - 1, st->view_y);
-        tip = "Choose a month and year"; prev = cui__prev_month_text(ui); next = cui__next_month_text(ui); step = 1;
+        tip = CUI__WORD(ui, choose_month, "Choose a month and year"); prev = cui__prev_month_text(ui); next = cui__next_month_text(ui);
     }
     if (cui__calendar_title(ui, b, text, icon, tip)) {
         if (st->mode == CUI__CAL_DAYS) st->mode = CUI__CAL_MONTHS;
@@ -1451,7 +1452,7 @@ static void cui__calendar_head(cui_ctx *ui, cui__calendar_build *b) {
     if (cui__icon_button_id(ui, cui__hash_str("#prev", b->id), CUI_ICON_CHEVRON_LEFT, &bo)) turn = -1;
     bo.tooltip = next;
     if (cui__icon_button_id(ui, cui__hash_str("#next", b->id), CUI_ICON_CHEVRON_RIGHT, &bo)) turn = 1;
-    if (turn && st->mode == CUI__CAL_YEARS) st->year0 += turn * step;
+    if (turn && st->mode == CUI__CAL_YEARS) st->year0 += turn * 12;
     else if (turn && st->mode == CUI__CAL_MONTHS) st->view_y += turn;
     else if (turn) {
         st->view_m += turn;
