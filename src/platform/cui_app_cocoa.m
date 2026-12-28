@@ -409,13 +409,19 @@ void cui__plat_wake(cui_app *app) {
     r.size.height = bar;
     if (!NSEqualRects(r, container.frame)) container.frame = r;
     CGFloat x = left > 0 ? left : 13;   /* as far from the left edge as from the top */
+    /* a bar the app paints keeps the step between them that this macOS has (20, or 23 since macOS 26) */
+    NSView *second = [w standardWindowButton:NSWindowMiniaturizeButton];
+    CGFloat step = self.app->desc.custom_titlebar ? second.frame.origin.x - close.frame.origin.x : 0;
+    if (step < close.frame.size.width) step = close.frame.size.width + 6;
+    CGFloat end = x;
     for (NSWindowButton k = NSWindowCloseButton; k <= NSWindowZoomButton; k++) {
         NSView *b = [w standardWindowButton:k];
         NSPoint at = NSMakePoint(x, round((bar - b.frame.size.height) / 2));
         if (!NSEqualPoints(b.frame.origin, at)) [b setFrameOrigin:at];
-        x += b.frame.size.width + 6;   /* the system's own gap */
+        end = x + b.frame.size.width;
+        x += step;
     }
-    [self buttonsEndAt:x - 6];
+    [self buttonsEndAt:end];
 }
 - (void)buttonsEndAt:(CGFloat)end {
     if (end == self.buttonsEnd) return;
