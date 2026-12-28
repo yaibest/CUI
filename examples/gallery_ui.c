@@ -16,6 +16,11 @@ static const char *page_icons[PAGE_COUNT] = {
 const char *gallery_page_name(int page) { return page >= 0 && page < PAGE_COUNT ? page_names[page] : gallery_more_name(page - PAGE_COUNT); }
 int gallery_page_total(void) { return PAGE_COUNT + gallery_more_count(); }
 
+static void toggle_theme(cui_ctx *ui) {
+    gallery_system_theme = false;
+    cui_set_theme(ui, cui_get_theme_mode(ui) == CUI_THEME_DARK ? CUI_THEME_LIGHT : CUI_THEME_DARK);
+}
+
 void gallery_init(gallery *g) {
     memset(g, 0, sizeof *g);
     g->page = PAGE_OVERVIEW;
@@ -101,12 +106,14 @@ static void sidebar(cui_ctx *ui, gallery *g, bool drawer) {
             }
         }
         cui_column(ui, .gap = 12, .pad = 8) {
-            const char *modes[2] = { "Light", "Dark" };
-            const char *mode_icons[2] = { CUI_ICON_SUN, CUI_ICON_MOON };
-            int mode = g->dark ? 1 : 0;
-            if (cui_segmented(ui, "theme", modes, 2, &mode, .full_width = true, .icons = mode_icons, .size = CUI_SIZE_SM)) {
-                g->dark = mode == 1;
-                cui_set_theme(ui, g->dark ? CUI_THEME_DARK : CUI_THEME_LIGHT);
+            /* "System" shows while it is the choice, so that a click on the theme in use is a change too.
+             * Three labels do not fit here: then there are only icons */
+            const char *modes[3] = { gallery_system_theme ? "" : "Light", gallery_system_theme ? "" : "Dark", "" };
+            const char *mode_icons[3] = { CUI_ICON_SUN, CUI_ICON_MOON, CUI_ICON_MONITOR };
+            int mode = gallery_system_theme ? 2 : cui_get_theme_mode(ui) == CUI_THEME_DARK ? 1 : 0;
+            if (cui_segmented(ui, "theme", modes, gallery_system_theme ? 3 : 2, &mode, .full_width = true, .icons = mode_icons, .size = CUI_SIZE_SM)) {
+                gallery_system_theme = false;
+                cui_set_theme(ui, mode ? CUI_THEME_DARK : CUI_THEME_LIGHT);
             }
             cui_row(ui, .justify = CUI_JUSTIFY_BETWEEN) {
                 for (int a = 0; a < CUI_ACCENT_COUNT; a++) {
@@ -128,7 +135,7 @@ static void sidebar(cui_ctx *ui, gallery *g, bool drawer) {
 static void page_overview(cui_ctx *ui, gallery *g) {
     cui_column(ui, .gap = 14, .pad_bottom = 8) {
         cui_heading(ui, "Components for C", 1);
-        cui_text(ui, "Forms, tables, charts, planning boards and chat pieces that draw themselves the same way on Windows, macOS and Linux. Every one works from the keyboard.",
+        cui_text(ui, "Forms, tables, charts, planning boards and chat pieces that draw themselves the same way on Windows, macOS and Linux. Most work from the keyboard.",
                  .color = CUI_COLOR_TEXT_SECONDARY, .size = 15);
         cui_row(ui, .gap = 8, .pad_top = 6, .wrap = true) {
             if (cui_button(ui, "Browse components", .variant = CUI_BUTTON_PRIMARY, .icon_right = CUI_ICON_ARROW_RIGHT)) g->page = PAGE_BUTTONS;
@@ -137,7 +144,7 @@ static void page_overview(cui_ctx *ui, gallery *g) {
     }
     cui_box(ui, .dir = CUI_GRID, .columns = 3, .min_column_width = 200, .gap = 16) {
         static const float s2[] = { 9, 7, 8, 6, 5, 6, 4, 4, 3 };
-        cui_metric(ui, "Components", "150", .icon = CUI_ICON_BOX);
+        cui_metric(ui, "Components", "210", .icon = CUI_ICON_BOX);
         cui_metric(ui, "Frame time", "0.4 ms", .delta = -18.0f, .delta_label = "-18% vs v0.9", .lower_is_better = true, .spark = s2, .spark_count = 9, .icon = CUI_ICON_ZAP);
         cui_metric(ui, "Dependencies", "0", .icon = CUI_ICON_PACKAGE);
     }
@@ -264,7 +271,9 @@ static void page_inputs(cui_ctx *ui, gallery *g) {
     cui_card(ui, .gap = 16) {
         cui_box(ui, .dir = CUI_GRID, .columns = 2, .min_column_width = 260, .gap = 16) {
             cui_input(ui, "name", g->name, sizeof g->name, .label = "Full name", .placeholder = "Maya Okafor");
-            cui_input(ui, "email", g->email, sizeof g->email, .label = "Email", .icon = CUI_ICON_AT_SIGN, .hint = "We never share your email.");
+            cui_input(ui, "email", g->email, sizeof g->email, .label = "Email", .icon = CUI_ICON_AT_SIGN, .hint = "We never share your email.",
+                      .badge = strchr(g->email, '@') ? "Verified" : "Optional",
+                      .badge_tone = strchr(g->email, '@') ? CUI_TONE_SUCCESS : CUI_TONE_NEUTRAL);
             cui_input(ui, "password", g->password, sizeof g->password, .label = "Password", .password = true, .placeholder = "At least 8 characters",
                       .error = (g->password[0] && strlen(g->password) < 8) ? "Use 8 or more characters." : NULL);
             cui_search(ui, "search", g->search, sizeof g->search, .label = "Search", .placeholder = "Search projects");
@@ -377,7 +386,8 @@ static void page_navigation(cui_ctx *ui, gallery *g) {
         cui_stepper(ui, steps, 4, g->step);
         cui_row(ui, .gap = 8, .wrap = true) {
             if (cui_button(ui, "Back", .disabled = g->step == 0)) g->step--;
-            if (cui_button(ui, g->step >= 3 ? "Finish" : "Next", .variant = CUI_BUTTON_PRIMARY, .icon_right = CUI_ICON_ARROW_RIGHT)) {
+            /* one id for both captions, so keyboard focus stays when Next becomes Finish */
+            if (cui_button(ui, g->step >= 3 ? "Finish###step_next" : "Next###step_next", .variant = CUI_BUTTON_PRIMARY, .icon_right = CUI_ICON_ARROW_RIGHT)) {
                 if (g->step < 3) g->step++;
                 else cui_toast(ui, "All set", .tone = CUI_TONE_SUCCESS);
             }
@@ -806,7 +816,7 @@ static void dialogs(cui_ctx *ui, gallery *g) {
     case 1: g->page = PAGE_BUTTONS; break;
     case 2: g->page = PAGE_INPUTS; break;
     case 3: g->page = PAGE_CHARTS; break;
-    case 4: g->dark = !g->dark; cui_set_theme(ui, g->dark ? CUI_THEME_DARK : CUI_THEME_LIGHT); break;
+    case 4: toggle_theme(ui); break;
     case 5: g->accent = (g->accent + 1) % CUI_ACCENT_COUNT; cui_set_accent(ui, (cui_accent)g->accent); break;
     case 6: g->page = PAGE_FEEDBACK; break;
     case 7: g->dialog_open = true; break;
@@ -818,7 +828,7 @@ static void dialogs(cui_ctx *ui, gallery *g) {
 void gallery_frame(cui_ctx *ui, gallery *g) {
     if (!cui_wants_keyboard(ui)) {
         if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_K)) g->palette_open = !g->palette_open;
-        if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_J)) { g->dark = !g->dark; cui_set_theme(ui, g->dark ? CUI_THEME_DARK : CUI_THEME_LIGHT); }
+        if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_J)) toggle_theme(ui);
     }
     /* below 760 points the page list moves into a drawer behind a menu button */
     bool narrow = cui_viewport_size(ui).x < 760;

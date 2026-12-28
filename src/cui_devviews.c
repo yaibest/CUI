@@ -125,7 +125,7 @@ cui_uptime_result cui_uptime_ex(cui_ctx *ui, const char *id_str, const cui_uptim
             const char *day;
             if (o->last_day.year > 0) {
                 cui_date dd = cui_date_from_days(cui_date_to_days(o->last_day) - back);
-                day = cui__frame_printf(ui, "%s %d, %d", cui__month_short(ui, dd.month - 1), dd.day, dd.year);
+                day = cui__date_mdy(ui, dd.month - 1, dd.day, dd.year);
             } else day = back == 0 ? "Latest day" : cui__frame_printf(ui, back == 1 ? "1 day earlier" : "%d days earlier", back);
             const char *tip = v < 0 ? cui__frame_printf(ui, "%s\nNo data", day) : cui__frame_printf(ui, "%s\n%.2f%% up", day, v * 100.0);
             cui_id tid = bid ^ (uint32_t)(p->hover * 2654435761u);
@@ -180,7 +180,7 @@ static const char *cui__th_label(cui_ctx *ui, const cui__th_paint *p, double t) 
     int sec = (int)(lt - days * 86400);
     if (p->label_dates && sec == 0) {
         cui_date d = cui_date_from_days((int)days);
-        return cui__frame_printf(ui, "%s %d", cui__month_short(ui, d.month - 1), d.day);
+        return cui__date_md(ui, d.month - 1, d.day);
     }
     if (p->label_secs) return cui__frame_printf(ui, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
     return cui__frame_printf(ui, "%02d:%02d", sec / 3600, sec / 60 % 60);
@@ -281,7 +281,7 @@ cui_time_histogram_result cui_time_histogram_ex(cui_ctx *ui, const char *id_str,
             cui__set_cursor(ui, CUI_CURSOR_RESIZE_EW);
         }
         if (!ui->mdown[0]) {
-            if (st->mode == 1) *sel_start = *sel_end = 0;
+            if (st->mode == 1 && !ui->release_away) *sel_start = *sel_end = 0;
             st->mode = 0;
         }
     }
@@ -543,9 +543,11 @@ cui_coverage_result cui_coverage_ex(cui_ctx *ui, const char *id_str, const cui_c
     cui_node *on = &ui->nodes[outer];
     on->w = o->width.kind ? o->width : CUI_FILL;
     on->h = o->height < 0 ? CUI_FILL : CUI_PX(o->height > 0 ? o->height : CUI_MIN(360.0f, CUI__COV_ROW * (nr + 1) + 4));
-    on->radius = CUI_CORNERS(ui->theme.radius_control);
-    on->border = 1; on->border_color = CUI_C(ui, BORDER);
-    on->bg = CUI_C(ui, SURFACE);
+    if (!o->plain) {   /* plain: the app draws what is behind the tree; the focus ring stays */
+        on->radius = CUI_CORNERS(ui->theme.radius_control);
+        on->border = 1; on->border_color = CUI_C(ui, BORDER);
+        on->bg = CUI_C(ui, SURFACE);
+    }
     on->flags |= CUI_NF_CLIP;
     cui__open(ui, outer);
     cui_push_id(ui, id_str);

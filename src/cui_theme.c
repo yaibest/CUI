@@ -53,7 +53,6 @@ cui_color cui_oklch(float l, float c, float h, float alpha) {
 }
 
 cui_color cui_mix(cui_color a, cui_color b, float t) {
-    t = cui__clampf(t, 0, 1);
     if (t <= 0) return a;
     if (t >= 1) return b;
     float aa = a.a / 255.0f, ba = b.a / 255.0f;
@@ -266,6 +265,7 @@ void cui__theme_build(cui_theme *t, cui_theme_mode mode, cui_accent accent) {
     }
     t->motion = 1;
     t->font_scale = 1;
+    t->spacing = 1;
 }
 
 void cui__theme_init(cui_ctx *ui, cui_theme_mode mode, cui_accent accent) {
@@ -287,13 +287,13 @@ static void cui__theme_retarget(cui_ctx *ui) {
         ui->theme_t = 0;
         return;   /* the builder owns every field */
     }
-    /* keep user customizations of the non-color fields */
-    memcpy(ui->target_theme.shadow_resting, keep.shadow_resting, sizeof keep.shadow_resting);
-    ui->target_theme.radius_control = keep.radius_control;
-    ui->target_theme.radius_panel = keep.radius_panel;
-    ui->target_theme.radius_surface = keep.radius_surface;
-    ui->target_theme.motion = keep.motion;
-    ui->target_theme.font_scale = keep.font_scale;
+    /* keep the app's changes to everything but the mode's own: the colors and the lifted shadows */
+    cui_theme built = ui->target_theme;
+    ui->target_theme = keep;
+    memcpy(ui->target_theme.colors, built.colors, sizeof built.colors);
+    memcpy(&ui->target_theme.tone_sky, &built.tone_sky, 7 * sizeof built.tone_sky);
+    memcpy(ui->target_theme.shadow_raised, built.shadow_raised, sizeof built.shadow_raised);
+    memcpy(ui->target_theme.shadow_floating, built.shadow_floating, sizeof built.shadow_floating);
     ui->theme_t = 0;
 }
 

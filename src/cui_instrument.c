@@ -90,6 +90,12 @@ void cui__draw_hdash(cui_ctx *ui, float x0, float x1, float y, float dash, float
     for (float x = x0; x < x1; x += period) cui_draw_rect(ui, (cui_rect){ x, y, CUI_MIN(dash, x1 - x), 1 }, CUI_CORNERS(0), c);
 }
 
+/* an annotation's own color, else the emphasis color when it is an accent, else `plain` */
+static cui_color cui__ann_color(cui_ctx *ui, const cui_chart_annotation *an, cui_color em, cui_color plain) {
+    if (cui__color_set(an->color)) return cui_color_of(ui, an->color);
+    return an->accent ? em : plain;
+}
+
 /* Draws `a` over `plot`, mapping x from x0..x1 and values from y0..y1. Labels of vertical
  * lines start at `label_top` (headroom above the plot, or the plot's own top); labels of
  * horizontal lines go right of the plot when `gutter` is set, else inside its right end.
@@ -134,11 +140,11 @@ void cui__paint_annotations(cui_ctx *ui, const cui_chart_annotation *a, int n, c
     /* then the lines and dots, under every label */
     for (int i = 0; i < n; i++) {
         const cui_chart_annotation *an = &a[i];
-        cui_color line = an->accent ? em : CUI_C(ui, TEXT_MUTED);
+        cui_color line = cui__ann_color(ui, an, em, CUI_C(ui, TEXT_MUTED));
         if (an->kind == CUI_ANNOTATION_Y) {
             if (an->y < y0 || an->y > y1) continue;
             float yy = floorf(plot.y + plot.h - (float)((an->y - y0) / (y1 - y0)) * plot.h) + 0.5f;
-            cui__draw_hdash(ui, plot.x, plot.x + plot.w, yy - 0.5f, 3, 6, an->accent ? em : CUI_C(ui, BORDER_STRONG));
+            cui__draw_hdash(ui, plot.x, plot.x + plot.w, yy - 0.5f, 3, 6, cui__ann_color(ui, an, em, CUI_C(ui, BORDER_STRONG)));
             continue;
         }
         if (an->x < x0 || an->x > x1) continue;
@@ -161,14 +167,14 @@ void cui__paint_annotations(cui_ctx *ui, const cui_chart_annotation *a, int n, c
             float lx = out ? plot.x + plot.w + 6 : plot.x + plot.w - w1 - 2;
             float ly = out ? yy - lh * 0.5f : yy - lh - 2;
             if (!out) cui_draw_rect(ui, (cui_rect){ lx - 3, ly, w1 + 6, lh }, CUI_CORNERS(3), cui_alpha(CUI_C(ui, BACKGROUND), 0.86f));
-            cui__draw_text_line(ui, CUI_FONT_MONO, fs, lx, ly, an->accent ? em : CUI_C(ui, TEXT_MUTED), an->label, -1, true);
+            cui__draw_text_line(ui, CUI_FONT_MONO, fs, lx, ly, cui__ann_color(ui, an, em, CUI_C(ui, TEXT_MUTED)), an->label, -1, true);
             continue;
         }
         if (box[i].w <= 0) continue;
         float bx = box[i].x + 2, by = box[i].y;
         if (an->kind == CUI_ANNOTATION_POINT || by + box[i].h > plot.y + 1)
             cui_draw_rect(ui, (cui_rect){ bx - 3, by, box[i].w + 2, box[i].h }, CUI_CORNERS(3), cui_alpha(CUI_C(ui, BACKGROUND), 0.86f));
-        if (an->label) cui__draw_text_line(ui, CUI_FONT_MONO, fs, bx, by, an->accent ? em : CUI_C(ui, FOREGROUND), an->label, -1, true);
+        if (an->label) cui__draw_text_line(ui, CUI_FONT_MONO, fs, bx, by, cui__ann_color(ui, an, em, CUI_C(ui, FOREGROUND)), an->label, -1, true);
         if (an->detail) cui__draw_text_line(ui, CUI_FONT_MONO, fs, bx, by + (an->label ? lh : 0), CUI_C(ui, TEXT_MUTED), an->detail, -1, true);
     }
 }
@@ -639,7 +645,12 @@ void cui_readout_ex(cui_ctx *ui, const char *label, const char *value, const cui
     }
     int row = cui__node_new(ui, 0);
     ui->nodes[row].dir = CUI_ROW; ui->nodes[row].gap = CUI_MAX(4.0f, vs * 0.18f);
-    ui->nodes[row].align = CUI_ALIGN_END;   /* the unit sits on the value's baseline */
+    ui->nodes[row].align = CUI_ALIGN_BASELINE;   /* the unit sits on the value's baseline */
+    ui->nodes[row].leads = true;                 /* and readouts side by side line up by their values, not their labels */
+    /* the space under the value is that of the middle size, so the details line up as well */
+    float mid = cui__fs(ui, 28);
+    ui->nodes[row].pad[2] = (mid * 1.05f - cui__text_baseline(ui, CUI_FONT_MONO, mid, mid * 1.05f))
+                          - (vs * 1.05f - cui__text_baseline(ui, CUI_FONT_MONO, vs, vs * 1.05f));
     cui__open(ui, row);
     cui_color vc = o->accent ? cui__emphasis(ui) : o->tone ? cui__tone_color(ui, o->tone) : CUI_C(ui, FOREGROUND);
     int v = cui__text_node(ui, value ? value : "", -1, CUI_FONT_MONO, vs, vc, false);
@@ -649,10 +660,6 @@ void cui_readout_ex(cui_ctx *ui, const char *label, const char *value, const cui
         float us = CUI_MAX(fx, vs * 0.42f);
         int u = cui__text_node(ui, o->unit, -1, CUI_FONT_MONO, us, CUI_C(ui, TEXT_SECONDARY), false);
         ui->nodes[u].line_height = 1.05f;
-        /* lift the unit so its baseline meets the value's, not its descender */
-        ui->nodes[u].pad[2] = (cui__font_line_height(ui, CUI_FONT_MONO, vs) * 1.05f - cui__font_ascent(ui, CUI_FONT_MONO, vs))
-                            - (cui__font_line_height(ui, CUI_FONT_MONO, us) * 1.05f - cui__font_ascent(ui, CUI_FONT_MONO, us));
-        if (ui->nodes[u].pad[2] < 0) ui->nodes[u].pad[2] = 0;
     }
     cui__close(ui);
     if (o->detail && *o->detail) {

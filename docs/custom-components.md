@@ -43,7 +43,7 @@ if (c.pressed) level = c.mouse.x / c.rect.w;
 
 Inside the paint function `cui_paint_rtl(ui)` says whether the canvas was laid out right to left (a box around it set `.direction = CUI_DIRECTION_RTL`): CUI mirrors the layout, but what a canvas draws is its own, so draw it from the other side (a track filling from the right, a chevron pointing the other way) when it is true.
 
-The user data is shallow-copied (pass `sizeof`), because painting happens at the end of the frame. If it contains pointers to temporary data, use `cui_frame_strdup` or `cui_frame_alloc` to keep the pointed-to data alive through paint. A zero or unrepresentable allocation size returns `NULL` without consuming frame memory. `cui_canvas_result` has `rect`, `hovered`, `pressed`, `clicked` and `mouse` (relative to the canvas). The canvas clips to its rectangle.
+The user data is shallow-copied (pass `sizeof`), because painting happens at the end of the frame. If it contains pointers to temporary data, use `cui_frame_strdup` or `cui_frame_alloc` to keep the pointed-to data alive through paint. A zero or unrepresentable allocation size returns `NULL` without consuming frame memory. `cui_canvas_result` has `rect`, `hovered`, `pressed`, `clicked` and `mouse`. `rect` is where the canvas was in the previous frame's layout, in window points, and `mouse` is the pointer relative to its top-left corner. The paint callback gets this frame's final rectangle, which differs from `rect` when the canvas moved or resized; for hits kept in window coordinates, use `cui_mouse_pos`. The canvas clips to its rectangle.
 
 `pressed` holds for every frame the button is down over the canvas; act on a click in `clicked`, or remember the last frame's `pressed` to catch the press as it starts. The result arrives after the paint data is copied, so to paint a hover in the same frame, ask first: `cui_hovered_id(ui)` is the interactive part under the pointer this frame (hit tested like the result's `hovered`, so a part clipped by a scroll area or under a menu is not it).
 
@@ -103,7 +103,7 @@ composed ("" when none) and the composing caret's byte offset. Tell the input
 method where your caret is with `cui_set_text_input_rect(ui, rect)` each frame
 the canvas has the keyboard, so its candidate window opens beside it.
 
-### Wheel input
+### Wheel and pinch input
 
 A canvas that zooms, pans or scrolls its own drawing takes the wheel in two steps: the paint function marks the part that takes it with `cui_wheel_region`, and the build code takes the wheel aimed there with `cui_wheel_take`. Over the region the wheel stops at the canvas instead of scrolling an enclosing scroll area or the page; everywhere else it scrolls as before.
 
@@ -125,6 +125,17 @@ cui_canvas(ui, "map", CUI_FILL, CUI_PX(240), paint_map, &d, sizeof d);
 
 The delta is in lines with +y up, as `cui_input_scroll` gives it; a trackpad sends fractions and an x part too. Take the wheel before `cui_canvas`, as above: the canvas copies its user data, so a zoom changed after the call reaches the paint function only on the next frame. Taking it consumes it, so take it once per frame, in the scope the canvas was built in: a canvas built inside a disabled scope marks no region, and `cui_wheel_take` returns false inside a disabled scope, so the wheel scrolls the page and the canvas does not zoom or pan. On the one frame a canvas turns disabled, a wheel already aimed at its region by the previous frame is dropped: neither the canvas nor the page moves. The paint function sees `cui_is_disabled` of the scope the canvas was built in, so it can draw itself dimmed. Like every hit area, the region is the one painted on the previous frame, so a canvas starts taking the wheel one frame after it first appears. Give the region an id of its own, not the canvas's: the region keeps scroll state under that id, the way a scroll area does.
 
+A pinch on a trackpad is separate from the wheel, and works the same way: mark the part of the canvas that zooms with `cui_pinch_region`, under the same id if you like, and take the pinch with `cui_pinch_take`. It gives a factor to multiply the zoom by:
+
+```c
+cui_pinch_region(ui, d->wheel, r);              /* in the paint function */
+
+float scale;
+if (cui_pinch_take(ui, wheel_id, &scale)) zoom *= scale;
+```
+
+A pinch only zooms: it never scrolls, and it goes to the innermost region under the pointer. Over a canvas that marks none it goes on to a component around it that zooms, such as the board the canvas is on.
+
 ## Drawing API
 
 All coordinates are in points; CUI handles the display scale.
@@ -145,7 +156,7 @@ All coordinates are in points; CUI handles the display scale.
 | `cui_draw_text_slanted(ui, font, size, pos, color, text, len, shear)` | slanted around the baseline (a synthesized italic); `shear` 0.2 is about 11 degrees |
 | `cui_draw_icon(ui, CUI_ICON_*, rect, size, color)` | Centered in `rect` |
 | `cui_draw_image(ui, texture, rect, uv, radius, tint)` | Rounded images too |
-| `cui_push_clip(ui, r)` / `cui_pop_clip(ui)` | |
+| `cui_push_clip(ui, r)` / `cui_pop_clip(ui)` | Nest up to 64 deep; a push past that keeps the clip around it, and its pop still matches it |
 | `cui_measure_text(ui, font, size, text, len)` | Width, height and metrics |
 
 Rounded rectangles and shadows are signed distance fields evaluated per pixel: corners are smooth at any size, and a border is part of the same shape, so there are no seams.
@@ -172,4 +183,4 @@ Both request new frames while moving and stop when settled, so idle apps stay id
 ## Interaction model
 
 For fully custom widgets, use the canvas result or `cui_last_hovered`. Hit testing uses the rectangles from the previous frame and honours overlays: a component under an open dialog or menu never sees the mouse. Built-in components manage their keyboard focus and focus ring. Custom canvases
-can opt into [keyboard focus](#keyboard-focus) and [wheel input](#wheel-input).
+can opt into [keyboard focus](#keyboard-focus) and [wheel and pinch input](#wheel-and-pinch-input).

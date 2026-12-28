@@ -214,6 +214,11 @@ const staticThumb = (img) => {
   img.dataset.state = `${dark ? 1 : 0}:-1`;
   return true;
 };
+// a docs image in the theme in use; an image with no dark version stays light
+const docImage = (src) => {
+  const file = src.replace('images/', ''), light = CAT.shots.includes(file) && !CAT.shots.includes(`${file}-dark`);
+  return `${src}${isDark() && !light ? '-dark' : ''}.png`;
+};
 const thumb = (name, module = 'scenes') => {
   const img = h('img', { alt: '', 'data-thumb': name || '', 'data-module': module, loading: 'lazy', decoding: 'async' });
   if (!staticThumb(img)) loadThumb(img);
@@ -587,9 +592,9 @@ function installBlock() {
 }
 
 const FACTS = [
-  ['0.1 to 0.25 ms a frame', 'A full screen builds, lays out and paints in a fraction of a millisecond. An idle app uses no CPU.'],
-  ['About 250 KB', 'That is a complete app, window and fonts included. CUI draws its own components, so there is no browser, no runtime and no dependency to ship.'],
-  ['Win32, Cocoa and X11', 'Or SDL2 and GLFW, drawn with OpenGL or the software renderer. The core only emits triangles, so your own renderer works too.'],
+  ['Most frames under 0.25 ms', 'A full screen builds, lays out and paints in a fraction of a millisecond. An idle app uses no CPU.'],
+  ['About 270 KB', 'That is a complete app, window and fonts included. CUI draws its own components, so there is no browser, no runtime and no dependency to ship.'],
+  ['Win32, Cocoa, X11 and Wayland', 'Or SDL2, SDL3 and GLFW, drawn with OpenGL or the software renderer. The core only emits triangles, so your own renderer works too.'],
   ['Keyboard and reduced motion', 'Controls take Tab, Enter, Space and the arrow keys, and each component page lists its keys. Every animation has a reduced motion path, and text meets 4.5:1 contrast.'],
 ];
 const ART = 'img/tetons.jpg';
@@ -606,7 +611,7 @@ const C_LOGO = `<svg class="c-logo" viewBox="-14 -14 388 432" role="img" aria-la
 </g></svg>`;
 // the landing page: the hero's controls, the showcase, the bento and the
 // playground are all the library itself, compiled to WebAssembly
-const STRIP = [['~190', 'components'], ['~250 KB', 'a complete app'], ['< 0.25 ms', 'per frame'], ['Win · Mac · Linux · Web', 'one C99 codebase'], ['0', 'dependencies']];
+const STRIP = [['~210', 'components'], ['~270 KB', 'a complete app'], ['< 0.25 ms', 'for most frames'], ['Win · Mac · Linux · Web', 'one C99 codebase'], ['0', 'dependencies']];
 const SHOWCASE = [['stage-mosaic', 'Overview', 'layers'], ['app-chrome', 'Editor', 'window'], ['hero-data', 'Data', 'table'],
                   ['hero-plan', 'Planning', 'kanban'], ['hero-ai', 'Assistant', 'message'], ['hero-charts', 'Charts', 'chart']];
 const BENTO = [
@@ -912,10 +917,7 @@ function siteFooter() {
 
 // components added in the latest round; their cards and sidebar rows say "New".
 // Keep this to recent additions: drop ids from here once they have settled in.
-const NEW = new Set(['status-tag', 'ratio-slider', 'gradient-slider', 'step-slider', 'palette-strip', 'aspect-ratio-picker',
-                     'option-field-with-action', 'seed-field', 'grouped-toolbar', 'format-bar', 'live-cursors', 'canvas-controls',
-                     'result-card', 'selection-bar', 'voice-waveform', 'voice-recorder', 'voice-note', 'voice-session',
-                     'pattern-meter', 'veil', 'dither-spinners', 'status-spinner', 'skeleton-group'].filter((id) => CAT.items[id]));
+const NEW = new Set(['board', 'title-bar'].filter((id) => CAT.items[id]));
 const newBadge = (id, cls = 'new-badge') => (NEW.has(id) ? h('span', { class: cls, title: 'Recently added' }, 'New') : null);
 
 // the query part of a hash: #/components?q=grid&cat=charts
@@ -1070,7 +1072,7 @@ function viewItem(id, sec) {
         next ? h('a', { class: 'icon-btn framed', href: `#/c/${next.id}`, title: `Next: ${next.title}`, 'aria-label': `Next: ${next.title}`, html: I.arrow }) : h('span', { class: 'icon-btn framed disabled', html: I.arrow }))),
     it.apis.length ? h('div', { class: 'api-line' },
       h('span', { class: 'api-label' }, it.apis.length > 1 ? 'Functions' : 'Function'),
-      it.apis.slice(0, 8).map((a) => h('button', { class: 'api', title: `Copy ${a}`, onclick: () => copy(a, `${a} copied`) }, a))) : null);
+      it.apis.map((a) => h('button', { class: 'api', title: `Copy ${a}`, onclick: () => copy(a, `${a} copied`) }, a))) : null);
   const secs = [];
   const section = (sid, title, ...kids) => {
     const el = h('section', { class: 'item-sec', id: `s-${sid}` },
@@ -1120,7 +1122,7 @@ function viewItem(id, sec) {
     const det = h('details', { class: 'shots' }, h('summary', {}, `Screenshots`, h('span', { class: 'n' }, String(figs.length)),
       h('span', { class: 'shots-note' }, 'The static images the docs use. The preview above is the same thing, live.')), figs);
     // theme-aware like the rest of the page; loaded only when opened
-    const load = () => det.querySelectorAll('img[data-src]').forEach((img) => { delete img.dataset.retry; img.src = `${img.dataset.src}${isDark() ? '-dark' : ''}.png`; });
+    const load = () => det.querySelectorAll('img[data-src]').forEach((img) => { delete img.dataset.retry; img.src = docImage(img.dataset.src); });
     det.addEventListener('toggle', () => { if (det.open) load(); });
     det.reload = () => { if (det.open) load(); };
     section('screenshots', 'Screenshots', det).querySelector('h2').classList.add('hidden');
@@ -1169,7 +1171,7 @@ function viewGuide(id, sec) {
   body.querySelectorAll('pre.code code').forEach((c) => { c.innerHTML = highlight(c.textContent); });
   addCopy(body);
   body.querySelectorAll('img[data-src]').forEach((img) => {
-    img.src = `${img.dataset.src}${isDark() ? '-dark' : ''}.png`;
+    img.src = docImage(img.dataset.src);
     img.onerror = () => { if (!img.dataset.retry) { img.dataset.retry = 1; img.src = `${img.dataset.src}.png`; } };
   });
   const toc = g.sections.length > 2 ? h('nav', { class: 'toc', 'aria-label': 'On this page' }, h('div', { class: 'toc-title' }, 'On this page'),
@@ -1347,9 +1349,11 @@ function viewChangelog(sec) {
   setNav('changelog');
   const cl = CAT.changelog || { lede: '', releases: [] };
   const fmt = (d) => { const t = new Date(`${d}T00:00:00`); return isNaN(t) ? d : t.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }); };
+  const dated = (r) => /^\d{4}-/.test(r.date);   // not "Unreleased", what is on master since the last release
+  const latest = cl.releases.find(dated);
   const body = h('article', { class: 'doc guide changelog' },
-    cl.releases.map((r, i) => h('section', { id: `s-${r.id}`, class: 'release' },
-      h('div', { class: 'release-meta' }, h('time', { datetime: r.date }, fmt(r.date)), i === 0 ? h('span', { class: 'release-latest' }, 'Latest') : null),
+    cl.releases.map((r) => h('section', { id: `s-${r.id}`, class: 'release' },
+      h('div', { class: 'release-meta' }, dated(r) ? h('time', { datetime: r.date }, fmt(r.date)) : 'On master, not in a release yet', r === latest ? h('span', { class: 'release-latest' }, 'Latest') : null),
       h('h2', {}, h('a', { class: 'anchor', href: `#/changelog/${r.id}` }, r.title)),
       h('div', { html: r.html }))));
   body.querySelectorAll('pre.code code').forEach((c) => { c.innerHTML = highlight(c.textContent); });
@@ -1403,7 +1407,7 @@ function route() {
   renderNav($('#filter').value);
   const it = kind === 'c' && CAT.items[decodeURIComponent(id.split('/')[0])];
   const gd = kind === 'guide' && CAT.guides.find((g) => g.id === (id || 'getting-started').split('/')[0]);
-  document.title = it ? `${it.title} · CUI` : gd ? `${gd.title} · CUI` : kind === 'components' ? 'Components · CUI' : kind === 'changelog' ? 'Changelog · CUI' : kind === 'showcase' ? 'Showcase · CUI' : kind === 'apps' ? 'Apps · CUI' : kind === 'reference' ? 'Function reference · CUI'
+  document.title = it ? `${it.title} · CUI` : gd ? `${gd.title} · CUI` : kind === 'components' ? 'Components · CUI' : kind === 'changelog' ? 'Changelog · CUI' : kind === 'showcase' ? 'Showcase · CUI' : kind === 'accents' ? 'Accents · CUI' : kind === 'apps' ? 'Apps · CUI' : kind === 'reference' ? 'Function reference · CUI'
     : kind === 'app' && CAT.apps.find((a) => a.id === id) ? `${CAT.apps.find((a) => a.id === id).title} app · CUI` : kind && kind !== 'home' ? 'CUI' : 'CUI: native UI components for C';
 }
 let lastRoute = '';

@@ -13,7 +13,7 @@ static int cui__find_node(cui_ctx *ui, cui_id id) {
 static float cui__btn_font(cui_ctx *ui, cui_control_size s) {
     return cui__fs(ui, s == CUI_SIZE_SM ? ui->theme.text_sm : s == CUI_SIZE_LG ? ui->theme.text_lg - 1 : ui->theme.text_body);
 }
-static float cui__btn_pad(cui_control_size s) { return s == CUI_SIZE_SM ? 12 : s == CUI_SIZE_LG ? 20 : 15; }
+static float cui__btn_pad(cui_ctx *ui, cui_control_size s) { return cui__space(ui, s == CUI_SIZE_SM ? 12 : s == CUI_SIZE_LG ? 20 : 15); }
 static float cui__btn_icon(cui_control_size s) { return s == CUI_SIZE_SM ? 14 : s == CUI_SIZE_LG ? 18 : 16; }
 
 /* ------------------------------------------------------------------------ */
@@ -64,7 +64,7 @@ int cui_split_button_ex(cui_ctx *ui, const char *label, const char *const *items
     mn->radius.tr = mn->radius.br = 0;
     mn->scale = 1;
     mn->border = 0;
-    mn->pad[1] = cui__btn_pad(o->size) - 2;
+    mn->pad[1] = CUI_MAX(cui__btn_pad(ui, o->size) - 2, 0.0f);
     cui_button_opts co = bo;
     co.icon = NULL;
     co.tooltip = "More options";
@@ -83,6 +83,7 @@ int cui_split_button_ex(cui_ctx *ui, const char *label, const char *const *items
     if (chev && p && !(p->open && key_activate)) cui__popup_set(ui, pid, !p->open);   /* Enter picks the highlighted item. */
     if (p && !p->open && ui->focus == chev_id && ui->focus_visible && cui_key_pressed(ui, CUI_KEY_DOWN)) cui__popup_set(ui, pid, true);
     int result = main ? 0 : -1;
+    if (p) p->trigger = chev_id;   /* the menu lines up with the whole button, but only the chevron toggles it */
     if (cui__popup_begin(ui, pid, gid, CUI_PLACE_BOTTOM_END, 0, 6, 0, true)) {
         for (int k = 0; k < count; k++) {
             cui_menu_item_opts mo;
@@ -213,17 +214,17 @@ static void cui__paint_morph_spinner(cui_ctx *ui, cui_node *n, void *data) {
 }
 
 static float cui__face_width(cui_ctx *ui, const cui__morph_face *f, cui_control_size size) {
-    float w = cui__btn_pad(size) * 2;
+    float w = cui__btn_pad(ui, size) * 2;
     int len = f->label ? cui__display_len(f->label) : 0;
     if (len) w += cui__text_width(ui, CUI_FONT_MEDIUM, cui__btn_font(ui, size), f->label, len, false);
-    if (f->icon) w += cui__btn_icon(size) + (len ? 6 : 0);
+    if (f->icon) w += cui__btn_icon(size) + (len ? cui__space(ui, 6) : 0);
     return w;
 }
 
 static void cui__face_content(cui_ctx *ui, const cui__morph_face *f, cui_control_size size, cui_color fg, float alpha, float ty) {
     int row = cui__node_new(ui, 0);
     cui_node *r = &ui->nodes[row];
-    r->dir = CUI_ROW; r->align = CUI_ALIGN_CENTER; r->justify = CUI_JUSTIFY_CENTER; r->gap = 6;
+    r->dir = CUI_ROW; r->align = CUI_ALIGN_CENTER; r->justify = CUI_JUSTIFY_CENTER; r->gap = cui__space(ui, 6);
     r->w = CUI_FILL; r->h = CUI_FILL;
     r->opacity = CUI_MAX(0.001f, alpha);
     r->ty = ty;
@@ -556,7 +557,7 @@ bool cui_theme_switcher(cui_ctx *ui, int *mode, bool with_system) {
     static const char *items[3] = { "##theme-light", "##theme-dark", "##theme-system" };
     const char *icons[3] = { CUI_ICON_SUN, CUI_ICON_MOON, CUI_ICON_MONITOR };
     int m = *mode;
-    if (m < 0 || m > (with_system ? 2 : 1)) m = cui_get_theme_mode(ui) == CUI_THEME_DARK ? 1 : 0;
+    if (m != 2 || !with_system) m = cui_get_theme_mode(ui) == CUI_THEME_DARK ? 1 : 0;   /* it may have been set elsewhere */
     cui_segmented_opts so;
     memset(&so, 0, sizeof so);
     so.icons = icons; so.size = CUI_SIZE_SM;
@@ -663,12 +664,20 @@ void cui_user_menu_end(cui_ctx *ui) { cui__popup_end(ui); }
 /* Swipe actions                                                            */
 /* ------------------------------------------------------------------------ */
 
+typedef enum { CUI__SWIPE_REST, CUI__SWIPE_DRAG, CUI__SWIPE_SCROLL } cui__swipe_mode;
+
 typedef struct {
-    cui_spring x;
+    cui_spring x;            /* offset of the row: above 0 the left actions show, below 0 the right ones */
+    cui_spring take;         /* 0..1: the first action takes over the space of the others */
     float goal;              /* resting offset: 0, the left reveal or minus the right reveal */
-    bool dragging, pending;
-    float press_x, press_y, start_x;
-    double last_wheel;
+    cui__swipe_mode mode;    /* what moves the row now */
+    bool pending;            /* pressed, and it may become a drag */
+    bool fired;              /* a long swipe chose the first action and the row is on its way back */
+    int side;                /* 1 or -1 while an open row is moved: it stops when closed, before the other side */
+    float grab;              /* where a drag has hold of the row, counted from its closed place */
+    float raw, vel;          /* where the fingers took the row, without resistance, and how fast it moves */
+    double last_scroll;
+    uint64_t frame;          /* when it was last built */
 } cui__swipe_state;
 
 struct cui_swipe_build {
@@ -676,137 +685,283 @@ struct cui_swipe_build {
     struct cui_swipe_build *prev;
 };
 
-#define CUI__SWIPE_W 76.0f
+typedef struct {
+    const cui_swipe_action *acts;
+    int count;
+    int first;               /* the result of its first action; the others follow */
+    float reveal;            /* how far it opens, once cui__swipe_reveal has measured it */
+} cui__swipe_side;
 
-/* the row's corners: concentric with the panel it sits in. The clip is a plain
- * rectangle, so the outermost action tile carries these corners itself. */
-#define CUI__SWIPE_R(ui) CUI__R_ITEM(ui)
+typedef struct {
+    cui_id id, fid;          /* the row, and its content on top */
+    cui__swipe_state *st;
+    cui__swipe_side left, right;
+    float full;              /* width of the row */
+    bool outside;            /* a drag has left the window, or the system took the swipe away: letting go runs nothing */
+    int result;
+} cui__swipe;
 
-static void cui__swipe_actions(cui_ctx *ui, cui_id id, const cui_swipe_action *acts, int n, bool left, float reveal,
-                               int *result, cui__swipe_state *st) {
+#define CUI__SWIPE_ICON 16.0f    /* icon, gap and padding of an action: those of a button */
+#define CUI__SWIPE_GAP 6.0f
+#define CUI__SWIPE_PAD 14.0f
+#define CUI__SWIPE_SLOP 6.0f     /* the pointer moves this far before it drags */
+#define CUI__SWIPE_LINE 44.0f    /* points in a line of scrolling, as the backends count a trackpad */
+#define CUI__SWIPE_FLING 300.0f  /* points per second that open or close a row from any offset */
+
+/** The side the row uncovers at offset x. */
+static cui__swipe_side *cui__swipe_side_at(cui__swipe *s, float x) { return x > 0 ? &s->left : &s->right; }
+
+/** How far that side opens: its actions side by side, each as wide as the widest needs, and less in a row
+ * too narrow to stay in reach beside them. */
+static float cui__swipe_reveal(cui_ctx *ui, cui__swipe *s, float x) {
+    cui__swipe_side *side = cui__swipe_side_at(s, x);
+    if (side->reveal > 0 || side->count <= 0) return side->reveal;
+    float widest = 0;
+    for (int k = 0; k < side->count; k++) {
+        const cui_swipe_action *act = &side->acts[k];
+        float w = act->label ? cui__text_width(ui, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_body), act->label, -1, false) : 0;
+        if (act->icon) w += CUI__SWIPE_ICON + (act->label ? CUI__SWIPE_GAP : 0);
+        widest = CUI_MAX(widest, w);
+    }
+    side->reveal = CUI_MIN(ceilf(widest + 2 * CUI__SWIPE_PAD) * (float)side->count, s->full * 0.75f);
+    return side->reveal;
+}
+
+/** Close an open row, also one that fingers resting on the trackpad still hold: the rest of their swipe moves nothing. */
+static void cui__swipe_close(cui__swipe_state *st) {
+    st->goal = 0;
+    if (st->mode == CUI__SWIPE_SCROLL) st->mode = CUI__SWIPE_REST;
+}
+
+/** How fast the row moves outward, away from its resting place. */
+static float cui__swipe_speed(const cui__swipe_state *st) { return st->x.x < 0 ? -st->vel : st->vel; }
+
+/** Whether letting go now runs the first action: far out, and not on a quick way back. */
+static bool cui__swipe_runs(cui_ctx *ui, cui__swipe *s) {
+    float x = s->st->x.x, reveal = cui__swipe_reveal(ui, s, x);
+    return !s->outside && reveal > 0 && cui__swipe_speed(s->st) > -CUI__SWIPE_FLING && fabsf(x) > CUI_MAX(s->full * 0.6f, reveal * 1.2f);
+}
+
+static void cui__swipe_start(cui__swipe *s, cui__swipe_mode mode) {
+    cui__swipe_state *st = s->st;
+    st->mode = mode;
+    st->pending = st->fired = false;
+    st->side = st->goal > 0 ? 1 : st->goal < 0 ? -1 : 0;
+    st->raw = st->x.x;
+    st->vel = 0;
+}
+
+/** Put the row where the fingers have it. */
+static void cui__swipe_move(cui_ctx *ui, cui__swipe *s, float raw) {
+    cui__swipe_state *st = s->st;
+    raw = cui__clampf(raw, st->side > 0 ? 0 : -s->full, st->side < 0 ? 0 : s->full);
+    st->raw = raw;
+    float x = cui__swipe_reveal(ui, s, raw) > 0 ? raw : raw * 24.0f / (24.0f + fabsf(raw));   /* gives a little where nothing waits */
+    /* over the last few hundredths of a second, at any frame rate: a frame without an event is no stop */
+    if (ui->step > 0) st->vel = cui__lerp(st->vel, (x - st->x.x) / ui->step, 1.0f - expf(-ui->step / 0.03f));
+    st->x.x = x; st->x.v = 0;
+    if (fabsf(st->vel) > 1) ui->animating = true;   /* until it is known to rest */
+}
+
+/** The fingers let go: rest open or closed, or run the first action after a long swipe. */
+static void cui__swipe_release(cui_ctx *ui, cui__swipe *s) {
+    cui__swipe_state *st = s->st;
+    float x = st->x.x, reveal = cui__swipe_reveal(ui, s, x), out = cui__swipe_speed(st);
+    st->mode = CUI__SWIPE_REST;
+    st->goal = 0;
+    if (cui__swipe_runs(ui, s)) { s->result = cui__swipe_side_at(s, x)->first; st->fired = true; }
+    else if (x != 0 && out > -CUI__SWIPE_FLING && (out > CUI__SWIPE_FLING || fabsf(x) > reveal * 0.5f)) st->goal = x > 0 ? reveal : -reveal;
+    st->x.v = cui__clampf(st->vel, -2400, 2400);   /* it goes on at the speed it had */
+}
+
+static void cui__swipe_drag(cui_ctx *ui, cui__swipe *s) {
+    cui__swipe_state *st = s->st;
+    cui_interact r = cui__interact(ui, s->fid, CUI_IF_DRAG);
+    if (r.hovered && ui->mpressed[0]) st->pending = true;
+    if (!ui->mdown[0]) st->pending = false;
+    /* a pointer that left the window is far off (cui_input_mouse_leave), and the row stays where it last had it */
+    const float at = ui->mdown[0] ? ui->mx : ui->release_x;
+    const bool seen = at * ui->building.zoom > -1e5f;
+    if (st->pending && seen) {
+        float dx = ui->mx - ui->press_x, dy = ui->my - ui->press_y;
+        if (fabsf(dx) > CUI__SWIPE_SLOP && fabsf(dx) > fabsf(dy)) {
+            cui__swipe_start(s, CUI__SWIPE_DRAG);
+            st->grab = ui->press_x + (dx > 0 ? CUI__SWIPE_SLOP : -CUI__SWIPE_SLOP) - st->raw;   /* it starts from where it is, without a jump */
+        } else if (fabsf(dy) > 8) st->pending = false;
+    }
+    if (st->mode == CUI__SWIPE_DRAG) {
+        float raw = seen ? at - st->grab : st->raw;
+        s->outside = ui->mdown[0] ? cui__pointer_outside(ui) : ui->release_outside;
+        if (ui->mdown[0]) ui->active = s->fid;
+        if (ui->mdown[0] || raw != st->raw) cui__swipe_move(ui, s, raw);   /* it lands where it was let go */
+        if (!ui->mdown[0]) cui__swipe_release(ui, s);
+    } else if (r.clicked) cui__swipe_close(st);   /* clicking an open row closes it */
+}
+
+/** Two fingers on a trackpad, or a wheel that goes sideways. */
+static void cui__swipe_scroll(cui_ctx *ui, cui__swipe *s) {
+    cui__swipe_state *st = s->st;
+    bool moved = false;
+    if (ui->trackpad.cancelled == s->id && st->mode == CUI__SWIPE_SCROLL) {
+        /* the system took the swipe away: it settles, and runs nothing. The next one may begin in the same frame */
+        s->outside = true;
+        cui__swipe_release(ui, s);
+        s->outside = false;
+    }
+    if (ui->scroll_target == s->id && ui->scroll_dx != 0 && st->mode != CUI__SWIPE_DRAG && !cui_is_disabled(ui)) {
+        /* a swipe that chose an action is over, also while the fingers go on */
+        if (st->mode == CUI__SWIPE_REST && (!ui->trackpad.owner || ui->trackpad.claimed)) cui__swipe_start(s, CUI__SWIPE_SCROLL);
+        if (st->mode == CUI__SWIPE_SCROLL) {
+            cui__swipe_move(ui, s, st->raw + ui->scroll_dx * CUI__SWIPE_LINE / ui->building.zoom);
+            st->last_scroll = ui->time;
+            moved = true;
+        }
+        ui->scroll_dx = 0;
+    }
+    if (st->mode != CUI__SWIPE_SCROLL) return;
+    /* the fingers hold the row until they lift; a wheel only stops coming */
+    if (ui->trackpad.owner ? ui->trackpad.owner != s->id || ui->trackpad.phase != CUI_SCROLL_FINGERS : ui->time - st->last_scroll > CUI__SCROLL_PAUSE) {
+        cui__swipe_release(ui, s);
+        return;
+    }
+    if (!moved) cui__swipe_move(ui, s, st->raw);   /* resting fingers lose their speed, but a lift is no rest */
+    if (!ui->trackpad.owner) cui__wakeup_after(ui, 0.16f);
+}
+
+/** Let go of, the row settles where it belongs and never swings past it. */
+static void cui__swipe_settle(cui_ctx *ui, cui__swipe *s) {
+    cui__swipe_state *st = s->st;
+    if (st->goal != 0) st->goal = st->goal > 0 ? cui__swipe_reveal(ui, s, 1) : -cui__swipe_reveal(ui, s, -1);   /* the row or its actions may have changed */
+    if (st->mode == CUI__SWIPE_REST) {
+        float before = st->x.x - st->goal;
+        cui__spring(ui, &st->x, st->goal, CUI__SPRING_EXPAND);
+        if (before == 0 || before * (st->x.x - st->goal) < 0) { st->x.x = st->goal; st->x.v = 0; }
+        if (st->x.x == 0) st->fired = false;
+    }
+    bool take = st->fired || (st->mode != CUI__SWIPE_REST && cui__swipe_runs(ui, s));
+    if (st->x.x == 0) st->take = (cui_spring){ 0 };
+    else cui__spring(ui, &st->take, take ? 1.0f : 0.0f, CUI__SPRING_ENTER);
+}
+
+/** One action: a tint like a badge's, and solid when letting go would run it. */
+static bool cui__swipe_tile(cui_ctx *ui, cui_id id, const cui_swipe_action *act, float w, cui_corners radius, float solid) {
+    cui_interact r = cui__interact(ui, id, 0);
+    float hover = cui__hover_fade(ui, id, r.hovered, CUI__T_HOVER);
+    bool dark = ui->mode == CUI_THEME_DARK;
+    cui_color tone = cui__tone_color(ui, act->tone), strong = act->tone ? cui_mix(CUI_C(ui, FOREGROUND), tone, dark ? 0.80f : 0.88f) : tone;
+    cui_color bg = act->tone ? cui_mix(CUI_C(ui, SURFACE), tone, (dark ? 0.18f : 0.12f) + 0.08f * hover)
+                             : cui_mix(CUI_C(ui, ACTIVE), CUI_C(ui, FOREGROUND), 0.06f * hover);
+    bg = cui_mix(bg, tone, solid);
+    cui_color fg = cui__legible(solid > 0.5f ? CUI_C(ui, SURFACE) : strong, bg, 4.5f);
+    int b = cui__node_new(ui, id);
+    cui_node *bn = &ui->nodes[b];
+    bn->w = CUI_PX(w); bn->h = CUI_FILL;
+    bn->bg = bg; bn->radius = radius;
+    bn->dir = CUI_ROW; bn->align = CUI_ALIGN_CENTER; bn->justify = CUI_JUSTIFY_CENTER; bn->gap = CUI__SWIPE_GAP;
+    bn->flags |= CUI_NF_CLIP;
+    cui__mark_interactive(ui, b, 0);
+    if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+    cui__open(ui, b);
+    if (act->icon) cui__icon_node(ui, act->icon, CUI__SWIPE_ICON, fg);
+    if (act->label) {
+        int t = cui__text_node(ui, act->label, -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_body), fg, false);
+        ui->nodes[t].line_height = 1.2f;
+    }
+    cui__close(ui);
+    return r.clicked;
+}
+
+/** The actions the row uncovers fill the width it left free, edge to edge. A closed row has none to build. */
+static void cui__swipe_actions(cui_ctx *ui, cui__swipe *s, float x, float radius) {
+    const bool left = x > 0;
+    const cui__swipe_side *from = cui__swipe_side_at(s, x);
+    const int n = from->count;
+    const float width = fabsf(x);
+    const bool closing = s->st->mode == CUI__SWIPE_REST && s->st->goal == 0;   /* the second half of a double click runs nothing */
+    const cui_justify edge = left ? CUI_JUSTIFY_START : CUI_JUSTIFY_END;
+    int under = cui__node_new(ui, 0);
+    cui_node *un = &ui->nodes[under];
+    un->dir = CUI_ROW; un->w = CUI_FILL; un->h = CUI_FILL;
+    un->justify = edge;
+    un->direction = CUI_DIRECTION_LTR;   /* the sides follow the movement, not the reading direction */
+    cui__open(ui, under);
     int side = cui__node_new(ui, 0);
     cui_node *sn = &ui->nodes[side];
-    sn->dir = CUI_ROW; sn->h = CUI_FILL;
-    sn->w = CUI_PX(CUI_MAX(0.0f, reveal));
+    sn->dir = CUI_ROW; sn->h = CUI_FILL; sn->w = CUI_PX(width);
     sn->flags |= CUI_NF_CLIP;
-    sn->justify = left ? CUI_JUSTIFY_START : CUI_JUSTIFY_END;
+    sn->justify = edge;
     cui__open(ui, side);
+    float even = n > 0 ? CUI_MAX(cui__swipe_reveal(ui, s, x), width) / (float)n : 0, take = cui__clampf(s->st->take.x, 0, 1), at = 0;
     for (int k = 0; k < n; k++) {
-        int key = left ? k : 100 + k;
-        cui_id aid = cui__hash(&key, sizeof key, id);
-        cui_interact r = cui__interact(ui, aid, 0);
-        if (r.clicked) *result = key;
-        cui_color tone = acts[k].tone ? cui__tone_color(ui, acts[k].tone) : CUI_C(ui, TEXT_MUTED);
-        int b = cui__node_new(ui, aid);
-        cui_node *bn = &ui->nodes[b];
-        bn->w = CUI_PX(CUI__SWIPE_W); bn->h = CUI_FILL;
-        bn->bg = r.hovered ? cui_mix(tone, cui__rgba(0, 0, 0, 255), 0.1f) : tone;
-        float rr = CUI__SWIPE_R(ui);
-        if (left && k == 0) bn->radius = (cui_corners){ rr, 0, 0, rr };
-        if (!left && k == n - 1) bn->radius = (cui_corners){ 0, rr, rr, 0 };
-        bn->align = CUI_ALIGN_CENTER; bn->justify = CUI_JUSTIFY_CENTER; bn->gap = 3;
-        cui__mark_interactive(ui, b, 0);
-        if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
-        cui__open(ui, b);
-        /* label and icon at 4.5:1 on the tone: white in light mode, a deep shade of the same hue on dark mode's lighter tones */
-        cui_color fg = ui->mode == CUI_THEME_DARK ? cui__legible(cui__shade(tone, 0.24f, 0.5f), bn->bg, 4.5f)
-                                                  : cui__legible(cui__rgba(255, 255, 255, 255), bn->bg, 4.5f);
-        if (acts[k].icon) cui__icon_node(ui, acts[k].icon, 18, fg);
-        if (acts[k].label) {
-            int t = cui__text_node(ui, acts[k].label, -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_xs), fg, false);
-            ui->nodes[t].line_height = 1.2f;
+        int key = from->first + k;
+        /* the edges are on whole pixels, so no line shows between two actions */
+        float end = cui__lerp(even * (float)(k + 1), CUI_MAX(width, even), take);
+        end = roundf(end * ui->scale) / ui->scale;
+        if (end <= at) break;   /* the first one has taken over */
+        cui_corners c = { 0 };
+        if (left && k == 0) c.tl = c.bl = radius;
+        if (!left && (k == n - 1 || end >= width)) c.tr = c.br = radius;
+        bool clicked = cui__swipe_tile(ui, cui__hash(&key, sizeof key, s->id), &from->acts[k], end - at, c, k == 0 ? take : 0);
+        /* a click that ends outside the window is none, also with the pointer back here by now */
+        if (clicked && !closing && !(ui->mreleased[0] && ui->release_outside)) {
+            s->result = key;
+            s->st->goal = 0;
+            s->st->mode = CUI__SWIPE_REST;   /* fingers still on the trackpad do not choose again */
         }
-        cui__close(ui);
+        at = end;
     }
+    cui__close(ui);
     cui__close(ui);
 }
 
 void cui_swipe_item_begin(cui_ctx *ui, const char *id_str, const cui_swipe_action *left, int left_count,
                           const cui_swipe_action *right, int right_count) {
     struct cui_swipe_build *b = cui__frame_alloc(ui, sizeof *b);
-    b->result = -1;
     b->prev = ui->building.swipe;
     ui->building.swipe = b;
     cui_id id = cui_make_id(ui, id_str);
-    cui_id fid = id ^ 0x5F1Fu;
     cui__swipe_state *st = cui_state(ui, id, sizeof *st);
     cui_rect box = cui__prev_rect(ui, id);
-    float lw = CUI__SWIPE_W * left_count, rw = CUI__SWIPE_W * right_count;
-    float full = box.w > 0 ? box.w : 400;
-    cui_interact r = cui__interact(ui, fid, CUI_IF_DRAG);
-    bool settle = false;
-    if (r.hovered && ui->mpressed[0]) { st->pending = true; st->press_x = ui->mx; st->press_y = ui->my; st->start_x = st->x.x; }
-    if (st->pending && ui->mdown[0] && !st->dragging) {
-        float dx = ui->mx - st->press_x, dy = ui->my - st->press_y;
-        if (fabsf(dx) > 6 && fabsf(dx) > fabsf(dy)) st->dragging = true;
-        else if (fabsf(dy) > 8) st->pending = false;
+    cui__swipe s = { .id = id, .fid = id ^ 0x5F1Fu, .st = st, .left = { .acts = left, .count = left_count },
+                     .right = { .acts = right, .count = right_count, .first = 100 }, .full = box.w > 0 ? box.w : 400, .result = -1 };
+    if (cui_is_disabled(ui)) { st->mode = CUI__SWIPE_REST; st->pending = false; st->goal = 0; }
+    if (st->frame + 1 != ui->frame) {   /* new, or it was away: a swipe from before ended unseen and runs nothing */
+        st->mode = CUI__SWIPE_REST; st->pending = false;
+        st->x = (cui_spring){ .x = st->goal };
     }
-    if (!ui->mdown[0]) st->pending = false;
-    if (st->dragging) {
-        if (ui->mdown[0]) {
-            float x = st->start_x + (ui->mx - st->press_x);
-            if (left_count == 0 && x > 0) x *= 0.25f;     /* rubber band where nothing waits */
-            if (right_count == 0 && x < 0) x *= 0.25f;
-            st->x.x = x; st->x.v = 0;
-            ui->active = fid;
-            ui->animating = true;
-        } else {
-            st->dragging = false;
-            settle = true;
-        }
-    } else if (r.clicked && st->goal != 0) {
-        st->goal = 0;   /* clicking an open row closes it */
-    }
-    /* trackpad: horizontal wheel moves the row and it settles when the swipe ends */
-    if (r.hovered && ui->scroll_dx != 0 && (left_count || right_count)) {
-        float x = st->x.x + ui->scroll_dx * 30;
-        if (left_count == 0 && x > 0) x = 0;
-        if (right_count == 0 && x < 0) x = 0;
-        st->x.x = x; st->x.v = 0;
-        st->last_wheel = ui->time;
-        ui->scroll_dx = 0;
-        cui__wakeup_after(ui, 0.16f);
-    } else if (st->last_wheel > 0 && ui->time - st->last_wheel > 0.14) {
-        st->last_wheel = 0;
-        settle = true;
-    }
-    if (settle) {
-        float x = st->x.x;
-        if (x > 0 && left_count && x > full * 0.6f) { b->result = 0; st->goal = 0; }
-        else if (x < 0 && right_count && -x > full * 0.6f) { b->result = 100; st->goal = 0; }
-        else if (left_count && x > lw * 0.5f) st->goal = lw;
-        else if (right_count && -x > rw * 0.5f) st->goal = -rw;
-        else st->goal = 0;
-    }
-    /* a press anywhere else closes an open row */
-    if (st->goal != 0 && (ui->mpressed[0] || ui->mpressed[1]) && !cui__rect_contains(box, ui->mx, ui->my)) st->goal = 0;
-    if (!st->dragging && st->last_wheel == 0) cui__spring(ui, &st->x, st->goal, CUI_SPRING_SNAPPY);
-    float x = st->x.x;
+    st->frame = ui->frame;
+    cui__swipe_drag(ui, &s);
+    cui__swipe_scroll(ui, &s);
+    /* a press anywhere else closes an open row, and so does swiping another one */
+    bool pressed_away = (ui->mpressed[0] || ui->mpressed[1]) && !cui__rect_contains(box, ui->mx, ui->my);
+    bool swiped_away = ui->trackpad.phase == CUI_SCROLL_FINGERS && ui->trackpad.owner && ui->trackpad.owner != id;
+    if (pressed_away || swiped_away) cui__swipe_close(st);
+    cui__swipe_settle(ui, &s);
+    float x = roundf(st->x.x * ui->scale) / ui->scale;
+    /* rounded like the other rows of a padded panel; in a list without padding they go up to its edges */
+    int parent = cui__current(ui);
+    const float *pad = parent >= 0 ? ui->nodes[parent].pad : NULL;
+    float radius = pad && (pad[1] > 0 || pad[3] > 0) ? CUI__R_ITEM(ui) : 0;
+
     int outer = cui__node_new(ui, id);
     cui_node *on = &ui->nodes[outer];
     on->dir = CUI_STACK; on->w = CUI_FILL; on->self_align = CUI_ALIGN_STRETCH;
     on->flags |= CUI_NF_CLIP;
-    on->radius = CUI_CORNERS(CUI__SWIPE_R(ui));
+    on->bg = CUI_C(ui, SURFACE);
+    on->radius = CUI_CORNERS(radius);
+    /* sideways scrolling anywhere over the row is for it, also over the actions beside its content */
+    if ((left_count || right_count) && !cui_is_disabled(ui)) on->flags |= CUI_HIT_SWIPE;
     cui__open(ui, outer);
-    int under = cui__node_new(ui, 0);
-    cui_node *un = &ui->nodes[under];
-    un->dir = CUI_ROW; un->w = CUI_FILL; un->h = CUI_FILL; un->justify = CUI_JUSTIFY_BETWEEN;
-    cui__open(ui, under);
-    int res = -1;
-    cui__swipe_actions(ui, id, left, left_count, true, x > 0 ? x : 0, &res, st);
-    cui__swipe_actions(ui, id, right, right_count, false, x < 0 ? -x : 0, &res, st);
-    cui__close(ui);
-    if (res >= 0) { b->result = res; st->goal = 0; }
-    int fg = cui__node_new(ui, fid);
+    if (x != 0) cui__swipe_actions(ui, &s, x, radius);
+    b->result = s.result;
+    int fg = cui__node_new(ui, s.fid);
     cui_node *fn = &ui->nodes[fg];
     fn->dir = CUI_ROW; fn->align = CUI_ALIGN_CENTER; fn->gap = 12;
     fn->w = CUI_FILL;
     fn->pad[0] = fn->pad[2] = 10; fn->pad[1] = fn->pad[3] = 12;
-    fn->bg = CUI_C(ui, SURFACE);
-    fn->radius = CUI_CORNERS(CUI__SWIPE_R(ui));
     fn->tx = x;
     cui__mark_interactive(ui, fg, CUI_IF_DRAG);
-    if (st->dragging) cui__set_cursor(ui, CUI_CURSOR_MOVE);
+    if (st->mode == CUI__SWIPE_DRAG) cui__set_cursor(ui, CUI_CURSOR_MOVE);
     cui__open(ui, fg);
     cui_push_id(ui, id_str);
 }
@@ -1141,20 +1296,25 @@ const char *cui_key_name(cui_key k) {
         "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
         "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "-", "=", ",", ".", "/",
         "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+        "[", "]", ";", "'", "\\", "`",
     };
     if (k <= 0 || k >= CUI_KEY_COUNT) return "";
     return names[k] ? names[k] : "";
 }
 
-const char *cui_shortcut_label(cui_ctx *ui, cui_key_combo c) {
-    if (!c.key) return "";
+/** The modifiers as the platform names and orders them, then the name of the key. */
+static const char *cui__combo_label(cui_ctx *ui, int mods, const char *key) {
 #if defined(__APPLE__)
-    return cui__frame_printf(ui, "%s%s%s%s%s", (c.mods & CUI_MOD_CTRL) ? "Ctrl " : "", (c.mods & CUI_MOD_ALT) ? "Opt " : "",
-                             (c.mods & CUI_MOD_SHIFT) ? "Shift " : "", (c.mods & CUI_MOD_SUPER) ? "Cmd " : "", cui_key_name(c.key));
+    return cui__frame_printf(ui, "%s%s%s%s%s", (mods & CUI_MOD_CTRL) ? "Ctrl " : "", (mods & CUI_MOD_ALT) ? "Opt " : "",
+                             (mods & CUI_MOD_SHIFT) ? "Shift " : "", (mods & CUI_MOD_SUPER) ? "Cmd " : "", key);
 #else
-    return cui__frame_printf(ui, "%s%s%s%s%s", (c.mods & CUI_MOD_CTRL) ? "Ctrl " : "", (c.mods & CUI_MOD_SUPER) ? "Win " : "",
-                             (c.mods & CUI_MOD_ALT) ? "Alt " : "", (c.mods & CUI_MOD_SHIFT) ? "Shift " : "", cui_key_name(c.key));
+    return cui__frame_printf(ui, "%s%s%s%s%s", (mods & CUI_MOD_CTRL) ? "Ctrl " : "", (mods & CUI_MOD_SUPER) ? "Win " : "",
+                             (mods & CUI_MOD_ALT) ? "Alt " : "", (mods & CUI_MOD_SHIFT) ? "Shift " : "", key);
 #endif
+}
+
+const char *cui_shortcut_label(cui_ctx *ui, cui_key_combo c) {
+    return c.key ? cui__combo_label(ui, c.mods, cui_key_name(c.key)) : "";
 }
 
 typedef struct { bool recording; float hover, rec; } cui__rec_state;
@@ -1239,13 +1399,8 @@ static bool cui__shortcut_recorder_ex_body(cui_ctx *ui, const char *id_str, cui_
         p->t = st->rec; p->phase = ui->time; p->c = CUI_C(ui, DANGER);
         ui->nodes[dot].paint = cui__paint_rec_dot;
         ui->nodes[dot].paint_data = p;
-        int lt = cui__text_node(ui, ui->mods ? cui__frame_printf(ui, "%s\xe2\x80\xa6", cui_shortcut_label(ui, (cui_key_combo){ ui->mods, CUI_KEY_NONE })) : "Press a shortcut",
+        int lt = cui__text_node(ui, ui->mods ? cui__combo_label(ui, ui->mods, "") : "Press a shortcut",
                                 -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_SECONDARY), false);
-        if (ui->mods) {
-            const char *m = cui__frame_printf(ui, "%s%s%s%s", (ui->mods & CUI_MOD_CTRL) ? "Ctrl " : "", (ui->mods & CUI_MOD_SUPER) ? "Super " : "",
-                                              (ui->mods & CUI_MOD_ALT) ? "Alt " : "", (ui->mods & CUI_MOD_SHIFT) ? "Shift " : "");
-            ui->nodes[lt].text = m; ui->nodes[lt].text_len = (int)strlen(m);
-        }
         ui->nodes[lt].line_height = 1.3f;
         ui->nodes[lt].w = CUI_FILL;
     } else if (combo->key) {

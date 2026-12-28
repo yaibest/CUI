@@ -170,7 +170,10 @@ bool cui_kanban_card_begin(cui_ctx *ui, int card_id) {
     if (!b) { cui__open(ui, cui__node_new(ui, 0)); cui_push_id_int(ui, card_id); return false; }
     cui__kb_state *st = b->st;
     cui_id kid = cui__hash(&card_id, sizeof card_id, b->id ^ 0xCA2Du);
+    /* a press may start a drag, so the card reports its click on release even with click-on-press */
+    cui_push_click_on_press(ui, false);
     cui_interact r = cui__interact(ui, kid, CUI_IF_FOCUSABLE);
+    cui_pop_click_on_press(ui);
     cui_rect kr = cui__prev_rect(ui, kid);   /* the layout slot, without the shift */
     bool dragged = st->drag_card == card_id;
     cui__kb_card_state *cs = cui_state(ui, kid ^ 0x51u, sizeof *cs);
@@ -313,7 +316,7 @@ bool cui_kanban_end(cui_ctx *ui, cui_kanban_move *move) {
             st->kbd = st->kdrop = false;
         }
     } else if (st->drag_card >= 0 && !ui->mdown[0]) {
-        if (b->target_col >= 0) {
+        if (b->target_col >= 0 && !ui->release_away) {
             dropped = true;
             if (move) { move->card = st->drag_card; move->from_column = st->from_col; move->to_column = b->target_col; move->to_index = b->target_index; }
             /* glide from where it was let go into its new slot */
@@ -439,16 +442,18 @@ static int cui__week_calendar_ex_body(cui_ctx *ui, const char *id_str, cui_date 
             ui->active = id;
             if (!o->read_only) cui__set_cursor(ui, st->mode == 2 ? CUI_CURSOR_RESIZE_NS : CUI_CURSOR_MOVE);
         } else {
-            if (!st->moved) clicked = st->drag - 1;
+            if (!st->moved && !ui->release_away) clicked = st->drag - 1;
             st->drag = 0;
         }
     }
     int outer = cui__node_new(ui, id);
     cui_node *on = &ui->nodes[outer];
     on->w = CUI_FILL;
-    on->radius = CUI_CORNERS(ui->theme.radius_panel);
-    on->border = 1; on->border_color = CUI_C(ui, BORDER);
-    on->bg = CUI_C(ui, SURFACE);
+    if (!o->plain) {   /* plain: the app draws what is behind the week */
+        on->radius = CUI_CORNERS(ui->theme.radius_panel);
+        on->border = 1; on->border_color = CUI_C(ui, BORDER);
+        on->bg = CUI_C(ui, SURFACE);
+    }
     on->flags |= CUI_NF_CLIP;
     cui__open(ui, outer);
     /* narrower than seven readable days, the week scrolls sideways */
@@ -811,7 +816,7 @@ static int cui__gantt_ex_body(cui_ctx *ui, const char *id_str, cui_gantt_task *t
             ui->active = id;
             cui__set_cursor(ui, st->mode == 1 ? CUI_CURSOR_MOVE : CUI_CURSOR_RESIZE_EW);
         } else {
-            if (!st->moved) clicked = st->drag - 1;
+            if (!st->moved && !ui->release_away) clicked = st->drag - 1;
             st->drag = 0;
         }
     }
@@ -822,9 +827,11 @@ static int cui__gantt_ex_body(cui_ctx *ui, const char *id_str, cui_gantt_task *t
     int outer = cui__node_new(ui, id);
     cui_node *on = &ui->nodes[outer];
     on->dir = CUI_ROW; on->w = CUI_FILL; on->align = CUI_ALIGN_STRETCH;
-    on->radius = CUI_CORNERS(ui->theme.radius_panel);
-    on->border = 1; on->border_color = CUI_C(ui, BORDER);
-    on->bg = CUI_C(ui, SURFACE);
+    if (!o->plain) {   /* plain: the app draws what is behind the chart */
+        on->radius = CUI_CORNERS(ui->theme.radius_panel);
+        on->border = 1; on->border_color = CUI_C(ui, BORDER);
+        on->bg = CUI_C(ui, SURFACE);
+    }
     on->flags |= CUI_NF_CLIP;
     cui__open(ui, outer);
     /* task list */
@@ -981,7 +988,7 @@ static int cui__gantt_ex_body(cui_ctx *ui, const char *id_str, cui_gantt_task *t
         float fx = cui__fs(ui, ui->theme.text_xs);
         if (t->milestone) {
             cui_date md = cui_date_from_days(base + t->start);
-            bp->label = cui__frame_printf(ui, "%s%s%s %d", t->name ? t->name : "", t->name && *t->name ? " \xc2\xb7 " : "", cui__month_short(ui, md.month - 1), md.day);
+            bp->label = cui__frame_printf(ui, "%s%s%s", t->name ? t->name : "", t->name && *t->name ? " \xc2\xb7 " : "", cui__date_md(ui, md.month - 1, md.day));
         } else if (state != CUI_GANTT_PLANNED) {
             /* the percentage at the end, when the name leaves room for it */
             const char *pct = cui__frame_printf(ui, "%.0f%%", (double)(cui__clampf(bp->progress, 0, 1) * 100));

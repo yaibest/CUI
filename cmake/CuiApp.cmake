@@ -1,7 +1,7 @@
 # cui_app_target(<target>): what a window app built on CUI wants.
 #   - Windows: no console window, and int main(void) stays the entry point
 #   - release builds keep only the library code the app calls, which is what makes a
-#     small app about 250 KB instead of about 1 MB (see docs/integration.md)
+#     small app about 270 KB (see docs/integration.md)
 function(cui_app_target name)
     if(WIN32)
         set_target_properties(${name} PROPERTIES WIN32_EXECUTABLE ON)

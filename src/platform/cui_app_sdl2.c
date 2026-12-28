@@ -5,6 +5,7 @@
 
 typedef struct {
     SDL_Window *win;
+    Uint32 wake_event;
     SDL_GLContext gl;
     SDL_Cursor *cursors[CUI_CURSOR_COUNT];
     cui_cursor cursor;
@@ -12,8 +13,10 @@ typedef struct {
     /* SDL keeps no normal size and place for a maximized window: noted while it is normal */
     int normal_x, normal_y, normal_w, normal_h;
     bool normal_pos_known;
-    bool was_maximized;   /* the state before a minimize, which SDL's restore forgets on X11 */
+    bool was_maximized;   /* the state before a minimize, which SDL's restore forgets on X11, or a fullscreen */
     double hold_place_until;   /* after a restore from minimized: keep the window at its normal place */
+    bool was_fullscreen;
+    double settle_until;       /* after a fullscreen over a maximized window: a normal state on the way back is none */
 } cui__sdl;
 
 static cui__sdl *cui__s(cui_app *app) { return app->plat; }
@@ -78,14 +81,6 @@ static bool cui__sdl_on_screen(int x, int y, int w) {
 }
 
 bool cui__plat_init(cui_app *app) {
-#ifdef CUI_SDL_WAYLAND_ONLY
-    /* Request one driver, not SDL's automatic list. A conflicting environment
-     * hint is an initialization failure, not permission to use XWayland. */
-    if (!SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland")) {
-        const char *hint = SDL_GetHint(SDL_HINT_VIDEODRIVER);
-        if (!hint || strcmp(hint, "wayland") != 0) return false;
-    }
-#endif
     /* The app ID becomes WM_CLASS (X11) and the app_id (Wayland). SDL2 reads it
      * from these variables in SDL_Init, Wayland falling back to the X11 one;
      * SDL3 under sdl2-compat reads the SDL_APP_ID hint, which SDL_Quit clears.
@@ -107,16 +102,10 @@ bool cui__plat_init(cui_app *app) {
     if (set_wayland) unsetenv("SDL_VIDEO_WAYLAND_WMCLASS");
 #endif
     if (init != 0) return false;
-#ifdef CUI_SDL_WAYLAND_ONLY
-    /* An embedding application may already have initialized SDL video. */
-    const char *driver = SDL_GetCurrentVideoDriver();
-    if (!driver || strcmp(driver, "wayland") != 0) {
-        SDL_QuitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
-        return false;
-    }
-#endif
     cui__sdl *s = calloc(1, sizeof *s);
-    if (!s) return false;
+    if (!s) { SDL_Quit(); return false; }
+    s->wake_event = SDL_RegisterEvents(1);
+    if (s->wake_event == (Uint32)-1) { free(s); SDL_Quit(); return false; }
     app->plat = s;
     Uint32 flags = SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_HIDDEN;
     if (!app->desc.fixed_size) flags |= SDL_WINDOW_RESIZABLE;
@@ -179,7 +168,8 @@ void cui__plat_show(cui_app *app) {
         SDL_GetWindowPosition(s->win, &s->normal_x, &s->normal_y);
         s->normal_pos_known = true;
     }
-    if (pl && pl->state == CUI_WINDOW_MAXIMIZED) SDL_MaximizeWindow(s->win);
+    if (pl && pl->state == CUI_WINDOW_MAXIMIZED) cui__plat_maximize(app);
+    if (app->desc.fullscreen) cui__plat_set_fullscreen(app, true);
 }
 
 void cui__plat_shutdown(cui_app *app) {
@@ -238,6 +228,7 @@ void cui__plat_metrics(cui_app *app, float *w, float *h, float *scale, int *fb_w
 void cui__plat_set_title(cui_app *app, const char *title) { SDL_SetWindowTitle(cui__s(app)->win, title); }
 void cui__plat_set_size(cui_app *app, int w, int h) { SDL_SetWindowSize(cui__s(app)->win, w, h); }
 void *cui__plat_native(cui_app *app) { return cui__s(app)->win; }
+void *cui__plat_native_display(cui_app *app) { (void)app; return NULL; }
 
 static cui_key cui__sdl_key(SDL_Keycode k) {
     if (k >= SDLK_a && k <= SDLK_z) return (cui_key)(CUI_KEY_A + (k - SDLK_a));
@@ -265,7 +256,10 @@ static cui_key cui__sdl_key(SDL_Keycode k) {
     case SDLK_SLASH: return CUI_KEY_SLASH;
     case SDLK_LEFTBRACKET: return CUI_KEY_LEFT_BRACKET;
     case SDLK_RIGHTBRACKET: return CUI_KEY_RIGHT_BRACKET;
+    case SDLK_SEMICOLON: return CUI_KEY_SEMICOLON;
+    case SDLK_QUOTE: return CUI_KEY_APOSTROPHE;
     case SDLK_BACKSLASH: return CUI_KEY_BACKSLASH;
+    case SDLK_BACKQUOTE: return CUI_KEY_GRAVE;
     default: return CUI_KEY_NONE;
     }
 }
@@ -279,12 +273,13 @@ static int cui__sdl_mods(Uint16 m) {
     return r;
 }
 
+/** Dispatch SDL2 input, window events and quit requests to the app. */
 static void cui__sdl_event(cui_app *app, SDL_Event *e) {
     cui_ctx *ui = app->ui;
     switch (e->type) {
-    case SDL_QUIT: app->running = false; break;
+    case SDL_QUIT: cui__app_request_close(app); break;
     case SDL_WINDOWEVENT:
-        if (e->window.event == SDL_WINDOWEVENT_CLOSE) app->running = false;
+        if (e->window.event == SDL_WINDOWEVENT_CLOSE) cui__app_request_close(app);
         else if (e->window.event == SDL_WINDOWEVENT_LEAVE) cui_input_mouse_leave(ui);
         else if (e->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) cui_input_focus(ui, true);
         else if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) cui_input_focus(ui, false);
@@ -334,6 +329,11 @@ static void cui__sdl_event(cui_app *app, SDL_Event *e) {
     }
 }
 
+void cui__plat_wake(cui_app *app) {
+    SDL_Event event = { .type = cui__s(app)->wake_event };
+    SDL_PushEvent(&event);
+}
+
 void cui__plat_wait(cui_app *app, double timeout) {
     SDL_Event e;
     if (timeout != 0) {
@@ -344,8 +344,10 @@ void cui__plat_wait(cui_app *app, double timeout) {
     /* after the whole batch, so a state change that came with a resize is already seen */
     cui__sdl *s = cui__s(app);
     Uint32 flags = SDL_GetWindowFlags(s->win);
-    if (!(flags & SDL_WINDOW_MINIMIZED)) s->was_maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
-    if (!(flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_HIDDEN))) {
+    if (s->was_fullscreen && !(flags & SDL_WINDOW_FULLSCREEN) && s->was_maximized) s->settle_until = cui__plat_now() + 0.5;
+    s->was_fullscreen = (flags & SDL_WINDOW_FULLSCREEN) != 0;
+    if (!(flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN))) s->was_maximized = (flags & SDL_WINDOW_MAXIMIZED) != 0;
+    if (!(flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIDDEN)) && cui__plat_now() >= s->settle_until) {
         SDL_GetWindowSize(s->win, &s->normal_w, &s->normal_h);
         if (s->hold_place_until > cui__plat_now()) {
             /* SDL 3 on KWin X11 puts a window it restores from minimized a title bar lower */
@@ -378,16 +380,22 @@ void cui__plat_maximize(cui_app *app) {
 }
 
 void cui__plat_minimize(cui_app *app) { SDL_MinimizeWindow(cui__s(app)->win); }
-void cui__plat_toggle_fullscreen(cui_app *app) { (void)app; }
-bool cui__plat_is_fullscreen(cui_app *app) { (void)app; return false; }
 void cui__plat_hide(cui_app *app) { SDL_HideWindow(cui__s(app)->win); }
 void cui__plat_activate(cui_app *app) { SDL_ShowWindow(cui__s(app)->win); SDL_RestoreWindow(cui__s(app)->win); SDL_RaiseWindow(cui__s(app)->win); }
+
+void cui__plat_set_fullscreen(cui_app *app, bool on) {
+    cui__sdl *s = cui__s(app);
+    SDL_SetWindowFullscreen(s->win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    if (!on && s->was_maximized) SDL_MaximizeWindow(s->win);   /* SDL2 goes back to the normal size on X11 */
+}
+bool cui__plat_is_fullscreen(cui_app *app) { return (SDL_GetWindowFlags(cui__s(app)->win) & SDL_WINDOW_FULLSCREEN) != 0; }
 
 void cui__plat_restore(cui_app *app) {
     cui__sdl *s = cui__s(app);
     bool minimized = (SDL_GetWindowFlags(s->win) & SDL_WINDOW_MINIMIZED) != 0;
     SDL_RestoreWindow(s->win);
     if (!minimized) s->was_maximized = false;   /* normal now, also for a minimize before the next frame */
+    if (cui__plat_is_fullscreen(app)) return;   /* it comes back fullscreen */
     if (minimized && s->was_maximized) SDL_MaximizeWindow(s->win);
     else if (minimized && s->normal_pos_known && cui__sdl_positions()) s->hold_place_until = cui__plat_now() + 0.5;
 }
@@ -412,19 +420,13 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->height = s->normal_h;
     out->has_position = s->normal_pos_known;
     Uint32 flags = SDL_GetWindowFlags(s->win);
-    bool maximized = (flags & SDL_WINDOW_MAXIMIZED) || ((flags & SDL_WINDOW_MINIMIZED) && s->was_maximized);
+    bool maximized = (flags & SDL_WINDOW_MAXIMIZED) || ((flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN)) && s->was_maximized);
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }
 
-/* custom_titlebar is macOS only for now: the system title bar stays */
-void cui__plat_drag_window(cui_app *app) { (void)app; }
-void cui__plat_titlebar_double_click(cui_app *app) { (void)app; }
-float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
 void cui__plat_zoom_changed(cui_app *app) {
     float z = cui_zoom(app->ui);
     SDL_SetWindowMinimumSize(cui__s(app)->win, (int)(app->desc.min_width * z), (int)(app->desc.min_height * z));
 }
-unsigned char *cui__plat_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format) { (void)app; (void)max_bytes; *len = 0; *format = 0; return NULL; }
-unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len) { (void)format; (void)data; (void)n; (void)max_bytes; *len = 0; return NULL; }
-char *cui__plat_clipboard_files(cui_app *app) { (void)app; return NULL; }
-char *cui__plat_clipboard_html(cui_app *app, size_t max_bytes) { (void)app; (void)max_bytes; return NULL; }
+
+#include "cui_plat_none.h"   /* no title bar of the app's, text only on the clipboard */

@@ -376,7 +376,10 @@ void cui_gl_render(cui_gl_renderer *r, const cui_draw_data *dd, bool clear) {
     int W = dd->width_px, H = dd->height_px;
     r->gl.Viewport(0, 0, W, H);
     if (clear) {
-        r->gl.ClearColor(dd->clear_color.r / 255.0f, dd->clear_color.g / 255.0f, dd->clear_color.b / 255.0f, 1.0f);
+        /* The surface is premultiplied, so a translucent clear is too. */
+        float ca = dd->clear_color.a / 255.0f;
+        r->gl.ClearColor(dd->clear_color.r / 255.0f * ca, dd->clear_color.g / 255.0f * ca,
+                         dd->clear_color.b / 255.0f * ca, ca);
         r->gl.Clear(GL_COLOR_BUFFER_BIT_);
     }
     if (dd->index_count == 0) return;

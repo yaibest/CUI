@@ -31,7 +31,7 @@ can then be served by any static file server.
   held to. Its backdrop is a public domain photograph drawn as an ordered
   dither (`site/js/dither.js`, credit in `site/img/README.md`).
 - **Guide**: the pages in `docs/` (getting started, layout, theming, icons,
-  custom components, integration, rendering, design principles).
+  custom components, integration, platforms, rendering, design principles).
 - **Components**: every documented component on its own page: the live
   component, its variants, the C that draws it, its options and keyboard
   support. `[` and `]` step through the pages, Ctrl+K or `/` searches.
@@ -74,4 +74,7 @@ cd web && node tools/check_shots.mjs && python3 tools/compare_shots.py
 
 renders every scene at 2x in light and dark with the WebAssembly build and
 compares it with `docs/images/components/`. Comparable images are pixel
-identical, except the week calendar, whose "now" line follows the clock.
+identical, except the ones that show today's date (the calendars, the date
+range and the week calendar), the emoji picker (emoji are the browser's, which
+Node does not have) and the dark mixer, whose levels move on from the light one
+in the native tool.

@@ -21,7 +21,6 @@ static int shoot(const char *path, int page, bool dark, int accent, float W, flo
     gallery g;
     gallery_init(&g);
     g.page = page;
-    g.dark = dark;
     g.accent = accent;
     cui_input_mouse_leave(ui);
     for (int f = 0; f < frames; f++) {

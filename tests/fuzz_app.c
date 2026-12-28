@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
             switch (rnd() % 9) {
             case 0: case 1: case 2: cui_input_mouse_move(ui, frand(-20, W + 20), frand(-20, H + 20)); break;
             case 3: cui_input_mouse_button(ui, (cui_mouse_button)(rnd() % 3), rnd() % 2); break;
-            case 4: cui_input_scroll(ui, frand(-3, 3), frand(-5, 5)); break;
+            case 4: cui_input_scroll(ui, frand(-3, 3), frand(-5, 5)); cui_input_pinch(ui, frand(0.5f, 2)); break;
             case 5: case 6: cui_input_key(ui, keys[rnd() % (sizeof keys / sizeof keys[0])], true, (int)(rnd() % 16)); break;
             case 7: cui_input_text(ui, texts[rnd() % (sizeof texts / sizeof texts[0])]); break;
             default: if (rnd() % 60 == 0) { W = frand(360, 1800); H = frand(280, 1100); cui_set_viewport(ui, W, H, (rnd() % 3) ? 1.0f : 2.0f); } break;

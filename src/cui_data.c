@@ -7,9 +7,11 @@ void cui__paint_focus_ring_node(cui_ctx *ui, cui_node *n, void *data);
 /* Accordion                                                                */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { cui_spring t; float hover; float content_h; bool init; } cui__acc_state;
+typedef struct { cui_spring t; float hover; bool init; } cui__acc_state;
 
-typedef struct { float angle; cui_color color; float size; const char *icon; } cui__rot_icon;
+/* mirror_rtl: when set, the chevron mirrors right to left and the resolved direction is
+ * written there, for the next frame's keys */
+typedef struct { float angle; cui_color color; float size; const char *icon; bool *mirror_rtl; } cui__rot_icon;
 
 static void cui__paint_rot_icon(cui_ctx *ui, cui_node *n, void *data) {
     cui__rot_icon *p = data;
@@ -17,7 +19,12 @@ static void cui__paint_rot_icon(cui_ctx *ui, cui_node *n, void *data) {
     cui_rect r = n->rect;
     float cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f;
     float s = p->size * 0.22f;
-    float ca = cosf(p->angle), sa = sinf(p->angle);
+    float angle = p->angle;
+    if (p->mirror_rtl) {
+        *p->mirror_rtl = n->rtl;
+        if (n->rtl) angle = -angle;
+    }
+    float ca = cosf(angle), sa = sinf(angle);
     cui_vec2 pts[3] = { { -s * 1.6f, -s * 0.8f }, { 0, s * 0.8f }, { s * 1.6f, -s * 0.8f } };
     for (int k = 0; k < 3; k++) {
         float x = pts[k].x, y = pts[k].y;
@@ -27,13 +34,18 @@ static void cui__paint_rot_icon(cui_ctx *ui, cui_node *n, void *data) {
     cui_draw_polyline(ui, pts, 3, 1.6f, p->color, false);
 }
 
-void cui__chevron_node(cui_ctx *ui, float angle, float size, cui_color color) {
+static void cui__rot_chevron(cui_ctx *ui, float angle, float size, cui_color color, bool *mirror_rtl) {
     int i = cui__leaf(ui, 0, CUI_PX(size), CUI_PX(size));
     cui__rot_icon *p = cui__frame_alloc(ui, sizeof *p);
     p->angle = angle; p->color = color; p->size = size;
+    p->mirror_rtl = mirror_rtl;
     ui->nodes[i].paint = cui__paint_rot_icon;
     ui->nodes[i].paint_data = p;
     ui->nodes[i].self_align = CUI_ALIGN_CENTER;
+}
+
+void cui__chevron_node(cui_ctx *ui, float angle, float size, cui_color color) {
+    cui__rot_chevron(ui, angle, size, color, NULL);
 }
 
 bool cui_accordion_begin(cui_ctx *ui, const char *title, bool *open) {
@@ -79,15 +91,13 @@ bool cui_accordion_begin(cui_ctx *ui, const char *title, bool *open) {
         cui__close(ui);
         return false;
     }
-    /* clip box whose height animates; content measured from the previous frame */
+    /* clip box whose height animates */
     cui_id cid = id ^ 0xC0u;
-    cui_rect cr = cui__prev_rect(ui, cid);
-    if (cr.h > 0) st->content_h = cr.h;
     int clip = cui__node_new(ui, 0);
     cui_node *cn = &ui->nodes[clip];
     cn->flags |= CUI_NF_CLIP;
     cn->w = CUI_FILL;
-    if (t < 0.999f && st->content_h > 0) cn->h = CUI_PX(st->content_h * t);
+    if (t < 0.999f) cn->folded = 1 - t;
     cn->opacity = 0.25f + 0.75f * t;
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);
@@ -304,10 +314,15 @@ struct cui_table_build {
     const cui_table_column *cols;
     int ncols;
     int col;              /* next cell index */
-    int row_index;
+    int row_index;        /* cui_table_row calls so far: the rows' numbers */
+    int group_index;      /* cui_table_group_row calls so far: the group rows' own numbers */
+    int rows_built;       /* rows of either kind, for the hairlines between them */
+    int stripe;           /* data rows since the last group row: the stripe's parity */
     bool in_row;
+    bool held_cell;       /* a group row opened its first cell for the chevron: the next cui_table_cell goes on in it */
     bool compact, striped, selectable, passive, grid;
     bool scroll;
+    cui_id body;          /* the scrolling body, when `scroll` */
     struct cui_table_build *prev;
 };
 
@@ -321,6 +336,13 @@ static void cui__table_close_row(cui_ctx *ui, struct cui_table_build *t) {
     }
     cui__close(ui);   /* row */
     t->in_row = false;
+    t->held_cell = false;
+}
+
+void cui__sort_header_click(cui_table_sort *sort, int column, bool descending_first) {
+    if (sort->column != column) { sort->column = column; sort->descending = descending_first; }
+    else if (sort->clearable && sort->descending != descending_first) { sort->column = -1; sort->descending = false; }
+    else sort->descending = !sort->descending;
 }
 
 /** Paint the ring inside the cell so the scrolling table does not clip it. */
@@ -362,9 +384,11 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
     int wrap = cui__node_new(ui, id);
     cui_node *wn = &ui->nodes[wrap];
     wn->w = CUI_FILL; wn->self_align = CUI_ALIGN_STRETCH;
-    wn->border = 1; wn->border_color = cui__table_line(ui, o->grid);
-    wn->radius = CUI_CORNERS(ui->theme.radius_control);
-    wn->bg = CUI_C(ui, SURFACE);
+    if (!o->plain) {   /* plain: the app draws what is behind the table */
+        wn->border = 1; wn->border_color = cui__table_line(ui, o->grid);
+        wn->radius = CUI_CORNERS(ui->theme.radius_control);
+        wn->bg = CUI_C(ui, SURFACE);
+    }
     wn->flags |= CUI_NF_CLIP;
     if (o->height.kind) wn->h = o->height;
     cui__open(ui, wrap);
@@ -379,7 +403,7 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
     int xs = cui__scroll_begin_ex(ui, id ^ 0x7AB1E5u, &xb, true);
     ui->nodes[xs].flags &= ~(uint32_t)CUI_NF_SCROLL_Y;
     /* the edge with more columns past it fades, so a phone shows the table goes on */
-    ((cui_scroll_state *)cui_state(ui, id ^ 0x7AB1E5u, sizeof(cui_scroll_state)))->fade = ui->nodes[wrap].bg;
+    ((cui_scroll_state *)cui_state(ui, id ^ 0x7AB1E5u, sizeof(cui_scroll_state)))->fade = o->plain ? cui__backdrop(ui) : ui->nodes[wrap].bg;
     int content = cui__node_new(ui, 0);
     cui_node *ct = &ui->nodes[content];
     ct->pref_hint = min_w;
@@ -404,7 +428,7 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
     hn->pad[1] = hn->pad[3] = 8;
     hn->bg = CUI_C(ui, SURFACE_MUTED);
     hn->w = CUI_FILL;
-    hn->radius.tl = hn->radius.tr = ui->theme.radius_control - 1;
+    if (!o->plain) hn->radius.tl = hn->radius.tr = ui->theme.radius_control - 1;   /* inside the frame's corners */
     cui__open(ui, head);
     for (int k = 0; k < ncols; k++) {
         const cui_table_column *c = &cols[k];
@@ -413,10 +437,7 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
         memset(&r, 0, sizeof r);
         if (c->sortable && o->sort) {
             r = cui__interact(ui, hid, CUI_IF_FOCUSABLE);
-            if (r.clicked) {
-                if (o->sort->column == k) o->sort->descending = !o->sort->descending;
-                else { o->sort->column = k; o->sort->descending = false; }
-            }
+            if (r.clicked) cui__sort_header_click(o->sort, k, c->descending_first);
         }
         int cell = cui__node_new(ui, hid);
         if (grid) grid->cell[k] = cell;
@@ -458,21 +479,28 @@ bool cui_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_table_column 
         cui_box sb;
         memset(&sb, 0, sizeof sb);
         sb.height = CUI_FILL;
-        cui__scroll_begin_ex(ui, cui_make_id(ui, "#body"), &sb, false);
+        t->body = cui_make_id(ui, "#body");
+        cui__scroll_begin_ex(ui, t->body, &sb, false);
     }
     return true;
+}
+
+/* Ends the row before and draws the hairline between it and the next. */
+static void cui__table_row_line(cui_ctx *ui, struct cui_table_build *t) {
+    cui__table_close_row(ui, t);
+    if (t->rows_built++ > 0) {
+        int line = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
+        ui->nodes[line].bg = cui__table_line(ui, t->grid);
+    }
 }
 
 /** Begin a row and show its focus separately from its selection. */
 bool cui_table_row(cui_ctx *ui, bool selected) {
     struct cui_table_build *t = ui->building.table;
     if (!t) return false;
-    cui__table_close_row(ui, t);
-    if (t->row_index > 0) {
-        int line = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
-        ui->nodes[line].bg = t->grid ? cui__table_line(ui, true) : CUI_C(ui, BORDER_SUBTLE);
-    }
+    cui__table_row_line(ui, t);
     int ri = t->row_index++;
+    int stripe = t->stripe++;
     cui_id rid = cui__hash(&ri, sizeof ri, t->id ^ 0x20Bu);
     cui_interact r;
     if (t->passive) {   /* lit by where the pointer is, not hot: the press goes to what is around the table */
@@ -488,7 +516,7 @@ bool cui_table_row(cui_ctx *ui, bool selected) {
     n->pad[1] = n->pad[3] = 8;
     n->w = CUI_FILL;
     cui_color bg = cui__rgba(0, 0, 0, 0);
-    if (t->striped && (ri & 1)) bg = cui_alpha(CUI_C(ui, FOREGROUND), 0.018f);
+    if (t->striped && (stripe & 1)) bg = cui_alpha(CUI_C(ui, FOREGROUND), 0.018f);
     if (selected) bg = CUI_C(ui, ACCENT_SUBTLE);
     else bg = cui_mix(bg, CUI_C(ui, HOVER), *hv);
     n->bg = bg;
@@ -506,9 +534,7 @@ bool cui_table_row(cui_ctx *ui, bool selected) {
     return r.clicked;
 }
 
-void cui_table_cell(cui_ctx *ui) {
-    struct cui_table_build *t = ui->building.table;
-    if (!t || !t->in_row) return;
+static void cui__table_open_cell(cui_ctx *ui, struct cui_table_build *t) {
     if (t->col > 0) cui__close(ui);
     if (t->col >= t->ncols) { t->col++; int c = cui__node_new(ui, 0); cui__open(ui, c); return; }
     const cui_table_column *c = &t->cols[t->col++];
@@ -520,6 +546,80 @@ void cui_table_cell(cui_ctx *ui) {
     cn->text_align = (uint8_t)c->align;
     cn->flags |= CUI_NF_CLIP;
     cui__open(ui, cell);
+}
+
+void cui_table_cell(cui_ctx *ui) {
+    struct cui_table_build *t = ui->building.table;
+    if (!t || !t->in_row) return;
+    if (t->held_cell) { t->held_cell = false; return; }
+    cui__table_open_cell(ui, t);
+}
+
+typedef struct { cui_spring t; float hover; bool init; bool rtl; } cui__table_group_state;
+
+/* The fold keys: Right opens and Left closes, as in a tree; right to left the
+ * chevron points the other way, and so do the keys. */
+static bool cui__table_group_keys(cui_ctx *ui, bool open, bool rtl) {
+    if (cui_key_pressed(ui, rtl ? CUI_KEY_LEFT : CUI_KEY_RIGHT)) open = true;
+    if (cui_key_pressed(ui, rtl ? CUI_KEY_RIGHT : CUI_KEY_LEFT)) open = false;
+    /* the row takes them, also when it is already open or closed, so a shortcut
+     * the app checks after the table does not act on them too */
+    ui->kpressed[CUI_KEY_LEFT] = ui->kpressed[CUI_KEY_RIGHT] = 0;
+    return open;
+}
+
+/** A group header row: numbered apart from the data rows (its own counter and
+ * salt), so row numbers and stripes do not depend on how many groups come first. */
+bool cui_table_group_row_ex(cui_ctx *ui, bool *open, const cui_table_group_row_opts *o) {
+    cui_table_group_row_opts d;
+    memset(&d, 0, sizeof d);
+    if (!o) o = &d;
+    struct cui_table_build *t = ui->building.table;
+    if (!t) return false;
+    cui__table_row_line(ui, t);
+    int gi = t->group_index++;
+    t->stripe = 0;
+    cui_id gid = cui__hash(&gi, sizeof gi, t->id ^ 0x6A0Bu);
+    bool disabled = o->disabled || cui_is_disabled(ui);
+    cui_push_disabled(ui, disabled);
+    cui_interact r = cui__interact(ui, gid, CUI_IF_FOCUSABLE);
+    cui_pop_disabled(ui);
+    cui__table_group_state *st = cui_state(ui, gid, sizeof *st);
+    bool was = open ? *open : true, is_open = was;
+    /* Leave command chords such as Alt+Left to the pane around the table. */
+    bool command = (ui->mods & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER)) != 0;
+    if (open && r.clicked && !(command && r.keyboard_activate)) {
+        is_open = !is_open;
+        if (r.keyboard_activate) ui->kpressed[CUI_KEY_ENTER] = ui->kpressed[CUI_KEY_SPACE] = 0;
+    }
+    if (open && r.focus_visible && !command) is_open = cui__table_group_keys(ui, is_open, st->rtl);
+    if (open) *open = is_open;
+    if (!st->init) { st->t.x = is_open ? 1.0f : 0.0f; st->init = true; }
+    cui__spring(ui, &st->t, is_open ? 1.0f : 0.0f, CUI__SPRING_EXPAND);
+    cui__tween(ui, &st->hover, r.hovered ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
+    int row = cui__node_new(ui, gid);
+    cui_node *n = &ui->nodes[row];
+    n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER;
+    n->min_h = t->compact ? 36 : 44;
+    n->pad[1] = n->pad[3] = 8;
+    n->w = CUI_FILL;
+    /* a band a step above the stripes, never the selected fill */
+    n->bg = cui_mix(cui_alpha(CUI_C(ui, FOREGROUND), 0.035f), CUI_C(ui, ACTIVE), st->hover);
+    if (r.focus_visible) {
+        n->paint = cui__paint_table_focus;
+        n->flags |= CUI_NF_PAINT_AFTER;
+    }
+    cui__mark_interactive(ui, row, disabled ? 0 : CUI_IF_FOCUSABLE);
+    if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+    cui__open(ui, row);
+    t->in_row = true;
+    t->col = 0;
+    cui__table_open_cell(ui, t);
+    cui_color cc = cui_mix(CUI_C(ui, TEXT_MUTED), CUI_C(ui, FOREGROUND), st->hover);
+    if (disabled) cc = cui_alpha(cc, CUI__DISABLED);
+    cui__rot_chevron(ui, -CUI_PI * 0.5f + cui__clampf(st->t.x, 0, 1) * CUI_PI * 0.5f, 14, cc, &st->rtl);
+    t->held_cell = true;   /* the app's first cell goes on after the chevron */
+    return is_open != was;
 }
 
 void cui_table_cell_text(cui_ctx *ui, const char *text) {
@@ -537,6 +637,14 @@ void cui_table_cell_textf(cui_ctx *ui, const char *fmt, ...) {
     char *s = cui__frame_vprintf(ui, fmt, ap);
     va_end(ap);
     cui_table_cell_text(ui, s);
+}
+
+/** Keep a row of a scrolling table in view: rows are named by their order, so callers
+ * cannot reach the row and body ids that cui_scroll_reveal needs. */
+void cui_table_reveal_row(cui_ctx *ui, int row) {
+    struct cui_table_build *t = ui->building.table;
+    if (!t || !t->scroll || row < 0) return;
+    cui__scroll_reveal(ui, t->body, cui__hash(&row, sizeof row, t->id ^ 0x20Bu));
 }
 
 void cui_table_end(cui_ctx *ui) {

@@ -1,7 +1,7 @@
 name: Release
 
 # Publishes a GitHub release named "CUI 1.2" (or "CUI 1.2.1" for a patch) whose notes are that version's section of
-# CHANGELOG.md, with the single-file distribution and the example apps built for
+# CHANGELOG.md, with the single-file distribution, the API as JSON and the example apps built for
 # Windows, macOS and Linux attached. Either push a tag like v1.2.0, or run this workflow
 # by hand with the version and the commit to release (it creates the tag). Running it
 # by hand for a version that is already released refreshes its notes and replaces the files.
@@ -32,7 +32,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       sha: ${{ steps.version.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
       - name: Version and notes from the changelog
@@ -55,11 +55,14 @@ jobs:
         run: |
           # older commits predate it: release without the files then
           if [ -f tools/amalgamate.py ]; then python3 tools/amalgamate.py dist; else mkdir -p dist; fi
+      - name: The API as JSON
+        # older commits predate it: release without the file then
+        run: if [ -f tools/export_api.py ]; then python3 tools/export_api.py -o dist/cui-api.json; fi
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=$(ls dist/cui.h dist/cui.c dist/cui_single.h 2>/dev/null || true)
+          files=$(ls dist/cui.h dist/cui.c dist/cui_single.h dist/cui-api.json 2>/dev/null || true)
           if gh release view "${tag}" > /dev/null 2>&1; then
             # already released: keep its commit, refresh the notes and replace the files
             gh release edit "${tag}" --notes-file notes.md
@@ -81,7 +84,7 @@ jobs:
           - { os: macos-latest, name: macos-arm64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release.outputs.sha }}
       - name: Install dependencies
@@ -103,7 +106,7 @@ jobs:
           tag="${{ needs.release.outputs.tag }}"
           dir="cui-${tag#v}-examples-${{ matrix.name }}"
           mkdir "$dir"
-          for app in hello todo caffeine gallery dashboard settings notes mail tracker music finance assistant; do
+          for app in hello todo caffeine mindmap gallery dashboard settings notes mail tracker music finance assistant; do
             f=$(find build/examples -type f \( -name "$app" -o -name "$app.exe" \) | head -1)
             if [ -z "$f" ]; then echo "missing example: $app"; exit 1; fi
             cp "$f" "$dir/"

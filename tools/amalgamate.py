@@ -15,6 +15,7 @@ become macros the app can set before the implementation:
 
     CUI_NO_APP              no window layer (cui_app_*): you bring the window and renderer
     CUI_PLATFORM_SDL2       window layer on SDL2 instead of the system's own
+    CUI_PLATFORM_SDL3       window layer on SDL3
     CUI_PLATFORM_GLFW       window layer on GLFW
     CUI_NO_DEFAULT_FONTS    leave out Inter, Geist and Lucide (about 180 KB)
     CUI_NO_STB_IMAGE        leave out PNG and JPEG loading
@@ -54,8 +55,10 @@ def platform_block(emit):
     emit_file("src/platform/cui_app.c")
     emit_file("src/platform/cui_dialogs.c")
     emit("#if defined(CUI_PLATFORM_SDL2)\n"); emit_file("src/platform/cui_app_sdl2.c")
+    emit("#elif defined(CUI_PLATFORM_SDL3)\n"); emit_file("src/platform/cui_app_sdl3.c")
     emit("#elif defined(CUI_PLATFORM_GLFW)\n"); emit_file("src/platform/cui_app_glfw.c")
     emit("#elif defined(_WIN32)\n"); emit_file("src/platform/cui_app_win32.c")
+    emit_file("src/platform/cui_win32_composition.c")
     emit("#elif defined(__APPLE__)\n")
     emit("#ifndef __OBJC__\n#error \"CUI on macOS: compile this file as Objective-C (-x objective-c -fobjc-arc), or define CUI_NO_APP\"\n#endif\n")
     emit_file("src/platform/cui_app_cocoa.m")

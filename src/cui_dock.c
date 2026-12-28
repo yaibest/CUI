@@ -949,6 +949,7 @@ void cui_dockspace_begin_ex(cui_ctx *ui, const char *id_str, const cui_dockspace
         cui_rect pv = { 0, 0, 0, 0 };
         cui__dk_target(ui, b, R, pt, &pv);
         if (!ui->mdown[0]) {
+            if (ui->release_away) st->t_kind = 0;
             cui__dk_drop(ui, b, R);
             st->drag = DK_IDLE;
             dropped = true;

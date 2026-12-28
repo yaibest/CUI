@@ -112,14 +112,18 @@ Keyboard: Tab focuses the button, and Enter or Space opens or folds it. While it
 Controls that switch the app between light, dark and the system theme.
 
 ```c
-static int mode = -1;                       /* -1 picks up the current theme */
-cui_theme_switcher(ui, &mode, true);        /* light, dark, system */
-cui_theme_toggle(ui);                       /* one icon button with a sun or a moon */
+static int mode;
+if (cui_theme_switcher(ui, &mode, true))    /* light, dark, system */
+    cui_app_follow_system_theme(NULL, mode == 2);
+if (cui_theme_toggle(ui)) {                 /* one icon button with a sun or a moon */
+    cui_app_follow_system_theme(NULL, false);
+    mode = 0;                               /* no longer system: the switcher shows the theme in use */
+}
 ```
 
-Light and dark are applied for you. For "system" (mode 2), read the OS setting (for example with `cui_app_desc.follow_system_theme`) and call `cui_set_theme`.
+Light and dark are applied for you. "System" (mode 2) is yours to apply: `cui_app_follow_system_theme` follows the setting of the system, and stops when another choice is made. `NULL` is the running app: pass your `cui_app` when more than one is open. Without `cui_app`, read the setting yourself and call `cui_set_theme`.
 
-`cui_theme_switcher` returns true on the frame the choice changes. `mode` is your `int`: 0 is light, 1 is dark and 2 is system. The switcher writes the new choice into it, and a value outside the range, such as the -1 above, is replaced by 0 or 1 to match the theme in use. Pass `false` as the last argument to leave the system choice out. `cui_theme_toggle` needs no variable: it reads the current theme, flips it on a click and returns true on that frame. Both use a fixed internal id, so a second switcher or toggle in the same id scope needs a `cui_id_scope` around it.
+`cui_theme_switcher` returns true on the frame the choice changes. `mode` is your `int`: 0 is light, 1 is dark and 2 is system. The switcher writes the new choice into it. Unless it is 2, it follows the theme in use, also when that is set elsewhere, such as by the toggle or a shortcut. When you set the theme yourself while the choice is "system", stop following and set `mode` to 0 or 1. Pass `false` as the last argument to leave the system choice out. `cui_theme_toggle` needs no variable: it reads the current theme, flips it on a click and returns true on that frame. Both use a fixed internal id, so a second switcher or toggle in the same id scope needs a `cui_id_scope` around it.
 
 Keyboard: in the switcher, Tab, or Left and Right, move between the choices. The toggle takes Enter or Space.
 
@@ -154,7 +158,20 @@ cui_text(ui, "Quarterly report", .width = CUI_FILL);
 int action = cui_swipe_item_end(ui);   /* 0 = left action 0, 100 + i = right action i, -1 = none */
 ```
 
-Drag a row sideways, or swipe with two fingers on a trackpad. Past half the reveal width it snaps open; past 60% of the row it fires the first action on that side. Click the row or anywhere else to close it.
+Drag a row sideways, or swipe with two fingers on a trackpad: the row follows, and settles when you let go. Past half the reveal width, or with a flick, it opens; past 60% of the row, and past 120% of the reveal width where that is more, it fires the first action on that side, which takes over the other actions and turns solid while letting go would run it. A drag, or a click on an action, that ends outside the window runs nothing. Click the row or anywhere else, swipe it back, or swipe another row on a trackpad to close it.
+
+On a trackpad the row knows that you let go when the window backend tells it with `cui_input_scroll_phase` (see [Input reference](integration.md#input-reference)), as the macOS one does. Without it the row settles once the scrolling pauses for 0.14 seconds, also while the fingers are still down.
+
+The actions of a side are as wide as the widest of them needs, and fill the uncovered part of the row up to its edges. Together they take at most three quarters of the row, so in a narrow row long labels can be cut off. For a list whose actions reach the frame, put the rows in a box that clips and has no padding, with a line between them; in a padded panel, such as a card, the rows get rounded corners instead.
+
+```c
+cui_column(ui, .width = CUI_FILL, .bg = CUI_COLOR_SURFACE, .border = 1, .radius = 10, .clip = true) {
+    for (int i = 0; i < count; i++) {
+        if (i) cui_separator(ui);
+        message_row(ui, &messages[i]);   /* cui_swipe_item_begin ... cui_swipe_item_end */
+    }
+}
+```
 
 `cui_swipe_item_end` returns the action on the frame it is chosen: `i` for item `i` of the `left` array, `100 + i` for item `i` of the `right` array, and -1 otherwise. The `left` actions wait behind the left edge and show when the row is dragged to the right. Pass `NULL` and 0 for a side with no actions. The open position is kept under `id`, so give every row its own, such as the id of its record.
 
@@ -256,11 +273,11 @@ const char *langs[] = { "C", "C++", "Rust", "Zig", "Go", "Swift" };
 cui_multi_select(ui, "langs", langs, 6, chosen, .label = "Languages", .searchable = true);
 ```
 
-The field shows chips (with remove buttons) for up to `max_chips` items and "+N" for the rest. The list keeps itself open while you tick items and has a select all / clear action. Up, Down and Space or Enter work in the list.
+The field shows chips (with remove buttons) for up to `max_chips` items and "+N" for the rest. The list keeps itself open while you tick items and has a select all / clear action.
 
-Returns true on a frame the selection changes, whether from the list, a chip's remove button or the select all action. `chosen` is your array with one `bool` for each item; the picker reads and writes it and keeps only the search text. The search keeps the items that contain the typed text, ignoring the case of ASCII letters. The field is 300 points wide by default and shrinks in a narrower container.
+Returns true on a frame the selection changes, whether from the list, a chip's remove button or the select all action. The list ignores Enter and Space while disabled or closing. `chosen` is your array with one `bool` for each item; the picker reads and writes it and keeps only the search text. The search keeps the items that contain the typed text, ignoring the case of ASCII letters. The field is 300 points wide by default and shrinks in a narrower container.
 
-Keyboard: Enter, Space or Down on the focused field opens the list. In the list, Up and Down move the highlight, Enter or Space ticks the highlighted item, and Esc closes the list.
+Keyboard: Enter, Space or Down on the focused field opens the list. Up and Down move the highlight. When the filter changes, the list keeps a valid highlight or highlights the first match. Enter toggles the highlighted item. Plain Space types a space when the search field has focus and toggles the highlighted item otherwise. Modified Space remains available to shortcuts in the search field. Esc closes the list.
 
 ### Date range picker
 
@@ -322,7 +339,7 @@ cui_ruler_slider(ui, "Height", &height, 120, 220, .unit = "cm");
 cui_histogram_slider(ui, "Price", bins, 24, &lo, &hi, 0, 240, .format = "$%.0f");
 ```
 
-The ruler is a tape that slides under a fixed marker; throw it and it glides, then snaps to `step`. Options: `step`, `major_every` (labelled ticks), `spacing` (points per step), `format`, `unit`, `width`. The histogram slider is a range slider with the distribution it filters drawn above it; bars inside the range light up.
+The ruler is a tape that slides under a fixed marker; throw it and it glides, then snaps to `step`. The wheel moves it by whole steps, up and down or sideways. Options: `step`, `major_every` (labelled ticks), `spacing` (points per step), `format`, `unit`, `width`. The histogram slider is a range slider with the distribution it filters drawn above it; bars inside the range light up.
 
 Keyboard: the ruler takes Tab, and Left, Right, Up and Down move the value a step. The histogram slider's two handles are dragged with the pointer; they have no keys yet.
 
@@ -347,7 +364,7 @@ A knob turns by dragging up and down: 200 points cover the whole range, and hold
 
 A fader is a track with a thumb: press the thumb to drag it from where it is, or press the track and the thumb jumps there first. `ticks` puts a labelled scale beside the track, and `meter` draws level bars right next to it on the fader's own dB scale, so a channel strip is a single call. Faders are vertical unless `horizontal` is set.
 
-Both take `step`, `format` and `unit`, and both answer the same keys and gestures once focused: the arrows step (1% of the range without a step), Shift+arrows and Page Up and Page Down step ten times as far, Home and End go to the ends, and double-click, Delete or Backspace go back to `reset`, which is 0 kept within the range (0 dB, the middle of -1 to 1, or the minimum of 20 to 20000). The wheel turns a control only after it has been clicked or tabbed to, so scrolling a page past a mixer never moves a level.
+Both take `step`, `format` and `unit`, and both answer the same keys and gestures once focused: the arrows step (1% of the range without a step), Shift+arrows and Page Up and Page Down step ten times as far, Home and End go to the ends, and double-click, Delete or Backspace go back to `reset`, which is 0 kept within the range (0 dB, the middle of -1 to 1, or the minimum of 20 to 20000). The wheel turns a control only after it has been clicked or tabbed to, so scrolling a page past a mixer never moves a level; a scroll up or to the right raises the value.
 
 The level meter takes linear sample peaks, where 1.0 is 0 dBFS. Bars jump up to each new peak and fall back at `decay` dB per second (20 by default), the peak mark holds for `hold` seconds (1.5) and then falls, and a clip light at the loud end stays on after a peak reaches 0 dBFS until it is clicked. The colors run green to -18 dB, amber to -6 dB and red above. `scale` labels the dB marks that fit, `segmented` draws LED segments, and `min_db`, `max_db`, `length`, `thickness` and `horizontal` set the shape. Up to eight channels share one meter. Each control is a single painted node, so a mixer with dozens of strips costs little more than one.
 
@@ -447,7 +464,7 @@ cui_hover_card(ui, "grace", .width = 300) {
 
 Attaches to the previous component. It opens after the pointer rests there for `delay` seconds (0.45) and stays open while the pointer is over the anchor or the card, with a short grace period to cross the gap. Options: `placement`, `width`, `delay`.
 
-The block runs only while the card is on screen, and you keep no state. `id` must differ for every card in the same scope. The previous component is the last one that reacts to the pointer, such as a link, a button or a hoverable card. Plain text, a badge and a bare avatar do not, so a card placed after one of them attaches to whatever interactive component came before. A click on the anchor closes the card.
+The block runs only while the card is on screen, and you keep no state. `id` must differ for every card in the same scope. The previous component is the last one that reacts to the pointer, such as a link, a button or a hoverable card. Plain text, a badge and a bare avatar do not, so a card placed after one of them attaches to whatever interactive component came before. A click on the anchor closes the card. If you hold the left mouse button before the card opens, the delay still counts. Once the delay has elapsed, releasing the button over the anchor opens the card.
 
 Keyboard: the card opens on hover and takes no focus, so do not put anything in it that cannot be reached another way.
 
@@ -678,7 +695,7 @@ static const cui_grid_column cols[] = {
     { "Name", 210, CUI_TEXT_LEFT, true }, { "Team", 120, CUI_TEXT_LEFT, true }, { "Commits", 100, CUI_TEXT_RIGHT, true },
 };
 static bool selected[2000];
-static cui_table_sort sort = { 2, true };
+static cui_table_sort sort = { .column = 2, .descending = true };
 int first, last;
 cui_filter_bar(ui, "filters", fields, 2, filter_masks, search, sizeof search);
 if (cui_data_grid_begin(ui, "people", cols, 3, 2000, &first, &last, .height = CUI_PX(420), .selected = selected, .sort = &sort)) {
@@ -694,7 +711,7 @@ if (cui_data_grid_begin(ui, "people", cols, 3, 2000, &first, &last, .height = CU
 }
 ```
 
-Only the rows in view are built, so the row count barely matters. When rows are removed, the scroll position and visible range are adjusted in the same frame. Headers are sticky; drag a header edge to resize a column; click a sortable header to set `sort` (you reorder your data). With `selected`, a checkbox column appears and rows select like a spreadsheet: click, Shift+click for a range, Ctrl+click to toggle, Ctrl+A for all, arrows to move the cursor, Esc to clear. Editable cells start on double click or Enter and commit on Enter or clicking away.
+Only the rows in view are built, so the row count barely matters. When rows are removed, the scroll position and visible range are adjusted in the same frame. Headers are sticky; drag a header edge to resize a column; click a sortable header to set `sort` (you reorder your data); a column with `descending_first` starts high to low, and `clearable` in `cui_table_sort` lets a third click clear the sorting, as in the [table](components.md#table). With `selected`, a checkbox column appears and rows select like a spreadsheet: click, Shift+click for a range, Ctrl+click to toggle, Ctrl+A for all, arrows to move the cursor, Esc to clear. A checkbox toggles its row, and Shift+click on one selects the range too. Editable cells start on double click or Enter and commit on Enter or clicking away.
 
 The filter bar keeps one bit mask per field in `selected`. Each active field shows as a chip. Choosing a field in "Filter" adds its chip and opens its value list. Click a chip to reopen the list, or "Clear all" to reset the filters. `cui_tree_cell` draws a disclosure chevron and indentation inside any table or grid cell for tree tables.
 
@@ -710,7 +727,7 @@ static const cui_grid_column cols[] = {
     { "Name", 240, CUI_TEXT_LEFT, true }, { "Size", 96, CUI_TEXT_RIGHT, true, false, 1 },
     { "Modified", 150, CUI_TEXT_LEFT, true, false, 2 }, { "Kind", 110, CUI_TEXT_LEFT, true, false, 3 },
 };
-static cui_table_sort sort = { 0, false };
+static cui_table_sort sort = { .column = 0 };
 static int cursor = -1;
 
 cui_path_bar_result path = cui_path_bar(ui, "path", segments, depth, .icon = CUI_ICON_FOLDER, .menus = true);
@@ -742,6 +759,44 @@ A tree with columns for file explorers, scene graphs and debugger variables. It 
 Children can arrive later. A node with `CUI_TREE_HAS_CHILDREN` and no `first_child` shows a chevron. Opening it sets `CUI_TREE_LOADING` and reports the node once in `ev.load`, and a spinner row stands in for the children. Link the children and clear the flag when they are ready. A sortable header sets `sort` and reports `ev.sort_changed`. `cui_tree_sort` then re-sorts every sibling list with your comparator (a stable merge sort that relinks the nodes) and returns the new first top level node.
 
 With the table focused, Up and Down move and the selection follows. Right opens a node, or moves to its first child when it is already open. Left closes an open node, or moves to its parent. Home and End jump to the first and last row, Page Up and Page Down move a page, and Enter (or a double click) reports `ev.activated`. `*` opens every sibling of the current node. Typing a few letters jumps to the next name that starts with them, when you pass `.label`. Selection works as in the data grid, without a checkbox column: Shift+click or Shift+arrows select a range, Ctrl+click toggles a row, Ctrl+arrows move without selecting, Ctrl+A selects every row of the open tree and Esc clears. A plain click or arrow also drops any selected nodes inside closed folders.
+
+#### Dragging rows
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/tree-table-drag-dark.png"><img src="images/components/tree-table-drag.png" alt="Two files dragged onto a folder in a tree table"></picture>
+
+```c
+cui_tree_table_begin(ui, "files", cols, 4, nodes, count, .root = root, .label = name_of, .draggable = true, .can_drop = can_drop);
+/* ... rows as above ... */
+cui_tree_table_events ev = cui_tree_table_end(ui);
+if (ev.drop_count > 0) {
+    move_files(ev.dropped, ev.drop_count, ev.drop_target, ev.drop_where);   /* your data first */
+    root = cui_tree_move(nodes, count, root, ev.dropped, ev.drop_count, ev.drop_target, ev.drop_where);
+    if (ev.drop_where == CUI_TREE_DROP_INSIDE) nodes[ev.drop_target].flags |= CUI_TREE_OPEN;
+}
+```
+
+With `.draggable`, rows drag to move nodes. A drag starts once a pressed row moves 4 points, so a click still selects. It carries the selection, or only the row you grabbed when that row is not selected (it then becomes the selection). Nodes inside another dragged node go with it. The dragged rows dim, and a ghost beside the pointer shows the first node's icon and name (with `.label`) and how many nodes move.
+
+Where they land follows the pointer. Over a folder (a node with children or `CUI_TREE_HAS_CHILDREN`), the top quarter is before it, the bottom quarter after it, and the middle half into it, shown as an outline. Other rows split in half: before or after. A line from the row's indentation on marks before and after. The line under an open folder is before its first child, and below the last row is after the last top level node. A node cannot go into itself or into its own subtree, and `.can_drop(user, target, where)` can refuse more; with no place to land, the pointer shows that and the release does nothing. Hold the drag on a closed folder for 0.6 seconds and it opens (a lazy folder asks for its children as usual). Near the top or bottom edge the rows scroll, faster closer to the edge. Esc cancels.
+
+The table only reports the drop: `ev.dropped` lists the nodes in tree order, and they go `CUI_TREE_DROP_BEFORE`, `_INSIDE` (after the last child) or `_AFTER` `ev.drop_target`. `cui_tree_move` relinks your nodes to match, keeping their order, and returns the new first top level node. It refuses a target that is one of the nodes or inside one. Moving into a lazy folder whose children have not loaded yet links the nodes as its only children, so it will not ask for the rest: load the folder first, or leave the move to your data and reload it. There is no keyboard way to move nodes yet.
+
+#### Context menu
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/tree-table-menu-dark.png"><img src="images/components/tree-table-menu.png" alt="The context menu of a file in a tree table"></picture>
+
+```c
+cui_tree_table_events ev = cui_tree_table_end(ui);
+int node;
+cui_tree_table_menu(ui, "files", &node) {                 /* after the table, every frame */
+    if (cui_menu_item(ui, "Open", .icon = CUI_ICON_EXTERNAL_LINK)) open_file(node);
+    if (cui_menu_item(ui, "Rename", .icon = CUI_ICON_PENCIL)) start_rename(node);
+    cui_menu_separator(ui);
+    if (cui_menu_item(ui, "Delete", .icon = CUI_ICON_TRASH_2, .danger = true)) delete_selected();
+}
+```
+
+`cui_tree_table_menu` (or `cui_tree_table_menu_begin` and `_end`) with the table's id builds a menu for the node under the pointer. A right click on a row, its chevron included, opens it at the pointer, and Shift+F10 opens it for the cursor row, below the row at its name. The menu says which node it is for in `node`; fill it with `cui_menu_item`, `cui_menu_separator` and the other menu calls. As in a file manager, a right click on a row outside the selection selects that row alone first (`ev.selection_changed` reports it), and a right click inside a selection of several keeps it, so an item can act on `node` or on every `CUI_TREE_SELECTED` node. The cursor moves to the row either way. While the menu is open it has the keys: arrows, Enter and Esc work in the menu, not in the table. It closes when you choose an item, click elsewhere or press Esc, and also when its node is removed or hidden in a closed folder or the table is disabled. It does not open while a row is held to drag. A table whose menu you do not build ignores the right button, as before.
 
 When the table is narrower than its columns, columns with a `priority` hide, the highest number first, until the rest fit. Columns with priority 0 always stay, and so does the last column left. This is a data grid feature (`cui_grid_column.priority`), so plain grids can use it too. In the explorer above, Kind (3) goes first, then Modified (2), then Size (1); at phone width only Name is left.
 
@@ -848,7 +903,9 @@ if (!cui_json_view(ui, "response", body, .expand_depth = 1)) { /* not valid JSON
 
 Collapsed objects and arrays show their size; click an object's or an array's row to fold or unfold it.
 
-Returns true when the text is valid JSON. When it is not, the call returns false and the view shows the reason with the line and column where parsing stopped. `body` is your string. It is parsed again on every frame and nothing of it is kept. The library remembers which objects and arrays are folded, under `id` and by their position in the document, so a document with a different shape should get a different `id`. `expand_depth` is the number of levels open at first (2), and applies only the first time an `id` shows valid JSON. A document of more than 4,096 values or 64 levels is reported as invalid.
+Returns true when the text is valid JSON. When it is not, the call returns false and the view shows the reason with the line and column where parsing stopped. `body` is your string. It is parsed again on every frame and nothing of it is kept. The library remembers which objects and arrays are folded, under `id` and by their position in the document, so a document with a different shape should get a different `id`. `expand_depth` is the number of levels open at first (2), and applies only the first time an `id` shows valid JSON. A document of more than `max_nodes` values (4,096 by default) or 64 levels is reported as invalid, as too large or nested too deeply. A bigger `max_nodes` takes bigger documents, at the cost of parsing them on every frame. `plain` leaves out the viewer's own background, border and rounded corners, so the tree sits on whatever you draw behind it.
+
+A click on a row selects that value, and an object or array row also folds or opens as before. `cui_json_view_selected_path(ui, id)` and `cui_json_view_selected_value(ui, id)` then answer the selected value's path, such as `items[2].name` (with `["two words"]` for a key that isn't a plain name, and `""` for the whole document), and its text: a string without its quotes and with its escapes decoded, a number, `true`, `false` or `null` as written, or the JSON of an object or array. Both are `NULL` until something is selected, so an app can offer Copy value and Copy path. Call them in the same id scope as the viewer; before the viewer in a frame they answer the last frame's selection.
 
 Keyboard: none yet. Folding and unfolding is done with the pointer.
 
@@ -1090,11 +1147,24 @@ if (r.selection_changed && selected >= 0)
     show_details(&spans[selected]);       /* name, duration, children... */
 ```
 
-A time ruler along the top picks its unit from the zoom (ns, µs, ms or s; past 20 seconds it steps like a clock and labels ticks as "4 min 50 s" or "33 d 10 h") and thins its ticks on a narrow panel; faint lines carry the ticks down through the rows. Spans take their color from the series palette, hashed from the name (or from `color_key` when you set one) so a function keeps its color across frames; the selected span gets the accent outline. Labels show inside spans that have room and are cut with an ellipsis, staying in the visible part of a span that runs off the edge. Spans thinner than a point are merged with their neighbours into a quiet gray run, so a capture zoomed out never turns into noise.
+By default `color_key` cycles through six theme series colors. For seven categories, pass seven hues in `.colors`. Theme tokens and literal RGBA colors can share an array:
 
-The wheel zooms around the pointer, Shift+wheel or a sideways scroll pans, and dragging pans sideways and, for stacks deeper than the panel, up and down. Click a span to select it (empty space clears the selection); double-click it to zoom until it fills the view, or double-click empty space to fit everything. Hovering a span shows its name, its duration and its share of its parent (or of the view, for the top row). With the graph focused, Left and Right move to the previous or next span in the row, Up to the parent and Down to the first child, and the view follows the selection; Shift+Left and Right pan, + and - zoom, Enter or Space zooms to the selection, Home or F fits everything, and Esc fits everything or, when everything is already in view, clears the selection. Zooming to a span and fitting animate, and snap with reduced motion.
+```c
+const cui_color colors[] = { CUI_COLOR_SERIES(0), CUI_COLOR_SERIES(1), CUI_COLOR_SERIES(2),
+                             CUI_COLOR_SERIES(3), CUI_COLOR_SERIES(4), CUI_COLOR_SERIES(5), CUI_RGB(0xc73535) };
+cui_flame_graph(ui, "capture", spans, span_count, &view, &selected,
+                .height = 240, .colors = colors, .color_count = 7);
+```
 
-You own the data: the spans need to be valid only during the call, and the graph writes the view and the selection you pass. Spans must be sorted by depth and then start (`cui_flame_sort` does it), and spans of one depth must not overlap, which holds for any call tree since a child lies within its parent. With that order every lookup is a binary search: the graph visits only the rows and spans in view and skips through dense regions a pixel at a time, so a capture of 100,000 spans pans and zooms as smoothly as a small one. `cui_flame_span_rect` returns where a span was drawn, to anchor a popover or a menu on it. An aggregated flame graph (identical stacks merged and sorted by total time) is not included; build the merged tree yourself and pass it as spans if you need one.
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/span-palette-dark.png"><img src="images/components/span-palette.png" alt="Read and Present share a hue in the default chart; the chart below gives each of the seven steps its own hue"></picture>
+
+The array is read during the call. With `n` colors, `key % n` chooses a hue and `(key / n) % 3` its shade. The key is `color_key` when nonzero, or a hash of the span name otherwise. A null array or nonpositive count keeps the default colors and shades.
+
+A time ruler along the top picks its unit from the zoom (ns, µs, ms or s; past 20 seconds it steps like a clock and labels ticks as "4 min 50 s" or "33 d 10 h") and thins its ticks on a narrow panel; faint lines carry the ticks down through the rows. For a graph laid out on real time, set `.clock_epoch` to the Unix time of span time 0 so the ruler reads the local clock (or UTC with `.utc`) on whole clock steps, as in the [trace viewer](#trace-viewer). Spans take their color from the series palette, hashed from the name (or from `color_key` when you set one) so a function keeps its color across frames; the selected span gets the accent outline. Labels show inside spans that have room and are cut with an ellipsis, staying in the visible part of a span that runs off the edge. Spans thinner than a point are merged with their neighbours into a quiet gray run, so a capture zoomed out never turns into noise.
+
+The wheel scrolls deep stacks vertically; on the time ruler or when all rows fit, it zooms at the pointer. Ctrl/Cmd+vertical wheel or a pinch zooms anywhere. Shift+wheel or a sideways scroll pans time, and dragging pans sideways and up and down. See the [chart interaction matrix](chart-navigation.md). Click a span to select it (empty space clears the selection); double-click it to zoom until it fills the view, or double-click empty space to fit everything. Hovering a span shows its name, its duration and its share of its parent (or of the view, for the top row). With the graph focused, Left and Right move to the previous or next span in the row, Up to the parent and Down to the first child, and the view follows the selection; Shift+Left and Right pan, + and - zoom, Enter or Space zooms to the selection, Home or F fits everything, and Esc fits everything or, when everything is already in view, clears the selection. Zooming to a span and fitting animate, and snap with reduced motion.
+
+You own the data: the spans need to be valid only during the call, and the graph writes the view and the selection you pass. Spans must be sorted by depth and then start (`cui_flame_sort` does it), and spans of one depth must not overlap, which holds for any call tree since a child lies within its parent. With that order every lookup is a binary search: the graph visits only the rows and spans in view and skips through dense regions a pixel at a time, so a capture of 100,000 spans pans and zooms as smoothly as a small one. `cui_flame_span_rect` returns where a span was drawn, to anchor a popover or a menu on it. While the pointer is over the graph and not panning, the result's `has_hover_time` is set and `hover_time` is the time under it, in the spans' time like `view.start`, also over empty space and the ruler: enough for a crosshair or a time readout of your own, or to line up another chart. An aggregated flame graph (identical stacks merged and sorted by total time) is not included; build the merged tree yourself and pass it as spans if you need one.
 ### Curve editor
 
 Keyframes on a plot, for easing, animation timing and response curves.
@@ -1187,7 +1257,7 @@ You own the data, and the editor edits it in place. Keys are `cui_curve_key` val
 
 Click the ruler to move the playhead there, or drag in it to scrub; the playhead lands on whole frames. Click a key to select it, Shift+click to add one, Ctrl+click to toggle one, or drag in empty space for a box selection (Shift or Ctrl add to the selection). Drag a selected key and every selected key moves with it, by whole frames; hold Shift during the drag to move freely, or set `.free_drag`. Keys may pass their neighbours (the arrays are re-sorted, the selection follows) and the block stops at the start and end of the sequence. Double click a row to add a key there, on the frame and on the curve so the motion stays as it was. Drag a clip to move it and its ends to trim it; trimming the start moves `offset` along so the media stays in place. Click a track name to select all its keys. With `.toggles` each row gets a hide and a lock button. With `.in` and `.out` the play range is shaded outside and its markers drag in the ruler. Hovering a key shows its track, its time and its value; hovering a clip shows its start and length.
 
-The wheel zooms time around the pointer, as in the flame graph and the node editor; Shift+wheel or a sideways scroll pans, the wheel over the track list scrolls the rows, and a middle-button drag pans both ways. Only the rows in view are visited and only the keys in view are searched, one mark per point at most, so thousands of tracks scroll and zoom as smoothly as a few. Pass a `cui_timeline_view` to keep the view yourself (zeroed, it fits the whole sequence). The view follows the playhead when it leaves the view, so playback pages along.
+The wheel scrolls the track list or overflowing rows; on the time ruler or when the plot rows fit, it zooms at the pointer. Ctrl/Cmd+vertical wheel or a pinch zooms anywhere, Shift+wheel or sideways scroll pans time, and a middle-button drag pans both ways. See the [chart interaction matrix](chart-navigation.md). Only the rows in view are visited and only the keys in view are searched, one mark per point at most, so thousands of tracks scroll and zoom as smoothly as a few. Pass a `cui_timeline_view` to keep the view yourself (zeroed, it fits the whole sequence). The view follows the playhead when it leaves the view, so playback pages along.
 
 With the editor focused, Left and Right step the playhead by a frame (Shift: ten frames), Alt+Left and Alt+Right move the selected keys by a frame (Shift: ten), Up and Down jump to the previous and next key on the visible tracks, Home and End go to the start and end, Space reports a play request (`play_toggled`; you advance the time), Delete or Backspace removes the selected keys and clips, Ctrl+A selects every key on the visible tracks, Esc clears the selection, + and - zoom around the playhead and F fits the whole sequence. Fitting animates and snaps with reduced motion.
 
@@ -1338,7 +1408,19 @@ static const cui_graph_edge edges[] = { { 0, 1 }, { 1, 2 } };
 cui_graph_view(ui, "deps", nodes, 3, edges, 2, .selected = &selected, .height = 340);
 ```
 
-Each edge points into a later layer. A cycle is broken for the layout but still drawn. An edge that skips layers is routed between the nodes, not through them, and the order within each layer is chosen to cross fewer edges. Hovering or selecting a node lights up what it depends on and what depends on it, and dims the rest. The wheel zooms around the pointer, including when the graph is inside a zoomed node editor card. Dragging pans, a click selects, and a double click activates. With the graph focused, the arrows move along edges or to the neighbour in the same layer, + and - zoom, F fits, and Esc clears. `top_down` stacks the layers instead of placing them side by side. The layout runs once when the graph changes: 400 nodes with 900 edges take about 20 ms.
+Each edge points into a later layer. A cycle is broken for the layout but still drawn. An edge that skips layers is routed between the nodes, not through them, and the order within each layer is chosen to cross fewer edges. Hovering or selecting a node lights up what it depends on and what depends on it, and dims the rest. The wheel or a pinch zooms around the pointer, including when the graph is inside a zoomed node editor card. Dragging pans, a click selects, and a double click activates. With the graph focused, the arrows move along edges or to the neighbour in the same layer, + and - zoom, F fits, and Esc clears. `top_down` stacks the layers instead of placing them side by side. The layout runs once when the graph changes: 400 nodes with 900 edges take about 20 ms. `plain` leaves out the graph's background, border and rounded corners, so it sits on whatever you draw behind it; panning, zooming and the focus ring stay.
+
+An edge can also carry its own look. `weight` scales its line (0 means 1; other values are kept between 0.5 and 4, and a heavier edge gets a larger arrowhead), `style` makes it `CUI_GRAPH_EDGE_DASHED` or `CUI_GRAPH_EDGE_DOTTED`, `tone` colors it, and `label` puts a short text in a pill halfway along it, cut with an ellipsis past about 96 points. Changing these doesn't lay the graph out again or move the view, so a label can show a live count. The first label is the exception: with labels the layers stand further apart, so each label leaves its line in sight. `{ 0, 1 }` is still a plain edge.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/graph-edges-dark.png"><img src="images/components/graph-edges.png" alt="Dependency graph whose edges have weights, dashed and dotted lines, tones and labels"></picture>
+
+```c
+static const cui_graph_edge edges[] = {
+    { .from = 0, .to = 1, .weight = 3, .label = "1.2k/s" },
+    { .from = 1, .to = 2, .style = CUI_GRAPH_EDGE_DASHED, .label = "inferred" },
+    { .from = 1, .to = 3, .tone = CUI_TONE_DANGER, .label = "timeouts" },
+};
+```
 
 ### Network waterfall
 
@@ -1368,9 +1450,9 @@ cui_trace_view(ui, "trace", tracks, 3, spans, span_count, &view, &selected,
                .markers = markers, .marker_count = marker_count);
 ```
 
-Each thread, process or service has a lane of nested spans, drawn like the flame graph and sharing its colors and ruler. Markers (vsync, a GC pause, a deploy) run across every lane, with their names in a strip under the ruler. The wheel zooms around the pointer, Shift+wheel pans, and over the lane names the wheel scrolls the lanes. Dragging pans, a click selects, and a double click zooms to a span. Shift+drag measures a range, which `view.mark_start` and `mark_end` hold and the ruler labels with its length. A click on a lane's name folds it to its top row, and `collapsed` keeps that in your track array. With the viewer focused, Left and Right step along the row, Up goes to the parent and Down to the first child. + and - zoom, Enter zooms to the selection, F fits, and Esc clears the measurement and then the selection. Only the rows and spans in view are visited, and spans thinner than a point merge into runs, so 200,000 spans take under a millisecond a frame. Below 560 points the lane names get a narrower column.
+Each thread, process or service has a lane of nested spans, drawn like the flame graph and sharing its colors and ruler. Markers (vsync, a GC pause, a deploy) run across every lane, with their names in a strip under the ruler. The wheel scrolls the lane names or overflowing rows; on the ruler, marker strip or a plot whose rows fit, it zooms at the pointer. Ctrl/Cmd+vertical wheel or a pinch zooms anywhere. Shift+wheel or sideways scroll pans time. See the [chart interaction matrix](chart-navigation.md). Dragging pans, a click selects, and a double click zooms to a span. Shift+drag measures a range, which `view.mark_start` and `mark_end` hold and the ruler labels with its length. A click on a lane's name folds it to its top row, and `collapsed` keeps that in your track array. With the viewer focused, Left and Right step along the row, Up goes to the parent and Down to the first child. + and - zoom, Enter zooms to the selection, F fits, and Esc clears the measurement and then the selection. Only the rows and spans in view are visited, and spans thinner than a point merge into runs, so 200,000 spans take under a millisecond a frame. Below 560 points the lane names get a narrower column. For longer names, `.gutter_width` sets the column's width in points at every panel width; it is at least 48 points and narrows when it would leave the plot less than 80 (on a panel under 160 points, to half the panel).
 
-The trace result's `view_changed` flag also reports updates to the measurement, including when Esc clears it.
+The trace result's `view_changed` flag also reports updates to the measurement, including when Esc clears it. `hovered_track` is the lane under the pointer, over its name or its rows, or -1. `has_hover_time` and `hover_time` give the time under the pointer as the flame graph's do, over the rows, the marker strip and the ruler but not over the lane names. With `.clock_epoch`, `hover_time` is still span time: add the epoch for the Unix time. Pass the same `.colors` and `.color_count` as the [flame graph](#flame-graph) to give matching keys the same colors in both charts.
 
 Links draw dependencies between spans, such as a request and the work it caused or a message and the job it started. Each `cui_trace_link` names two spans by their index in the sorted array and is drawn as a curve from the end of `from` to the start of `to`, across lanes, with an arrowhead at `to`; a link that runs back in time bends into an S. `tone` picks the color (`CUI_TONE_NEUTRAL` is the emphasis color), `width` the line width and `dashed` marks a weaker or inferred dependency. A link is drawn when the time range it covers meets the view, and an end out of view runs to the edge. Links of a folded lane meet its top row. Links touching the selected or hovered span, and the link under the pointer, are drawn bright and the rest subdued; the result's `hovered_link` says which link the pointer is on when no span is under it, so you can show your own tooltip. `cui_trace_span_rect(ui, cui_last_id(ui), &spans[i])` right after the call says where a span was drawn, for overlays of your own.
 
@@ -1379,6 +1461,15 @@ static const cui_trace_link links[] = { { 0, 5 }, { 2, 7, CUI_TONE_WARNING, 0, t
 cui_trace_result r = cui_trace_view(ui, "trace", tracks, 3, spans, span_count, &view, &selected,
                                     .links = links, .link_count = 2);
 if (r.hovered_link >= 0) cui_tooltip(ui, "waits on the upload");
+```
+
+For a recording of real activity (agent sessions, a server's day), set `.clock_epoch` to the Unix time of span time 0: the ruler then reads the local clock on whole clock steps ("14:00", "14:05:30", a day's start as "Sat, Nov 15", long steps as "Nov 15, 2025"; or "Sat, 15 Nov" and "15 Nov 2025" when `cui_strings.day_first` is set) where it would count durations from the first span. The ticks count from the midnight before the first span, so they stay on the same hours and days while the view pans. Add `.utc = true` to read UTC instead of local time. Zero, the default, keeps the durations; so does a time the platform cannot turn into a date.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/trace-clock-dark.png"><img src="images/components/trace-clock.png" alt="Trace viewer whose ruler reads the clock from 09:00 to 17:00"></picture>
+
+```c
+cui_trace_view(ui, "day", tracks, 3, spans, span_count, &view, &selected,
+               .clock_epoch = 1794441600, .utc = true);   /* span time 0 is Nov 12, 2026, 00:00 UTC */
 ```
 
 ### Regex tester
@@ -1395,7 +1486,7 @@ cui_regex_tester_result r = cui_regex_tester(ui, "rx", pattern, sizeof pattern, 
 
 A pattern field with the flags i (ignore case), m (multi-line ^ and $) and s (dot matches newline) above a test text. Every match is highlighted in the text, and each group in its own color. Under the text, the count is shown, then each match with its range and its groups, named or numbered. An invalid pattern shows the reason under the field. A pattern that would backtrack for too long stops and says so instead of freezing the frame. The matches are worked out again only when the pattern, the flags or the text change. `.flags` keeps the flags in your variable.
 
-The engine is public. `cui_regex_search(pattern, flags, text, len, from, &match, &error)` finds the first match at or after a byte offset, with up to nine groups and their names. It supports the common syntax: classes and ranges, `\d \w \s` and their negations, `\b`, anchors, groups `( )`, `(?: )` and `(?<name> )`, alternation, and greedy or lazy `* + ? {n,m}`. It does not support lookaround or backreferences. It returns 1 for a match, 0 for none, -1 for an invalid pattern and -2 when the step budget runs out.
+The engine is public. `cui_regex_search(pattern, flags, text, len, from, &match, &error)` finds the first match at or after a byte offset, with up to nine groups and their names. It supports the common syntax: classes and ranges, `\d \w \s` and their negations, `\b`, anchors, groups `( )`, `(?: )`, `(?<name> )` and Python's `(?P<name> )`, alternation, and greedy or lazy `* + ? {n,m}`. Inside a class, `[\b]` is a backspace, as in other engines. Groups nest up to 63 deep, and a pattern can repeat up to 128 groups (a repeated character or class does not count). It does not support lookaround or backreferences. It returns 1 for a match, 0 for none, -1 for an invalid pattern and -2 when the step budget runs out; the budget grows with the length of the text searched.
 
 The text field is the code editor, which gains `marks`: ranges of bytes to highlight, in the accent or a series color. The highlighter gains `"text"`, a language that highlights nothing.
 
@@ -1506,7 +1597,7 @@ cui_coverage_result r = cui_coverage(ui, "coverage", files, 2);
 if (r.activated >= 0) open_file(files[r.activated].path);
 ```
 
-Each folder sums up what it holds, and a row for all files sits on top. Lines show as a bar and a percentage, with branches and functions beside them. They are colored red below `low` (50%), amber below `high` (80%) and green above. A click on a column's title sorts by it, and a second click reverses the order; folders stay above files. A click on a folder folds it. Up and Down move the selection, Left and Right fold and unfold a folder, and Enter folds a folder or, on a file, reports `activated`, as a double click does. A hover shows the counts behind the percentages. On a phone only the lines column is shown.
+Each folder sums up what it holds, and a row for all files sits on top. Lines show as a bar and a percentage, with branches and functions beside them. They are colored red below `low` (50%), amber below `high` (80%) and green above. A click on a column's title sorts by it, and a second click reverses the order; folders stay above files. A click on a folder folds it. Up and Down move the selection, Left and Right fold and unfold a folder, and Enter folds a folder or, on a file, reports `activated`, as a double click does. A hover shows the counts behind the percentages. On a phone only the lines column is shown. `plain` leaves out the tree's own surface, border and rounded corners, so it sits on whatever you draw behind it; the header band and the focus ring stay.
 
 ### Blame
 
@@ -1634,7 +1725,7 @@ cui_carousel(ui, "tour", 4, &slide, .height = 200, .auto_advance = 6) {
 }
 ```
 
-Drag or flick between slides, scroll sideways, use the arrow buttons, the dots or the arrow keys. The track settles on a spring. `auto_advance` moves on every few seconds, except while hovered; `loop` wraps around.
+Drag or flick between slides, scroll sideways, use the arrow buttons, the dots or the arrow keys. One sideways swipe on a trackpad turns one slide, however long it is, and a vertical scroll goes on to the page. The track settles on a spring. `auto_advance` moves on every few seconds, except while the pointer is over the slides; `loop` wraps around.
 
 `slide` is your `int`, the index of the slide in view. The carousel reads and writes it, keeps it between 0 and `count` - 1, and glides to a value you set from code. The block must build all `count` slides on every frame, each inside `cui_carousel_slide`: slides out of view are clipped, not skipped. `height` is in points (220) and `gap` is the space between slides (12). `auto_advance` is in seconds; after the last slide it starts again at the first, even without `loop`.
 
@@ -1655,7 +1746,11 @@ for (int k = 0; k < 3; k++) cui_card_stack_item(ui, k) { draw_card(ui, deck[k]);
 int dir = cui_card_stack_end(ui);   /* -1 or 1 when the top card was thrown left or right */
 ```
 
-Drag the divider, or focus it and use the arrow keys. Pass the pictures' `aspect` (width over height) and they are cropped to fill the box instead of stretched. The top card of the stack follows the pointer; past a third of its width, or with a fast flick, it flies off and the cards behind move up. Cards clip their content to a rectangle, so content that fills a card gives itself a radius of 25 (the card's 26, less its 1px border) and its corners line up.
+Drag the divider, or focus it and use the arrow keys. Pass the pictures' `aspect` (width over height) and they are cropped to fill the box instead of stretched. The top card of the stack follows the pointer; past a third of its width, or with a fast flick, it flies off and the cards behind move up. Cards clip their content to a rectangle, so content that fills a card gives itself the card's radius, 18 (the theme's `radius_panel` and 4 more), and its corners line up.
+
+`cui_card_stack_end` returns the direction on the last frame the thrown card is built, by then faded out, so change the deck when it does. The first `visible` cards show (3 by default); you can build more, and they take no clicks. Controls on the top card work as usual, while those of the cards behind are left out of the Tab order.
+
+Keyboard: Tab focuses the stack, and Left and Right throw the top card.
 
 ### Image viewer and cropper
 
@@ -1671,7 +1766,7 @@ cui_image_viewer(ui, "photo", tex, img_w, img_h, &view, .height = CUI_PX(420));
 if (cui_cropper(ui, "avatar", tex, img_w, img_h, &crop, .round = true)) preview_crop(crop);
 ```
 
-The viewer shows a picture fitted to its box and lets you look closer. The wheel, or a pinch (which arrives as Ctrl+wheel), zooms around the pointer, so the spot you aim at stays under it; dragging pans; double-click switches between fitting the view and actual pixels at the pointer. With the viewer focused, + and - zoom, 0 fits, 1 shows actual pixels and the arrows pan. Zoom and position ease to where they are going and the image never slides out of the view: smaller than the box it stays centered, larger it keeps its edges outside. A pill in the corner has zoom out, the percentage, zoom in and fit (`no_toolbar` hides it), `checkerboard` puts a grid behind transparent pictures and `max_zoom` caps the zoom (16 by default). The view is yours: `zoom` is screen points per image pixel (0 means fit) and `cx`, `cy` the image point in the middle, so you can save it or set it.
+The viewer shows a picture fitted to its box and lets you look closer. The wheel or a pinch zooms around the pointer, so the spot you aim at stays under it; dragging pans; double-click switches between fitting the view and actual pixels at the pointer. With the viewer focused, + and - zoom, 0 fits, 1 shows actual pixels and the arrows pan. Zoom and position ease to where they are going and the image never slides out of the view: smaller than the box it stays centered, larger it keeps its edges outside. A pill in the corner has zoom out, the percentage, zoom in and fit (`no_toolbar` hides it); a zoom button is disabled when the picture is at its smallest or largest. `checkerboard` puts a grid behind transparent pictures and `max_zoom` caps the zoom (16 by default). The view is yours: `zoom` is screen points per image pixel (0 means fit) and `cx`, `cy` the image point in the middle, so you can save it or set it.
 
 The cropper puts a crop rectangle over the fitted picture, in image pixels. Drag inside it to move it, drag a corner or an edge to resize it, or drag outside to draw a new one; the outside dims, thirds lines and the size show while you drag, and the crop stays inside the image and no smaller than `min_size` (16 by default). `aspect` keeps a width to height ratio (an edge then resizes around the middle and a corner follows the larger change), `round` draws a round mask for avatars and keeps a square. With the cropper focused the arrows move the crop by a pixel, or ten with Shift. Both draw the picture with a single quad cut to what is in view, so a deep zoom into a large image costs no more than a fitted one.
 
@@ -1721,6 +1816,8 @@ Drag an event to move it (it snaps to 15 minutes and keeps its length) or pull i
 
 The calendar checks the drag threshold through the release frame in both modes. A drag ends when the event list shrinks, the calendar is disabled or `read_only` changes. Moving an event again takes a new press.
 
+`plain` leaves out the calendar's own surface, border and rounded corners, so the grid sits on whatever you draw behind it; without the frame, the grid stays open at its right and bottom edges.
+
 ### Month calendar
 
 A month grid with the events of each day, for schedules and planners.
@@ -1739,7 +1836,9 @@ if (r.event >= 0) open_event(r.event);
 if (r.day_activated) new_event_on(day);
 ```
 
-The header names the month, with Today and the previous and next month; the grid shows the weeks the month touches, Monday first (`first_weekday` picks another day), with today marked and the selected day tinted. All-day and multi-day events are bars that run across the days they cover and continue into the next week, sharing lanes so they never overlap; timed events are a colored dot, the time and the title, in time order under the bars of their day. When a day has more than its cell holds, its last line says "+N more" and opens a list of all its events. Event colors come from the theme's tones.
+The header names the month, with Today and the previous and next month; the grid shows the weeks the month touches, Monday first (`first_weekday` picks another day), with today marked and the selected day tinted. All-day and multi-day events are bars that run across the days they cover and continue into the next week, sharing lanes so they never overlap; timed events are a colored dot, the time and the title, in time order under the bars of their day. When a day has more than its cell holds, its last line says "+N more" and opens a list of all its events; another click closes it. Event colors come from the theme's tones.
+
+With `movable`, events can be dragged to another day. The event follows the pointer, with the days under it tinted, and dropping it returns its index in `r.moved` and the number of days in `r.moved_days`; add those to its `start`, and to its `end` if it has one. The events stay yours, so nothing changes until you do. Esc gives the drag up. Events in the "+N more" list and on a narrow screen do not drag.
 
 Clicking an event returns it in `r.event`, clicking a day selects it (`selected` is yours to read and set) and double-clicking a day sets `r.day_activated`, the place to add an event. With the grid focused, the arrows move the selected day and carry on into the next or previous month, Page Up and Page Down change month, Home goes to today, Space selects and Enter activates the day. `month_names` and `day_names` take names in another language, `hour12` writes 9:30a, `cell_height` sets the rows (104 by default) and `today` overrides the system date.
 
@@ -1765,6 +1864,8 @@ int clicked = cui_gantt(ui, "plan", tasks, 4, start_date, 28, .today = 10);
 Drag a bar to reschedule it, or drag either end to change its length. Bars are colored by `state`: done in green, active in the first series color, planned in a neutral tint with a dashed edge. `CUI_GANTT_AUTO`, the default, works the state out: a progress of 1 is done, any progress is active, and untouched work is planned when it starts after `today` and active once that day has come. A task's `tone`, when set, replaces the state's color. The filled part of a bar is its progress, with the percentage at the bar's end when the name leaves room for it. Dependencies are soft curves with small arrowheads, running behind the bars; when a task starts before the one it waits for ends, the curve leaves from that bar's edge. A milestone is an outlined diamond labelled with its name and date. `today` draws an accent line over the rows with a small "Today" chip in the header, and weekends are lightly shaded. A focused bar moves a day with the arrow keys and changes its length with Shift and the arrows. A drag ends when the task list shrinks, the chart is disabled or `read_only` changes. Moving a bar again takes a new press.
 
 In read-only mode, clicking a bar or pressing Enter or Space on the focused task returns its index. Moving and resizing are disabled.
+
+`plain` leaves out the chart's own surface, border and rounded corners, so it sits on whatever you draw behind it; the header bands, the line between the task list and the timeline, and the fade at the timeline's edge (in the color of the nearest opaque background) stay.
 
 ### Node editor
 
@@ -1793,7 +1894,48 @@ if (cui_node_editor_begin(ui, "material", &view, .height = CUI_PX(480), .minimap
 }
 ```
 
-You own the graph: node, pin and link ids are your integers, the editor moves the positions you pass and reports links made, links removed and nodes deleted, and you change your data. Scroll to zoom around the pointer (25% to 200%); pan with the middle button, or hold Space and drag. Click a node to select it, Shift or Ctrl click to add to the selection, drag on the empty canvas for a marquee, and drag a node to move it with the rest of the selection, which lifts while it moves. Drag from a pin to make a link: the wire follows the pointer, pins it can join show a ring, and it snaps to the nearest one. Pins of one `type` share a color from the series palette and only join their own type (0 joins anything); an input takes one link, so a new one replaces the old. Drag a link's input end off its pin to detach it, or click a wire and press Delete. With the keyboard, Tab moves through the nodes (focusing a node selects it), the arrow keys move the selection (Shift for single points), Delete or Backspace removes it, Ctrl+A selects every node, F frames them all, + and - zoom, 0 returns to 100% and Esc drops a wire or clears the selection. The editor draws its cards, labels, pins and wires at the zoom, so they stay sharp. Components in `cui_node_content` are laid out at 100% and scaled with the view: they work at any zoom, but their text is sharpest at 100% and below, and menus they open are placed for 100%. Links cannot be made from the keyboard.
+You own the graph: node, pin and link ids are your integers, the editor moves the positions you pass and reports links made, links removed and nodes deleted, and you change your data. Scroll or pinch to zoom around the pointer (25% to 200%); pan with the middle button, or hold Space and drag. Click a node to select it, Shift or Ctrl click to add to the selection, drag on the empty canvas for a marquee, and drag a node to move it with the rest of the selection, which lifts while it moves. Drag from a pin to make a link: the wire follows the pointer, pins it can join show a ring, and it snaps to the nearest one. Pins of one `type` share a color from the series palette and only join their own type (0 joins anything); an input takes one link, so a new one replaces the old. Drag a link's input end off its pin to detach it, or click a wire and press Delete. With the keyboard, Tab moves through the nodes (focusing a node selects it), the arrow keys move the selection (Shift for single points), Delete or Backspace removes it, Ctrl+A selects every node, F frames them all, + and - zoom, 0 returns to 100% and Esc drops a wire or clears the selection. The editor draws its cards, labels, pins and wires at the zoom, so they stay sharp. Components in `cui_node_content` are laid out at 100% and scaled with the view: they work at any zoom, but their text is sharpest at 100% and below, and menus they open are placed for 100%. Links cannot be made from the keyboard.
+
+`plain` leaves out the editor's own background, border and rounded corners, so the canvas sits on whatever you draw behind it, such as a panel of your own. Everything else stays: the grid (`no_grid` turns it off), the cards and links, panning and zooming, the clip to its rectangle and the keyboard focus ring.
+
+### Board
+
+Boxes placed freely on a canvas, holding anything, joined by lines from box to box: mind maps, concept maps and whiteboards. [`examples/mindmap.c`](../examples/mindmap.c) is a whole mind map built on it: ideas with notes, lists, pictures and video links, a panel that edits what is selected, and a context menu.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/board-dark.png"><img src="images/components/board.png" alt="Board"></picture>
+
+```c
+static cui_node_view view;                                   /* pan and zoom, kept by you */
+if (cui_board_begin(ui, "map", &view, .height = CUI_PX(480), .minimap = true)) {
+    int id;                                                  /* first: what was deleted is not built */
+    while (cui_board_item_deleted(ui, &id)) remove_item(id);
+    while (cui_board_link_removed(ui, &id)) remove_link(id);   /* also the lines of deleted items */
+    int from, to; float x, y;
+    while (cui_board_link_created(ui, &from, &to)) add_link(from, to);          /* pulled from one item onto another */
+    while (cui_board_link_dropped(ui, &from, &x, &y)) add_item_joined_to(from, x, y);   /* dropped on empty canvas */
+    while (cui_board_activated(ui, &id, &x, &y)) id < 0 ? add_item(x, y) : open_item(id);
+    for (int i = 0; i < item_count; i++) {
+        item *it = &items[i];
+        cui_board_item(ui, it->id, &it->rect, .tone = it->tone) {   /* moves and resizes it->rect */
+            cui_inline_edit(ui, "##title", it->title, sizeof it->title);
+            if (it->picture) cui_image(ui, it->picture, .width = CUI_FILL);
+        }
+    }
+    for (int k = 0; k < link_count; k++) cui_board_link(ui, links[k].id, links[k].from, links[k].to);
+    cui_board_end(ui);
+}
+cui_board_target t;
+cui_board_menu(ui, "map", &t) {                              /* after cui_board_end, at the same level */
+    if (t.item >= 0 && cui_menu_item(ui, "Delete")) remove_item(t.item);
+    if (t.item < 0 && t.link < 0 && cui_menu_item(ui, "New idea here")) add_item(t.x, t.y);
+}
+```
+
+You own the items and the links: an item is your id and a `cui_rect` in canvas points, a link is your id and the ids of two items. The board moves and resizes the rectangles you pass and reports what was deleted, joined, activated or relabelled; you change your data. Read what it reports right after `cui_board_begin`, so an item you remove is not built in that frame: what an item or a line reports while it is built (an activation, a label kept) comes in the frame after, as a deletion does. Delete is weighed against the frame it was pressed in, so an item locked in that frame stays and a line added in it goes with its item, and the board reports it in the next frame. An item's width of 0 is 160 points, and a height of 0 follows its content, which suits a title and a few lines of notes. Any component can go inside an item except another board (boards do not nest): it is laid out at 100% and scaled with the view, works at any zoom, and is clipped to the item. As in every component, strings and other data it shows must live until the end of the frame. Items outside the view are only counted: `cui_board_item` returns false and skips their content, so a board of hundreds of items builds what is on screen.
+
+An item's background is a light tint of its `tone`, with a border of the same tone; `fill` and `border` take any color instead. Content keeps the theme's text colors, so a fill of your own should be light in a light theme and dark in a dark one. `radius` rounds the corners (negative for a pill), `pad` is the space around the content, and `border_width` of -1 leaves the border out. Lines run under the items: `CUI_BOARD_CURVE` leaves and enters the sides that face each other, `CUI_BOARD_ELBOW` joins the same sides in right angles with rounded corners, turning in the middle of the gap, and `CUI_BOARD_STRAIGHT` runs from centre to centre and stops at the edges. `dash` makes a line `CUI_BOARD_DASHED` or `CUI_BOARD_DOTTED`, spaced along its length; `start_cap` and `end_cap` put an arrowhead or a dot where it meets the `from` and the `to` item; `width`, `color` and `tone` style the rest. A `label` sits in a pill halfway along the line, under the items like the line itself, and scales with the view; a click on it falls through to the line. With `label_edit` and `label_cap` instead, the label is your buffer and a click edits it in place: Enter or a click elsewhere keeps the text and `cui_board_label_changed` reports the line, Esc puts the old text back. An empty editable label shows only while its line is selected, so select a line to label it.
+
+The wheel or a pinch zooms around the pointer (10% to 400%). Dragging the empty canvas pans it, as do the middle button and Space with a drag; Shift or Ctrl (Command on macOS) with a drag draws a marquee instead (`drag_selects` swaps the two, so a plain drag selects and Shift pans). Click an item to select it, Shift or Ctrl (Command) click to add, and drag it to move it with the rest of the selection, which lifts while it moves. Drag an item's edge or corner to resize it, down to `min_width` and `min_height`; a side edge keeps a fitting height fitting. With `snap`, moved and resized items land on that grid step when dropped. Click a line to select it. A hovered item shows a handle outside each side: pull one onto another item and `cui_board_link_created` reports the pair (not a second line between two items already joined), or drop it on the empty canvas and `cui_board_link_dropped` reports where, in canvas points, for a new item joined to the first. While you pull, the line follows the pointer and the item it would join is ringed. A double click on an item, or Enter on the focused one, reports it with `cui_board_activated`, which also reports a double click on the empty canvas as item -1 with the point, for a new item there. `no_connect` leaves the handles out. A right click opens the board's context menu, built with `cui_board_menu` after `cui_board_end`: `cui_board_target` says whether it is for an item, a line or the empty canvas, and where, and what it is on becomes the selection. A board whose caller builds no menu opens none, and the menu closes when what it is for goes away. With the keyboard, Tab moves through the items (focusing one selects it), the arrow keys move the selection (Shift for single points), Alt and an arrow go along a line to the item joined in that direction (and bring it into view), Shift+F10 opens the menu for the selection, Delete or Backspace removes it with the lines that touch it, Ctrl+A (Command+A) selects every item, F fits them all, + and - zoom, 0 returns to 100% and Esc clears the selection. A `locked` item can be selected but not moved, resized or deleted; `fixed_size` keeps only its size; `read_only` does that for the whole board and leaves the handles out. The board shares the node editor's `cui_node_view`, so [canvas controls](#canvas-controls) and [live cursors](#live-cursors) work with it as they are. Lines cannot be made from the keyboard.
 
 ## More charts
 
@@ -1944,7 +2086,7 @@ if (at >= 0) show_period(at);
 
 Candles that close higher are drawn in the success color and the rest in the danger color (`up` and `down` change them); `ohlc` draws OHLC bars instead of bodies. Volume bars sit in their own band under the prices whenever any candle has volume (`no_volume` hides them), `overlays` adds lines with one value per candle, such as moving averages, and a dashed line tags the last close on the price axis. The price axis is on the right and fits the candles in view as you pan, easing between ranges. Time labels come from `labels`, thinned to a spacing that reads.
 
-The wheel zooms around the pointer and dragging (or Shift+wheel, or a sideways scroll) pans. Hovering shows a crosshair with the price at the pointer and a tooltip with the candle's open, high, low, close, change from the previous close and volume; the call returns that candle. With the chart focused, Left and Right move the crosshair (Shift+Left and Shift+Right by ten), Home and End jump to the first and last candle, + and - zoom and 0 fits everything. While the newest candle is in view the chart follows new ones as you append them; pan back in time and it stays where you left it.
+The wheel or a pinch zooms around the pointer and dragging (or Shift+wheel, or a sideways scroll) pans. Hovering shows a crosshair with the price at the pointer and a tooltip with the candle's open, high, low, close, change from the previous close and volume; the call returns that candle. With the chart focused, Left and Right move the crosshair (Shift+Left and Shift+Right by ten), Home and End jump to the first and last candle, + and - zoom and 0 fits everything. While the newest candle is in view the chart follows new ones as you append them; pan back in time and it stays where you left it.
 
 You own the candles; only the ones in view are read each frame. When zooming out leaves fewer than about three points per candle, candles merge into one bar per pixel column (the first open, the highest high, the lowest low, the last close and the summed volume), so 100,000 candles zoomed all the way out build in about a millisecond.
 
@@ -2166,6 +2308,8 @@ For a shell-like history, the composer returns `CUI_COMPOSER_PREV` when Up is pr
 
 Paste in the text sets `CUI_COMPOSER_PASTE` in the result (the clipboard's text goes in as always). An app that takes pictures or files looks at the clipboard then: `cui_app_clipboard_files(NULL)` for files copied in a file manager, else `cui_app_clipboard_image(NULL, 0, &len)` for a picture as PNG bytes. Both return memory you free, or NULL.
 
+Enter selects the highlighted model only while the menu is open and enabled. Escape dismisses the menu without changing the model.
+
 ### Suggestions, response actions and the context meter
 
 Prompt suggestions to start from, the actions under a response, and a ring that shows how full the context is.
@@ -2215,9 +2359,30 @@ Keyboard: Tab focuses the orb, and Enter or Space clicks it.
 
 ## App chrome
 
-The parts around a desktop window's content: a menu bar, a toolbar, document tabs and a status bar. The bars have no fill of their own and draw a hairline on their inner edge, so they take the color of whatever holds them. In the picture the window's chrome sits in a muted box and the content in a white one.
+The parts around a desktop window's content: a title bar, a menu bar, a toolbar, document tabs and a status bar. The bars have no fill of their own and draw a hairline on their inner edge, so they take the color of whatever holds them. In the picture the window's chrome sits in a muted box and the content in a white one.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/components/app-chrome-dark.png"><img src="images/components/app-chrome.png" alt="Menu bar, toolbar, document tabs and status bar in one window"></picture>
+
+### Title bar
+
+The top row of a window that draws its own title bar, with the app's controls beside the window buttons.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/title-bar-dark.png"><img src="images/components/title-bar.png" alt="A window whose sidebar reaches into the title bar with its own segment; the main segment holds back and forward buttons, a search field and settings beside minimize, maximize and close, and the pointer rests on maximize"></picture>
+
+```c
+cui_app_run(&(cui_app_desc){ .title = "Notes", .custom_title_bar = true }, frame, NULL);
+
+/* in frame(): */
+cui_title_bar(ui, "title", .icon = CUI_ICON_NOTEBOOK_PEN, .title = "Notes") {
+    cui_search(ui, "find", query, sizeof query, .size = CUI_SIZE_SM, .width = CUI_PX(240));
+    cui_spacer(ui);
+    if (cui_icon_button(ui, CUI_ICON_SETTINGS, .size = CUI_SIZE_SM, .tooltip = "Settings")) open_settings();
+}
+```
+
+The bar is 40 points high, with an optional `icon` in the accent color and a `title`, then the app's controls, and minimize, maximize or restore, and close at the end. Give the controls `CUI_SIZE_SM`. The empty space and the title move the window and a double click there maximizes or restores it; the controls stay controls, and while one is pressed the bar does not move the window. Close turns red under the pointer, a fixed-size window has no maximize button, a fullscreen one has a restore button that leaves fullscreen, and the window buttons are not in the Tab order, as on the system's title bar. While the window is in the background the title and the window buttons dim. Like the other bars it has no fill of its own and a hairline under it (`.no_border` drops it).
+
+The window buttons appear only where the system's title bar is gone: on Windows with [`custom_title_bar`](apps.md#your-own-title-bar). On macOS the option hides the title bar too, but the system's own buttons stay at the left end, and the segment under them leaves room for them, also when a sidebar opens or closes. Everywhere else, and in an app without the option, the system keeps its title bar and `cui_title_bar` is the same bar without window buttons, so one layout serves both. A sidebar can reach up into the title bar: give the sidebar's column a segment of its own with `.no_window_buttons` and put the main one at the top of the content beside it. Each segment moves the window; up to four make up the title bar of one frame. [`examples/titlebar.c`](../examples/titlebar.c) shows both.
 
 ### Menu bar
 
@@ -2408,13 +2573,16 @@ const cui_chart_annotation notes[] = {
     { CUI_ANNOTATION_Y, 0, 300, "SLO", NULL, true },                   /* a dashed line at a value */
     { CUI_ANNOTATION_X, 14.65, 0, "DEPLOY 4.12", "14:39", false },      /* a line at an x, labelled at its top */
     { CUI_ANNOTATION_POINT, 14.7, 515, "PEAK 515 MS", NULL, false },   /* a dot at x, y */
+    { CUI_ANNOTATION_X, 14.77, 0, "ROLLBACK", "14:46", false, CUI_COLOR_DANGER },   /* in a color of its own */
 };
 cui_dot_chart(ui, "wait", series, 1, 61, .x_min = 14, .x_max = 15, .x_units = CUI_AXIS_HOURS,
-              .min = 0, .max = 600, .annotations = notes, .annotation_count = 3);
-cui_line_chart(ui, "sales", lines, 2, .annotations = notes, .annotation_count = 3);   /* x is the point's index */
+              .min = 0, .max = 600, .annotations = notes, .annotation_count = 4);
+cui_line_chart(ui, "sales", lines, 2, .annotations = notes, .annotation_count = 4);   /* x is the point's index */
+cui_line_chart(ui, "wait", lines, 1, .x_min = 14, .x_max = 15,                      /* 61 points, x in hours */
+               .annotations = notes, .annotation_count = 4);
 ```
 
-The dot chart, the line chart and the bar chart take the same `annotations`. In the dot chart, x is in the chart's x units; in line and bar charts it is the point's index. The `label` is drawn in the foreground color and the `detail` under it in a muted one, both in the monospaced font, and `accent` draws the line and its label in the accent color.
+The dot chart, the line chart and the bar chart take the same `annotations`. In the dot chart, x is in the chart's x units. In line and bar charts it is the point's index, unless the chart sets `x_min` and `x_max`: then the first point stands for `x_min`, the last for `x_max`, and x is in those units, so a mark at 13.5 hours goes at 13.5 whatever the sampling. The points are taken as evenly spaced; for data with gaps, such as trading days, keep x as the index. The `label` is drawn in the foreground color and the `detail` under it in a muted one, both in the monospaced font, and `accent` draws the line and its label in the accent color. `color` gives an annotation a color of its own, a theme token such as `CUI_COLOR_SUCCESS` or any `cui_color`, for its line, dot and label; the detail stays muted, and without it `accent` decides as before.
 
 A vertical line's label sits at its top, right of the line. When it would cover a label placed before it, it tries the left of its line, then moves down a line at a time, and a label that ends up over the data gets the page's color behind it. Annotations earlier in the array choose their place first, so put the one that matters most first. The dot chart keeps room above the plot for labels; a threshold's label goes in the gutter on the right when it fits there and above its line when it does not. Annotations outside the range are skipped.
 
@@ -2465,7 +2633,7 @@ cui_readout(ui, "STILL IN YOU AT 23:00", mg, .unit = "MG", .detail = "UNDER THE 
 cui_readout(ui, "OVER THE LINE", "2", .unit = "CUPS", .size = CUI_SIZE_SM, .accent = true);
 ```
 
-The value is text you format, so the readout shows exactly what you pass, and its figures are tabular, so a changing number does not shift its neighbours. The readout follows the reading direction: in a right-to-left interface its lines align to the right and the unit sits to the left of the value, where it is read after it. `size` sets the value at 17, 28 (the default) or 44 points; the unit follows at a little under half that size, sitting on the value's baseline. The label and the detail are small and muted. `accent` or a `tone` colors the value, `align` places the lines in a wider box, and `width` sets that box. Labels in capitals suit the look, but the readout shows the text as given.
+The value is text you format, so the readout shows exactly what you pass, and its figures are tabular, so a changing number does not shift its neighbours. The readout follows the reading direction: in a right-to-left interface its lines align to the right and the unit sits to the left of the value, where it is read after it. `size` sets the value at 17, 28 (the default) or 44 points; the unit follows at a little under half that size, sitting on the value's baseline. To line up the values and the details of readouts of different sizes, put them in a row with `.align = CUI_ALIGN_BASELINE`. The label and the detail are small and muted. `accent` or a `tone` colors the value, `align` places the lines in a wider box, and `width` sets that box. Labels in capitals suit the look, but the readout shows the text as given.
 
 A readout only displays: it takes no focus and returns nothing.
 

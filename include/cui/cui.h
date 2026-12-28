@@ -55,9 +55,9 @@ extern "C" {
 #endif
 
 #define CUI_VERSION_MAJOR 1
-#define CUI_VERSION_MINOR 4
+#define CUI_VERSION_MINOR 6
 #define CUI_VERSION_PATCH 0
-#define CUI_VERSION_STRING "1.4.0"
+#define CUI_VERSION_STRING "1.6.0"
 
 #ifndef CUI_API
 #  if defined(_WIN32) && defined(CUI_SHARED) && defined(CUI_BUILDING)
@@ -189,6 +189,7 @@ typedef struct cui_ctx_desc {
     cui_accent accent;
     bool no_default_fonts;            /* skip the embedded Inter/Geist/Lucide fonts */
     cui_direction direction;
+    bool load_system_cjk;             /* load the system's CJK font as a fallback; see cui_font_add_system_fallback */
 } cui_ctx_desc;
 
 CUI_API cui_ctx *cui_create(const cui_ctx_desc *desc);
@@ -248,9 +249,10 @@ typedef enum cui_key {
     CUI_KEY_S, CUI_KEY_T, CUI_KEY_U, CUI_KEY_V, CUI_KEY_W, CUI_KEY_X, CUI_KEY_Y, CUI_KEY_Z,
     CUI_KEY_0, CUI_KEY_1, CUI_KEY_2, CUI_KEY_3, CUI_KEY_4, CUI_KEY_5, CUI_KEY_6, CUI_KEY_7, CUI_KEY_8, CUI_KEY_9,
     CUI_KEY_MINUS, CUI_KEY_EQUAL, CUI_KEY_COMMA, CUI_KEY_PERIOD, CUI_KEY_SLASH,
-    CUI_KEY_LEFT_BRACKET, CUI_KEY_RIGHT_BRACKET, CUI_KEY_BACKSLASH,
     CUI_KEY_F1, CUI_KEY_F2, CUI_KEY_F3, CUI_KEY_F4, CUI_KEY_F5, CUI_KEY_F6,
     CUI_KEY_F7, CUI_KEY_F8, CUI_KEY_F9, CUI_KEY_F10, CUI_KEY_F11, CUI_KEY_F12,
+    CUI_KEY_LEFT_BRACKET, CUI_KEY_RIGHT_BRACKET, CUI_KEY_SEMICOLON,
+    CUI_KEY_APOSTROPHE, CUI_KEY_BACKSLASH, CUI_KEY_GRAVE,
     CUI_KEY_COUNT
 } cui_key;
 
@@ -282,21 +284,40 @@ typedef enum cui_cursor {
  * points, then register again. Legacy replay retains existing text-size limits.
  * The caller owns queue limits and error policy.
  * Key events preserve each call, including repeated down and modifier-only
- * CUI_KEY_NONE events. File drops are not intercepted by this interface. */
+ * CUI_KEY_NONE events. Text events hold no ASCII control characters: Enter, Tab,
+ * Backspace, Escape and Delete arrive as keys only. Touch events
+ * (cui_input_touch and cui_input_touch_move) also pass through this interface
+ * as CUI_INPUT_TOUCH and CUI_INPUT_TOUCH_MOVE.
+ * File drops are not intercepted by this interface. */
 typedef enum cui_input_event_kind {
     CUI_INPUT_MOUSE_MOVE, CUI_INPUT_MOUSE_BUTTON, CUI_INPUT_MOUSE_LEAVE,
-    CUI_INPUT_SCROLL, CUI_INPUT_KEY, CUI_INPUT_TEXT, CUI_INPUT_FOCUS
+    CUI_INPUT_SCROLL, CUI_INPUT_KEY, CUI_INPUT_TEXT, CUI_INPUT_FOCUS,
+    CUI_INPUT_TOUCH, CUI_INPUT_TOUCH_MOVE, CUI_INPUT_SCROLL_PHASE,
+    CUI_INPUT_PINCH
 } cui_input_event_kind;
+/* What the cui_input_scroll calls that follow come from, for a backend that
+ * knows. A swipe row then moves with the fingers, rests while they rest and
+ * settles when they lift. With CUI_SCROLL_WHEEL, the default, it settles once
+ * the scrolling pauses. */
+typedef enum cui_scroll_phase {
+    CUI_SCROLL_WHEEL = 0,      /* a wheel, or not known */
+    CUI_SCROLL_FINGERS,        /* fingers are on the trackpad, moving or not */
+    CUI_SCROLL_MOMENTUM,       /* they lifted: what still comes is momentum */
+    CUI_SCROLL_CANCELLED       /* the system took the gesture away: as lifted, but nothing is chosen by it */
+} cui_scroll_phase;
 typedef struct cui_input_event {
     cui_input_event_kind kind;
-    cui_vec2 position;          /* mouse move only */
+    cui_vec2 position;          /* mouse move and touch only */
     cui_vec2 delta;             /* scroll only, same units as cui_input_scroll */
     cui_mouse_button button;   /* mouse button only */
     cui_key key;               /* key only */
     int mods;                  /* key only; track modifier-only events too */
-    bool down;                 /* key/button only */
+    int finger;                /* touch only */
+    bool down;                 /* key/button/touch only */
     bool focused;              /* window focus only */
     const char *text;          /* text only; NUL terminated, borrowed */
+    cui_scroll_phase phase;    /* scroll phase only; it may repeat the last one */
+    float scale;               /* pinch only, as cui_input_pinch takes it */
 } cui_input_event;
 typedef bool (*cui_input_hook_fn)(cui_ctx *ui, const cui_input_event *event, void *user);
 /* NULL unregisters. Install before input delivery; do not change inside hook. */
@@ -322,10 +343,14 @@ CUI_API bool cui_key_action_down(cui_ctx *ui, cui_key key);
 
 CUI_API void cui_input_mouse_move(cui_ctx *ui, float x, float y);
 CUI_API void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button button, bool down);
-CUI_API void cui_input_mouse_leave(cui_ctx *ui);
+CUI_API void cui_input_mouse_leave(cui_ctx *ui);  /* while a button is held, the pointer stays where it was until the release */
 CUI_API void cui_input_scroll(cui_ctx *ui, float dx, float dy);  /* in lines; +dy scrolls up */
+/* A pinch on a trackpad: how much the fingers spread since the last call, as a
+ * factor (1.1 zooms in by a tenth, 0.9 out). It goes to the innermost component
+ * under the pointer that zooms, and never scrolls. */
+CUI_API void cui_input_pinch(cui_ctx *ui, float scale);
 CUI_API void cui_input_key(cui_ctx *ui, cui_key key, bool down, int mods);
-CUI_API void cui_input_text(cui_ctx *ui, const char *utf8);
+CUI_API void cui_input_text(cui_ctx *ui, const char *utf8);  /* ASCII control characters are left out; send their keys */
 /* The text an input method is composing and has not committed yet (pinyin,
  * kana...), with the caret's byte offset inside it. Text fields draw it at
  * their caret, underlined, until cui_input_text commits it; NULL or "" ends
@@ -342,6 +367,35 @@ CUI_API void cui_input_focus(cui_ctx *ui, bool window_focused);
 /* Whether any of the window can be seen: false while it is minimized, hidden or, where the
  * platform tells, wholly covered. True until told otherwise, and again with the focus. */
 CUI_API void cui_input_visible(cui_ctx *ui, bool window_visible);
+/* Pending IME edits, applied to the focused text field at the start of the next frame:
+ * set the selection (code point offsets, -1 for the caret-only collapse) and replace a
+ * code point range with text (both latches, one of each per frame). Nothing happens while
+ * no text field is focused; the pending state is dropped then. */
+CUI_API void cui_input_selection(cui_ctx *ui, int start_cp, int end_cp);
+CUI_API void cui_input_replace(cui_ctx *ui, int start_cp, int del_cp, const char *utf8);
+/* Same replace, with the resulting caret (base/extent in code points, -1: caret after the
+ * insert) applied in the same frame: one atomic IME delta, no separate selection report. */
+CUI_API void cui_input_replace_sel(cui_ctx *ui, int start_cp, int del_cp, const char *utf8,
+                                    int base_cp, int extent_cp);
+
+CUI_API void cui_input_scroll_phase(cui_ctx *ui, cui_scroll_phase phase);
+
+/* Raw multi-touch, for apps and touch-first components. Fingers are numbered
+ * by the platform (0 is usually the first finger to land). The mouse API
+ * keeps working beside this: a backend may feed both. */
+#define CUI_TOUCH_MAX 10
+CUI_API void cui_input_touch(cui_ctx *ui, int finger, bool down, float x, float y);
+CUI_API void cui_input_touch_move(cui_ctx *ui, int finger, float x, float y);
+CUI_API void cui_input_touch_cancel(cui_ctx *ui, int finger);   /* a system gesture stole the finger */
+/* Touches this frame: count, per-finger state and position; finger -1 reads
+ * the first active touch (the one that landed earliest), and on the frame the
+ * last finger lifts, that finger. A finger that lifted this frame keeps its
+ * last position in cui_touch_pos for that frame, so a tap can be placed. */
+CUI_API int cui_touch_count(cui_ctx *ui);
+CUI_API bool cui_touch_down(cui_ctx *ui, int finger);
+CUI_API bool cui_touch_pressed(cui_ctx *ui, int finger);   /* landed this frame */
+CUI_API bool cui_touch_released(cui_ctx *ui, int finger);  /* lifted this frame */
+CUI_API cui_vec2 cui_touch_pos(cui_ctx *ui, int finger);
 /* Files dragged from the OS: hover while a drag is over the window (where the
  * platform reports it), then the drop itself. Paths are UTF-8 and copied. */
 CUI_API void cui_input_file_hover(cui_ctx *ui, bool hovering, float x, float y);
@@ -356,6 +410,21 @@ CUI_API cui_vec2 cui_file_drag_pos(cui_ctx *ui);
  * the frame, as after a dropzone took it; cui_dropped_file still reads the files. */
 CUI_API void cui_claim_dropped_files(cui_ctx *ui);
 
+/* The state of a window that draws its own title bar with cui_title_bar, as a platform layer
+ * reports it through cui_platform_iface.window_frame. */
+typedef struct cui_window_frame {
+    bool maximized;
+    bool resizable;            /* false: no maximize button (a fixed-size window) */
+    /* The system draws its own window buttons over the content, as on macOS: cui_title_bar draws
+     * none, and the segment under them leaves their place free. */
+    bool system_buttons;
+    cui_rect system_buttons_rect;   /* where they are, in window points; empty while they are hidden (fullscreen) */
+} cui_window_frame;
+/* The window buttons of cui_title_bar, as cui_platform_iface.window_button receives them. */
+typedef enum cui_window_button {
+    CUI_WINDOW_BUTTON_MINIMIZE, CUI_WINDOW_BUTTON_MAXIMIZE, CUI_WINDOW_BUTTON_RESTORE, CUI_WINDOW_BUTTON_CLOSE
+} cui_window_button;
+
 /* Platform services. The built-in backends set these. */
 typedef struct cui_platform_iface {
     void *user;
@@ -366,8 +435,32 @@ typedef struct cui_platform_iface {
     /* Optional: draws one emoji (UTF-8) into a px by px RGBA buffer (straight alpha), for
      * when no emoji font is loaded; the browser build uses the browser's emoji. */
     bool (*draw_emoji)(void *user, const char *utf8, int len, int px, unsigned char *rgba);
+    /* Optional, for a window without the system's title bar, whose content draws one with
+     * cui_title_bar: writes the window's state and returns true. Without the hook, or when it
+     * returns false, the system draws the title bar and cui_title_bar has no window buttons.
+     * The platform moves the window over what cui_title_bar_hit_test calls the caption. */
+    bool (*window_frame)(void *user, cui_window_frame *frame);
+    /* Optional: carries out a click on one of cui_title_bar's window buttons. */
+    void (*window_button)(void *user, cui_window_button button);
+    /* Optional, for IME-driven platforms: reports the focused text field's document once per
+     * frame as a NUL-terminated UTF-8 copy with its selection in code points. password
+     * marks a password field: the document is a same-length placeholder (one bullet per
+     * code point), so the IME keeps working without ever seeing the characters typed.
+     * edit identifies the focused field (NULL when none): a platform that mirrors the
+     * document compares it frame to frame and can restart the IME when the field changes.
+     * When no eligible field publishes a document this frame (no focused field, or it
+     * lost focus), utf8 is NULL with zero offsets: distinct from a non-NULL pointer to
+     * an empty document, which means an empty focused field. */
+    void (*set_edit_doc)(void *user, const char *utf8, int sel_start_cp, int sel_end_cp, bool password, const void *edit);
 } cui_platform_iface;
 CUI_API void cui_set_platform(cui_ctx *ui, const cui_platform_iface *platform);
+/* For a platform layer whose window_frame hook returns true: what the last frame's cui_title_bar
+ * has at x, y (window points). CUI_TITLE_BAR_CAPTION moves the window: the bar's empty space and
+ * its title. CUI_TITLE_BAR_MAXIMIZE is the maximize button, where Windows 11 offers its snap
+ * layouts. CUI_TITLE_BAR_NONE is everything else: the controls, a popup or a dialog over the bar,
+ * any point while a control is being dragged, and every point of a frame without a title bar. */
+typedef enum cui_title_bar_hit { CUI_TITLE_BAR_NONE = 0, CUI_TITLE_BAR_CAPTION, CUI_TITLE_BAR_MAXIMIZE } cui_title_bar_hit;
+CUI_API cui_title_bar_hit cui_title_bar_hit_test(cui_ctx *ui, float x, float y);
 /* Request a cursor during component submission or painting. The last request
  * wins. At end of frame the platform hook receives it; the next frame starts
  * with CUI_CURSOR_ARROW. */
@@ -389,7 +482,8 @@ CUI_API cui_vec2 cui_mouse_pos(cui_ctx *ui);
 CUI_API bool cui_mouse_down(cui_ctx *ui, cui_mouse_button b);
 CUI_API bool cui_mouse_clicked(cui_ctx *ui, cui_mouse_button b);
 /* True when a text field has keyboard focus (so the app should not treat
- * typing as shortcuts). */
+ * typing as shortcuts). Safe to call at any point in a frame, including before
+ * the focused text field is built. */
 CUI_API bool cui_wants_keyboard(cui_ctx *ui);
 CUI_API bool cui_wants_mouse(cui_ctx *ui);
 
@@ -456,6 +550,7 @@ typedef struct cui_theme {
 
     float motion;           /* 1 = normal, 0 = reduced motion (no travel), >1 slow motion */
     float font_scale;       /* user text scale multiplier (default 1) */
+    float spacing;          /* button and inspector gaps and padding (default 1, 0 also means 1) */
 } cui_theme;
 
 CUI_API void cui_set_theme(cui_ctx *ui, cui_theme_mode mode);
@@ -483,8 +578,9 @@ CUI_API cui_color cui_color_of(cui_ctx *ui, cui_color c);   /* resolves tokens *
  *     cui_set_strings(ui, &es);
  *
  * Used by the date picker, date range picker, month and week calendars, gantt,
- * calendar heatmap and file browser. A component's own option (such as the
- * month calendar's month_names) wins over the table. */
+ * calendar heatmap, file browser, schedule picker, time histogram, uptime bars,
+ * and trace/flame clock rulers. A component's own option (such as the month
+ * calendar's month_names) wins over the table. */
 typedef struct cui_strings {
     const char *month[12];          /* "January" ... */
     const char *month_short[12];    /* "Jan" ... */
@@ -505,6 +601,7 @@ typedef struct cui_strings {
     const char *files_unreadable, *files_no_match, *files_empty;   /* why its list is empty: "This folder could not be
                                      * read", "Nothing matches the filter", "This folder is empty" */
     const char *alert[5];           /* a markdown alert's name ("> [!NOTE]"): "Note", "Tip", "Important", "Warning", "Caution" */
+    bool day_first;                 /* true: day before month ("15 Nov", "15 Nov 2025"); false (default): month first ("Nov 15", "Nov 15, 2025") */
 } cui_strings;
 CUI_API void cui_set_strings(cui_ctx *ui, const cui_strings *strings);
 CUI_API const cui_strings *cui_get_strings(cui_ctx *ui);   /* what was set, or NULL */
@@ -542,7 +639,9 @@ CUI_API void cui_font_set_role(cui_ctx *ui, cui_font role, cui_font font);
  * fonts), as some editors draw their interface text. Off by default. Set it
  * before the font draws: measured widths are not redone. */
 CUI_API void cui_font_set_plain_advances(cui_ctx *ui, cui_font font, bool on);
-/* Glyphs missing from `font` are looked up in `fallback` (e.g. CJK, emoji). */
+/* Glyphs missing from `font` are looked up in `fallback` (e.g. CJK, emoji).
+ * Fallbacks are searched in the order they were added, so one added earlier wins.
+ * A font keeps up to four fallbacks; one added past the fourth is ignored. */
 CUI_API void cui_font_add_fallback(cui_ctx *ui, cui_font font, cui_font fallback);
 /* Characters that no loaded font has, each reported once, oldest first; returns
  * how many were written to out. Between frames an app can ask the system for a
@@ -550,11 +649,26 @@ CUI_API void cui_font_add_fallback(cui_ctx *ui, cui_font font, cui_font fallback
  * one asks for a frame. Controls, joiners, variation selectors and private use
  * characters are never reported. */
 CUI_API int cui_missing_glyphs(cui_ctx *ui, uint32_t *out, int max);
+/* Load the CJK font the system has and make it a fallback of the body, medium,
+ * display and mono roles, so Chinese, Japanese and Korean text draws without the
+ * app loading a face of its own. Faces are probed in a fixed order (Microsoft
+ * YaHei, SimHei, SimSun under %WINDIR%\Fonts on Windows; PingFang, STHeiti,
+ * Arial Unicode on macOS; Noto Sans CJK, WenQuanYi and AR PL UMing on Linux),
+ * and the first one found wins. Returns the font, or -1 when the system has none,
+ * in which case nothing is loaded. Off by default, because the face takes as much
+ * memory as its file (17 to 20 MB) and reading it adds up to about 10 ms to startup,
+ * which an app without CJK text should not pay; cui_ctx_desc.load_system_cjk calls
+ * this when the context is made. Each call loads the face again: call it once.
+ * It falls back from the roles as they are when it runs, so a context made with
+ * no_default_fonts (or a CUI_NO_DEFAULT_FONTS build) loads nothing: set your own
+ * role with cui_font_set_role first and call this afterwards. */
+CUI_API cui_font cui_font_add_system_fallback(cui_ctx *ui);
 
 typedef struct cui_text_metrics { float width, height, ascent, descent, line_height; } cui_text_metrics;
 /* CUI_TEXT_SHAPING optionally shapes static RTL lines; see docs/integration.md.
- * Container direction sets the paragraph base. Editing and explicit bidi formatting
- * are unsupported; the shaper implements an experimental OpenType subset. */
+ * Container direction sets the paragraph base. A single-line text field edits
+ * right-to-left and mixed text by reading order; text areas, IME composition and explicit
+ * bidi formatting are unsupported; the shaper implements an experimental OpenType subset. */
 CUI_API cui_text_metrics cui_measure_text(cui_ctx *ui, cui_font font, float size, const char *text, int len);
 
 /* ------------------------------------------------------------------------ */
@@ -572,7 +686,10 @@ typedef struct cui_size { cui_size_kind kind; float value; } cui_size;
 
 typedef enum cui_dir { CUI_COLUMN = 0, CUI_ROW, CUI_STACK, CUI_GRID } cui_dir;
 /* CUI_ALIGN_DEFAULT: columns stretch their children, rows center them. */
-typedef enum cui_align { CUI_ALIGN_DEFAULT = 0, CUI_ALIGN_START, CUI_ALIGN_CENTER, CUI_ALIGN_END, CUI_ALIGN_STRETCH } cui_align;
+typedef enum cui_align {
+    CUI_ALIGN_DEFAULT = 0, CUI_ALIGN_START, CUI_ALIGN_CENTER, CUI_ALIGN_END, CUI_ALIGN_STRETCH,
+    CUI_ALIGN_BASELINE   /* rows: text of any size stands on one line; elsewhere the same as start */
+} cui_align;
 typedef enum cui_justify {
     CUI_JUSTIFY_START = 0, CUI_JUSTIFY_CENTER, CUI_JUSTIFY_END, CUI_JUSTIFY_BETWEEN, CUI_JUSTIFY_AROUND
 } cui_justify;
@@ -600,7 +717,7 @@ typedef struct cui_box {
     float radius_tl, radius_tr, radius_br, radius_bl;
     cui_elevation elevation;
     bool scroll_x, scroll_y;   /* make the box a scroll area (clips content) */
-    bool clip;                 /* clip children to the box */
+    bool clip;                 /* clip children to the box; their plain backgrounds, unless moved or scaled, also keep to its rounded corners */
     float opacity;             /* 0 means 1 (fully opaque) */
     float scale;               /* 0 means 1; drawn (and hit tested) scaled about its center, as a card that grows in; the layout keeps its size */
     cui_direction direction;   /* inherited by default; mirrors horizontal layout and padding */
@@ -679,6 +796,11 @@ CUI_API void cui_scroll_stick_end(cui_ctx *ui);
  * about a tenth of a second. `key` says whose content it is: another key (another
  * conversation in the same area) drops the room at once. */
 CUI_API void cui_scroll_hold(cui_ctx *ui, cui_id key, bool on);
+/* Scrolls the area the least that shows `row` (any id from cui_box_begin, cui_last_id or
+ * cui_make_id), comparing both rectangles from the latest layout: nothing when the row is
+ * wholly in view or either rectangle is not known yet, else just enough to show its clipped
+ * edge; a row taller than the view gets its top at the top. For keyboard selection in a list. */
+CUI_API void cui_scroll_reveal(cui_ctx *ui, const char *scroll_id, cui_id row);
 
 /* Resizable split view: two panes with a draggable divider. `ratio` is the
  * size of the first pane in 0..1. Call cui_split_next between the panes. */
@@ -692,6 +814,9 @@ CUI_API void cui_split_end(cui_ctx *ui);
 /* ------------------------------------------------------------------------ */
 
 CUI_API cui_id cui_make_id(cui_ctx *ui, const char *str);
+/* Make the ids that follow, until the matching cui_pop_id, from this scope (or
+ * use cui_id_scope). Up to 64 scopes nest; ids under a push past that are made
+ * as in the 64th, and its pop still matches it. */
 CUI_API void cui_push_id(cui_ctx *ui, const char *str);
 CUI_API void cui_push_id_int(cui_ctx *ui, int value);
 /* The scope ids are made in now, and pushing it again elsewhere: an input callback that runs outside the build asks about a
@@ -706,8 +831,26 @@ CUI_API cui_rect cui_last_rect(cui_ctx *ui);
 CUI_API cui_rect cui_get_rect(cui_ctx *ui, cui_id id);
 CUI_API bool cui_last_hovered(cui_ctx *ui);
 CUI_API bool cui_is_disabled(cui_ctx *ui);
+/* Disable the following widgets until the matching cui_pop_disabled (or use
+ * cui_disabled_scope); inside a disabled scope everything is disabled. Up to 32
+ * scopes nest; a push past that keeps the state around it and still needs its pop. */
 CUI_API void cui_push_disabled(cui_ctx *ui, bool disabled);
 CUI_API void cui_pop_disabled(cui_ctx *ui);
+/* Trigger click actions on left mouse press instead of release (default: false).
+ * Persists across frames. Drag-capable controls (sliders, swipe rows, scrub
+ * numbers, canvases) still wait for release so dragging and clicking stay
+ * distinct. */
+CUI_API void cui_set_click_on_press(cui_ctx *ui, bool enabled);
+/* Whether click actions currently trigger on left mouse press (top of the
+ * click-on-press scope stack, or the global setting if no scope is active). */
+CUI_API bool cui_is_click_on_press(cui_ctx *ui);
+/* Override click-on-press for the following widgets until the matching
+ * cui_pop_click_on_press (or use cui_click_on_press_scope). Overrides work in
+ * both directions (true inside false, or false inside true). Up to 32 overrides
+ * fit; further pushes keep the current mode and still require matching pops. */
+CUI_API void cui_push_click_on_press(cui_ctx *ui, bool enabled);
+/* End the most recent cui_push_click_on_press override. */
+CUI_API void cui_pop_click_on_press(cui_ctx *ui);
 /* Restrict Tab / Shift+Tab navigation to widgets built inside the active scope
  * (for example, the focused pane in a multi-pane workspace). An inactive scope
  * and its descendants remain clickable but outside the Tab order. With no active
@@ -764,6 +907,11 @@ typedef enum cui_button_variant {
 
 typedef enum cui_control_size { CUI_SIZE_MD = 0, CUI_SIZE_SM, CUI_SIZE_LG } cui_control_size;
 
+typedef enum cui_tone {
+    CUI_TONE_NEUTRAL = 0, CUI_TONE_INFO, CUI_TONE_SUCCESS, CUI_TONE_WARNING, CUI_TONE_DANGER,
+    CUI_TONE_VIOLET, CUI_TONE_TEAL, CUI_TONE_ROSE, CUI_TONE_ACCENT
+} cui_tone;
+
 typedef struct cui_button_opts {
     int _;
     cui_button_variant variant;
@@ -775,7 +923,7 @@ typedef struct cui_button_opts {
     bool full_width;
     bool selected;             /* toggled look */
     const char *tooltip;
-    const char *shortcut;      /* shown as a hint in the tooltip, e.g. "Ctrl S" */
+    const char *shortcut;      /* shown as a hint in the tooltip, e.g. "Ctrl S"; `cui_shortcut_label` names the keys of the platform */
     cui_size width;
     cui_color color;           /* text and icon color, e.g. CUI_COLOR_ACCENT for a toggled icon */
 } cui_button_opts;
@@ -848,6 +996,8 @@ typedef struct cui_input_opts {
     int atom_count;
     cui_color atom_color;      /* a.a > 0: each atom drawn in this color on a light tint of it (a mention, a
                                 * placeholder); 0: as the rest of the text */
+    const char *badge;         /* small badge at the trailing edge of the field, colored by `badge_tone`; `NULL` for none */
+    cui_tone badge_tone;
 } cui_input_opts;
 
 /* Single line text field. Returns CUI_CHANGED / CUI_SUBMITTED (Enter) flags. */
@@ -901,7 +1051,14 @@ CUI_API bool cui_color_picker(cui_ctx *ui, const char *id, cui_color *value);
 /* ------------------------------------------------------------------------ */
 
 typedef enum cui_tabs_variant { CUI_TABS_UNDERLINE = 0, CUI_TABS_PILL } cui_tabs_variant;
-typedef struct cui_tabs_opts { int _; cui_tabs_variant variant; const char *const *icons; bool full_width; } cui_tabs_opts;
+typedef struct cui_tabs_opts {
+    int _;
+    cui_tabs_variant variant;
+    const char *const *icons;
+    bool full_width;
+    const char *const *badges; /* optional text badges after each label (`NULL` or empty entries are omitted) */
+    cui_control_size size;     /* CUI_SIZE_MD (default), CUI_SIZE_SM, or CUI_SIZE_LG */
+} cui_tabs_opts;
 CUI_API bool cui_tabs_ex(cui_ctx *ui, const char *id, const char *const *items, int count, int *index, const cui_tabs_opts *opts);
 
 /* Sidebar navigation item with a gliding selection highlight shared by all
@@ -993,6 +1150,10 @@ typedef struct cui_tour_opts {
 enum { CUI_TOUR_NONE = 0, CUI_TOUR_NEXT, CUI_TOUR_BACK, CUI_TOUR_DONE, CUI_TOUR_SKIPPED };
 /* What happened this frame: one of CUI_TOUR_*. */
 CUI_API int cui_tour_ex(cui_ctx *ui, const char *id, const cui_tour_step *steps, int count, int *step, const cui_tour_opts *opts);
+/* Open, close, toggle or read a popover by the id it began with, from its id scope. Close,
+ * toggle and read also work from inside its block and from the popovers in it; open there
+ * opens a popover of that id declared in the block. Once that one exists, all four use it,
+ * also while it is closed. */
 CUI_API void cui_popover_open(cui_ctx *ui, const char *id);
 CUI_API void cui_popover_close(cui_ctx *ui, const char *id);
 CUI_API void cui_popover_toggle(cui_ctx *ui, const char *id);
@@ -1036,7 +1197,8 @@ CUI_API void cui_menu_label(cui_ctx *ui, const char *text);
 CUI_API void cui_menu_keep_check_column(cui_ctx *ui);
 
 /* Tooltip for the previous component. The first hover waits for the delay,
- * measured in elapsed time even when the app sleeps between frames. */
+ * measured in elapsed time even when the app sleeps between frames. The text is
+ * copied, up to 255 bytes, and ends before a UTF-8 character that does not fit whole. */
 CUI_API void cui_tooltip(cui_ctx *ui, const char *text);
 /* A tooltip for a rectangle (window coordinates) instead of the part before it: something painted
  * inside a canvas, such as one button of a status bar. Call it every frame; it shows while the
@@ -1057,7 +1219,9 @@ typedef struct cui_dialog_opts {
     bool resizable;            /* the edges and corners resize it, down to a minimum size; the content is clipped when it no longer fits */
 } cui_dialog_opts;
 /* Modal dialog. Shown while *open is true; closing sets it to false.
- * Escape leaves a focused text field before it can dismiss the dialog. */
+ * Escape leaves a focused text field before it can dismiss the dialog.
+ * Closing gives the focus back to the control that had it on opening, unless
+ * the focus left the dialog or another modal is open over that control. */
 CUI_API bool cui_dialog_begin(cui_ctx *ui, const char *title, bool *open, const cui_dialog_opts *opts);
 CUI_API void cui_dialog_end(cui_ctx *ui);
 /* A right-aligned row for dialog actions. */
@@ -1084,11 +1248,6 @@ typedef struct cui_modal_opts {
 } cui_modal_opts;
 CUI_API bool cui_modal_begin(cui_ctx *ui, const char *id, bool *open, const cui_modal_opts *opts);
 CUI_API void cui_modal_end(cui_ctx *ui);
-
-typedef enum cui_tone {
-    CUI_TONE_NEUTRAL = 0, CUI_TONE_INFO, CUI_TONE_SUCCESS, CUI_TONE_WARNING, CUI_TONE_DANGER,
-    CUI_TONE_VIOLET, CUI_TONE_TEAL, CUI_TONE_ROSE, CUI_TONE_ACCENT
-} cui_tone;
 
 typedef struct cui_toast_opts {
     int _;
@@ -1221,6 +1380,7 @@ typedef struct cui_metric_opts {
     const char *icon;
     cui_size width;
     bool lower_is_better;       /* build times, errors, latency: a fall is good news, shown in green */
+    cui_color color;            /* the value's color, e.g. CUI_COLOR_DANGER while a count needs attention; unset: the text color */
 } cui_metric_opts;
 CUI_API void cui_metric_ex(cui_ctx *ui, const char *label, const char *value, const cui_metric_opts *opts);
 
@@ -1267,9 +1427,14 @@ typedef struct cui_table_column {
     cui_size width;            /* default fill */
     cui_text_align align;
     bool sortable;
+    bool descending_first;     /* the first click sorts high to low, as counts, sizes and dates are read */
 } cui_table_column;
 
-typedef struct cui_table_sort { int column; bool descending; } cui_table_sort;
+typedef struct cui_table_sort {
+    int column;                /* the sorted column, -1 for none */
+    bool descending;
+    bool clearable;            /* a click on a header goes through both directions, then sets column to -1: show the rows unsorted */
+} cui_table_sort;
 
 typedef struct cui_table_opts {
     int _;
@@ -1283,10 +1448,31 @@ typedef struct cui_table_opts {
     void (*header)(cui_ctx *ui, void *user, int column);   /* builds a header cell in place of its title; the header grows with it */
     void *header_user;
     bool grid;                 /* a line between columns too, all lines stronger: for cells with little or nothing in them */
+    bool plain;                /* no surface, border or rounded corners: the table sits on what you draw behind it */
 } cui_table_opts;
 CUI_API bool cui_table_begin_ex(cui_ctx *ui, const char *id, const cui_table_column *columns, int column_count, const cui_table_opts *opts);
 /* Begin a row. Returns true when the row is clicked. */
 CUI_API bool cui_table_row(cui_ctx *ui, bool selected);
+/* Inside a cui_table block: keeps row `row` (0 for the first cui_table_row
+ * call) in view with the least movement, as cui_scroll_reveal does, from the latest layout.
+ * Only a table with `height` scrolls; others, and a row not laid out yet, are left alone. */
+CUI_API void cui_table_reveal_row(cui_ctx *ui, int row);
+/* Inside a cui_table block: a group header row whose cells follow, as after
+ * cui_table_row. It draws a chevron at the start of its first cell, before the
+ * cells you add (the group's name, its totals). A click, Enter or Space toggles
+ * *open; Right opens and Left closes (the other way round right to left). It
+ * always takes keyboard focus, whatever `selectable` says, and is never drawn
+ * selected. It takes no row number, so cui_table_reveal_row counts only
+ * cui_table_row calls, and the stripes start again after it. Add the group's
+ * rows only while *open is true, sorted as you like. Returns true on the frame
+ * *open changes. The keys it acts on are taken: cui_key_pressed reports Left,
+ * Right, Enter and Space as not pressed after it, also when *open was already
+ * as asked. Ctrl, Alt and Super chords neither fold it nor are taken. */
+typedef struct cui_table_group_row_opts {
+    int _;
+    bool disabled;             /* cannot be toggled or focused; the chevron is dimmed */
+} cui_table_group_row_opts;
+CUI_API bool cui_table_group_row_ex(cui_ctx *ui, bool *open, const cui_table_group_row_opts *opts);
 /* Next cell; put any components inside, or use cui_table_cell_text. */
 CUI_API void cui_table_cell(cui_ctx *ui);
 CUI_API void cui_table_cell_text(cui_ctx *ui, const char *text);
@@ -1312,11 +1498,12 @@ typedef enum cui_annotation_kind {
 } cui_annotation_kind;
 typedef struct cui_chart_annotation {
     cui_annotation_kind kind;
-    double x;                  /* in the chart's x units: the point's index for line and bar charts, x_min to x_max for the dot chart */
+    double x;                  /* in the chart's x units: x_min to x_max, or the point's index in a line or bar chart that sets neither */
     double y;                  /* a value, in the chart's value units */
     const char *label;         /* first line, e.g. "PEAK 203 MG"; `NULL` for a line with no label */
     const char *detail;        /* second line, muted, e.g. "13:06"; `NULL` for none */
     bool accent;               /* the line, dot and label in the accent color */
+    cui_color color;           /* the line, dot and label in this color, e.g. CUI_COLOR_SUCCESS; default: `accent` decides */
 } cui_chart_annotation;
 
 typedef struct cui_chart_opts {
@@ -1336,6 +1523,8 @@ typedef struct cui_chart_opts {
     int annotation_count;      /* number of `annotations` */
     bool dither;               /* line chart: every series filled with dots that thin out from its line to the
                                 * bottom of its band (implies `area`); with `stacked`, bands never mix colors */
+    double x_min, x_max;       /* line and bar charts: what the first and last point stand for, in annotation x units;
+                                * equal: annotation x is the point's index */
 } cui_chart_opts;
 CUI_API void cui_line_chart_ex(cui_ctx *ui, const char *id, const cui_series *series, int count, const cui_chart_opts *opts);
 CUI_API void cui_bar_chart_ex(cui_ctx *ui, const char *id, const cui_series *series, int count, const cui_chart_opts *opts);
@@ -1379,6 +1568,9 @@ CUI_API cui_texture cui_image_wrap(cui_ctx *ui, void *native, int *w, int *h);
  * the byte distance between source rows: at least w * 4, or 0 for tightly packed. */
 CUI_API void cui_image_update(cui_ctx *ui, cui_texture tex, int x, int y, int w, int h, const void *rgba, int stride);
 CUI_API cui_texture cui_image_load(cui_ctx *ui, const char *path, int *w, int *h);   /* UTF-8 path, PNG/JPEG via stb_image */
+/* The same from the bytes of an image file in memory, such as one that came over the network.
+ * Reads the formats cui_image_load does and keeps nothing of data after it returns. */
+CUI_API cui_texture cui_image_load_memory(cui_ctx *ui, const void *data, size_t size, int *w, int *h);
 CUI_API void cui_image_destroy(cui_ctx *ui, cui_texture tex);
 typedef struct cui_image_opts {
     int _;
@@ -1388,8 +1580,8 @@ typedef struct cui_image_opts {
 } cui_image_opts;
 CUI_API void cui_image_ex(cui_ctx *ui, cui_texture tex, const cui_image_opts *opts);
 
-/* Image viewer: zoom and pan a picture. The wheel (or a pinch, which comes
- * as Ctrl+wheel) zooms around the pointer, dragging pans, double-click
+/* Image viewer: zoom and pan a picture. The wheel or a pinch
+ * zooms around the pointer, dragging pans, double-click
  * switches between fitting the view and 100%. With the viewer focused, + and
  * - zoom, 0 fits, 1 shows actual pixels and the arrows pan. Zoom and pan ease.
  * Keep a cui_image_view to keep the zoom and position (zeroed: fit). */
@@ -1435,6 +1627,10 @@ typedef struct cui_command {
 /* Spotlight style command palette. Returns the index of the chosen command,
  * or -1. Open it with a shortcut: if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_K)) open = true; */
 CUI_API int cui_command_palette(cui_ctx *ui, bool *open, const cui_command *commands, int count);
+/* The text typed into the palette's search field, or "" while it is closed. Call it in the same
+ * id scope as cui_command_palette; before that call it is the text as of the last frame. The
+ * string is the palette's own and changes with its next call. */
+CUI_API const char *cui_command_palette_query(cui_ctx *ui);
 
 /* ------------------------------------------------------------------------ */
 /* More components                                                          */
@@ -1606,8 +1802,10 @@ CUI_API int cui_speed_dial_ex(cui_ctx *ui, const char *id, const cui_speed_actio
 
 /* Theme switcher: light, dark and (optionally) system, as a compact icon
  * segmented control. mode is 0 light, 1 dark, 2 system. Light and dark are
- * applied for you; for system call cui_set_theme with the OS setting.
- * Returns true when mode changed. */
+ * applied for you, and mode follows a theme that is set elsewhere. System is
+ * yours to apply: when this returns true, as it does when another one is
+ * chosen, call cui_app_follow_system_theme(app, mode == 2); NULL is the
+ * running app, enough while there is only one. */
 CUI_API bool cui_theme_switcher(cui_ctx *ui, int *mode, bool with_system);
 /* Sun and moon icon button that toggles the theme with a morph. */
 CUI_API bool cui_theme_toggle(cui_ctx *ui);
@@ -1627,8 +1825,10 @@ CUI_API bool cui_user_menu_begin(cui_ctx *ui, const char *name, const cui_user_m
 CUI_API void cui_user_menu_end(cui_ctx *ui);
 
 /* Swipe actions: drag a row sideways (or swipe on a trackpad) to reveal
- * actions behind it. A long swipe triggers the first action. The row content
- * goes between begin and end; end returns the chosen action: 0..left_count-1
+ * actions behind it. A long swipe triggers the first action, unless a drag is
+ * let go outside the window. The actions fill the row up to its edges: put rows
+ * in a clipping box without padding for a list whose actions reach the frame.
+ * The row content goes between begin and end; end returns the chosen action: 0..left_count-1
  * for left actions, 100 + i for right actions, or -1. */
 typedef struct cui_swipe_action { const char *icon; const char *label; cui_tone tone; } cui_swipe_action;
 CUI_API void cui_swipe_item_begin(cui_ctx *ui, const char *id, const cui_swipe_action *left, int left_count,
@@ -1662,6 +1862,7 @@ typedef struct cui_grid_column {
     bool fixed;                /* not resizable */
     int priority;              /* 0 always shown; when the grid is too narrow, columns with a
                                 * priority hide, the highest number first, until the rest fit */
+    bool descending_first;     /* the first click sorts high to low, as counts, sizes and dates are read */
 } cui_grid_column;
 typedef struct cui_grid_opts {
     int _;
@@ -1724,13 +1925,36 @@ CUI_API bool cui_filter_bar(cui_ctx *ui, const char *id, const cui_filter_field 
  * child, Left closes it or moves to its parent, Home and End, Enter
  * activates, * opens every sibling, typing jumps to a name (with .label).
  * Selection is the data grid's: click, Shift for a range, Ctrl to toggle,
- * Ctrl+A, Esc. Columns hide by cui_grid_column.priority when narrow. */
+ * Ctrl+A, Esc. Columns hide by cui_grid_column.priority when narrow.
+ *
+ * With .draggable, rows drag to move nodes: the drag carries the selection
+ * (or the row you grab when it is not selected), a line or an outlined row
+ * shows where it would land, the list scrolls near its edges, a closed
+ * folder opens when you hold the drag over it, and Esc cancels. The table
+ * only reports the drop; move the nodes with cui_tree_move:
+ *
+ *     if (ev.drop_count > 0)
+ *         root = cui_tree_move(nodes, count, root, ev.dropped, ev.drop_count, ev.drop_target, ev.drop_where);
+ *
+ * A context menu for the node under the pointer: build it after
+ * cui_tree_table_end with the table's id, every frame. A right click on a
+ * row (or Shift+F10 on the cursor row) opens it at the pointer; a row
+ * outside the selection becomes the selection first, so the menu acts on
+ * the selection or, for a single node, on `node`. It closes when its node
+ * is hidden or removed. A table whose caller never builds the menu ignores
+ * the right button.
+ *
+ *     int node;
+ *     cui_tree_table_menu(ui, "files", &node) {
+ *         if (cui_menu_item(ui, "Rename")) rename_node(node);
+ *     } */
 enum {
     CUI_TREE_HAS_CHILDREN = 1 << 0,   /* shows a chevron before its children are loaded */
     CUI_TREE_OPEN         = 1 << 1,   /* expanded (the table toggles it) */
     CUI_TREE_SELECTED     = 1 << 2,   /* the table sets and clears it */
     CUI_TREE_LOADING      = 1 << 3    /* children pending: an open node shows a spinner row; clear it when loaded */
 };
+enum { CUI_TREE_DROP_BEFORE, CUI_TREE_DROP_INSIDE, CUI_TREE_DROP_AFTER };   /* where dropped nodes go, next to a target node */
 typedef struct cui_tree_node {
     int parent;                /* -1 for a top level node */
     int first_child;           /* -1 when it has none, or none loaded yet */
@@ -1746,7 +1970,9 @@ typedef struct cui_tree_table_opts {
     int *cursor;               /* the keyboard node, optional (in and out) */
     bool guides;               /* quiet vertical lines for each indentation level */
     const char *(*label)(void *user, int node);   /* names for type-ahead, optional */
-    void *user;                /* passed to `label` as its first argument */
+    void *user;                /* passed to `label` and `can_drop` as their first argument */
+    bool draggable;            /* rows drag to move nodes; the drop arrives in cui_tree_table_events */
+    bool (*can_drop)(void *user, int target, int where);   /* optional: false refuses a drop of the dragged (selected) nodes there */
 } cui_tree_table_opts;
 typedef struct cui_tree_table_events {
     int activated;             /* node chosen with Enter or a double click, else -1 */
@@ -1755,6 +1981,9 @@ typedef struct cui_tree_table_events {
     int load_count;            /* number of nodes in `load`; at most 64 a frame */
     bool selection_changed;    /* a node's `CUI_TREE_SELECTED` flag changed this frame */
     bool sort_changed;         /* re-sort every sibling list by *sort */
+    const int *dropped;        /* nodes dropped this frame (.draggable), in tree order, none inside another; valid this frame */
+    int drop_count;            /* number of nodes in `dropped`, 0 without a drop */
+    int drop_target, drop_where;   /* they go CUI_TREE_DROP_BEFORE, _INSIDE (as the last children) or _AFTER this node, else -1 */
 } cui_tree_table_events;
 CUI_API void cui_tree_table_begin_ex(cui_ctx *ui, const char *id, const cui_grid_column *columns, int column_count,
                                      cui_tree_node *nodes, int node_count, const cui_tree_table_opts *opts);
@@ -1766,9 +1995,20 @@ CUI_API int cui_tree_table_row(cui_ctx *ui);
 CUI_API void cui_tree_table_name(cui_ctx *ui, const char *label, const char *icon);
 CUI_API int cui_tree_table_depth(cui_ctx *ui);   /* depth of the current row, 0 at the top */
 CUI_API cui_tree_table_events cui_tree_table_end(cui_ctx *ui);
+/* The context menu of table `id` (after cui_tree_table_end): true while it
+ * is open, with the node it was opened for in *node; fill it with
+ * cui_menu_item and friends, then call cui_tree_table_menu_end. */
+CUI_API bool cui_tree_table_menu_begin(cui_ctx *ui, const char *id, int *node);
+CUI_API void cui_tree_table_menu_end(cui_ctx *ui);
 /* Sorts every sibling list (stable) by cmp, relinking the nodes. Returns
  * the new first top level node. */
 CUI_API int cui_tree_sort(cui_tree_node *nodes, int node_count, int root, int (*cmp)(void *user, int a, int b), void *user);
+/* Moves nodes, each with its subtree, before, into (after the last child) or
+ * after target, keeping their order, and relinks the nodes. Returns the new
+ * first top level node. A target that is one of the nodes or inside one,
+ * or a node listed twice, moves nothing. Flags stay as they are: open the target yourself if you
+ * want the moved nodes in view. */
+CUI_API int cui_tree_move(cui_tree_node *nodes, int node_count, int root, const int *move, int move_count, int target, int where);
 
 /* Path bar: a breadcrumb for file and scene paths. Segments are clickable,
  * the last one is the current place. Middle segments that do not fit
@@ -1968,8 +2208,18 @@ typedef struct cui_json_opts {
     int _;
     int expand_depth;          /* levels of the tree that start open, default 2 */
     float max_height;          /* points; taller content scrolls. 0 shows everything */
+    int max_nodes;             /* the most values a document may hold before it shows as too large, default 4096 */
+    bool plain;                /* no background, border or rounded corners: the tree sits on what you draw behind it */
 } cui_json_opts;
 CUI_API bool cui_json_view_ex(cui_ctx *ui, const char *id, const char *json, const cui_json_opts *opts);
+/* The node a click selected in the JSON viewer, NULL until one is. Its path is dotted keys with
+ * [i] for array items, ["..."] for a key that isn't a plain name, and "" for the root:
+ * "items[2].name". Its value is a string's text without the quotes and with its escapes
+ * decoded, a number, true, false or null as written, or the JSON text of an object or array.
+ * Call them in the same id scope as cui_json_view. Before that call in a frame they answer the
+ * selection as of the last frame. The strings are the viewer's own and change with its next call. */
+CUI_API const char *cui_json_view_selected_path(cui_ctx *ui, const char *id);
+CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
 
 /* ---- Markdown view ---- */
 
@@ -2420,7 +2670,7 @@ CUI_API void cui_presence(cui_ctx *ui, const char *id, const cui_presence_user *
 typedef struct cui_carousel_opts {
     int _;
     float height;
-    float auto_advance;        /* seconds on a slide before it moves to the next, paused while hovered; 0 turns it off */
+    float auto_advance;        /* seconds on a slide before it moves to the next, paused while the pointer is over the slides; 0 turns it off */
     float gap;
     bool no_arrows;            /* hides the previous and next arrows that show on hover */
     bool no_dots;              /* hides the row of page dots under the slides */
@@ -2598,8 +2848,8 @@ typedef struct cui_rings_opts {
     int _;
     float size;
     float thickness;           /* width of each ring in points; 0 uses a tenth of `size`, at least 8 */
-    const char *center;        /* large text in the middle of the rings, e.g. a total */
-    const char *caption;       /* small muted text under `center`; shown only with `center` */
+    const char *center;        /* large text in the middle of the rings, e.g. a total; smaller where many or thick rings leave little room */
+    const char *caption;       /* small muted text under `center`; shown only with `center`, and if there is room to read it */
     bool legend;               /* names and shares beside the rings */
 } cui_rings_opts;
 CUI_API int cui_activity_rings_ex(cui_ctx *ui, const char *id, const cui_viz_item *rings, int count, const cui_rings_opts *opts);
@@ -2669,7 +2919,7 @@ typedef struct cui_radial_gauge_opts {
 CUI_API void cui_radial_gauge_ex(cui_ctx *ui, const char *id, float value, float min, float max, const cui_radial_gauge_opts *opts);
 
 /* Candlestick chart: open, high, low and close per period with volume under
- * it, for prices. The wheel zooms around the pointer, dragging (or Shift+wheel)
+ * it, for prices. The wheel or a pinch zooms around the pointer, dragging (or Shift+wheel)
  * pans, a crosshair shows each candle's values, and the price axis fits the
  * candles in view. Zoomed out past a few points per candle, candles merge
  * per pixel column, so a long history stays fast. When the view shows the
@@ -2951,6 +3201,7 @@ typedef struct cui_model_picker_opts {
     bool ghost;                /* no border or fill on the button until hovered, for use inside another control */
     cui_placement placement;
 } cui_model_picker_opts;
+/* Enter selects the highlighted model only while the menu is open and enabled. */
 CUI_API bool cui_model_picker_ex(cui_ctx *ui, const char *id, const cui_model *models, int count, int *selected, const cui_model_picker_opts *opts);
 
 /* Chat composer: a growing text area with attachments, a model picker and a
@@ -3165,6 +3416,7 @@ typedef struct cui_week_opts {
     float hour_height;         /* points per hour, default 52 */
     cui_size height;
     bool read_only;
+    bool plain;                /* no surface, border or rounded corners: the grid sits on what you draw behind it */
 } cui_week_opts;
 /* Returns the activated event index or -1. Read-only events still activate.
  * Pointer activation requires staying within the drag threshold through release.
@@ -3183,9 +3435,15 @@ CUI_API int cui_week_calendar_ex(cui_ctx *ui, const char *id, cui_date week_star
  *     if (r.event >= 0) open_event(r.event);
  *     if (r.day_activated) new_event_on(day);
  *
+ * With .movable an event can be dragged to another day. It follows the pointer
+ * while it is held, and Esc gives the drag up; when it is dropped, r.moved and
+ * r.moved_days say what to change, as the events stay yours:
+ *
+ *     if (r.moved >= 0) shift_event(r.moved, r.moved_days);
+ *
  * With the grid focused the arrows move the selected day (into the next or
  * previous month), Page Up and Page Down change month, Home goes to today
- * and Enter activates the day. */
+ * and Enter activates the selected day even when the pointer rests on another day. */
 typedef struct cui_month_event {
     const char *title;         /* shown on the event's bar, or after the time of a timed event */
     cui_date start, end;       /* inclusive; an unset or earlier end means one day */
@@ -3202,12 +3460,15 @@ typedef struct cui_month_opts {
     const char *const *day_names;     /* 7 short names, Monday first */
     bool hour12;               /* 9:30a rather than 9:30 */
     cui_date today;            /* overrides the system date when set (another time zone, tests) */
+    bool movable;              /* events can be dragged to another day, except on a phone's narrow grid */
 } cui_month_opts;
 typedef struct cui_month_result {
     int event;                 /* clicked event, or -1 */
     bool day_clicked;          /* a day was clicked or moved to with the keys (see selected) */
     bool day_activated;        /* double-clicked or Enter: add an event there */
     bool month_changed;        /* the arrows, Today or the keys changed *month */
+    int moved;                 /* the event dropped on another day this frame, or -1 (see movable) */
+    int moved_days;            /* how many days to add to its start, and to its end if it has one; negative is earlier */
 } cui_month_result;
 CUI_API cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id, cui_date *month, const cui_month_event *events, int count, const cui_month_opts *opts);
 
@@ -3240,6 +3501,7 @@ typedef struct cui_gantt_opts {
     cui_size height;
     int today;                 /* day to mark as today, counted from `origin`, with an accent line and a "Today" chip; 0 marks none */
     bool read_only;
+    bool plain;                /* no surface, border or rounded corners: the chart sits on what you draw behind it */
 } cui_gantt_opts;
 /* Returns the activated task index or -1. Read-only tasks still activate.
  * A drag ends when the task list shrinks, the chart is disabled or
@@ -3251,7 +3513,8 @@ CUI_API int cui_gantt_ex(cui_ctx *ui, const char *id, cui_gantt_task *tasks, int
 /* ------------------------------------------------------------------------ */
 
 /* Hover card: rich content that appears when the pointer rests on the
- * previous component, and stays while the pointer is over either. */
+ * previous component, and stays while the pointer is over either.
+ * Holding the left mouse button defers opening until release. */
 typedef struct cui_hover_card_opts {
     int _;
     cui_placement placement;
@@ -3379,7 +3642,9 @@ CUI_API void cui_veil_end(cui_ctx *ui);
 /* ------------------------------------------------------------------------ */
 
 /* Multi-select: a field with chips for the chosen items and a list with
- * checkboxes (and search). selected[i] is true for chosen items. */
+ * checkboxes (and search). selected[i] is true for chosen items.
+ * With search focus, plain Space edits the query. Modified Space remains available to shortcuts.
+ * Enter toggles the highlighted match. Filtering picks the first match if the highlight is invalid. */
 typedef struct cui_multi_select_opts {
     int _;
     const char *label;
@@ -3389,6 +3654,7 @@ typedef struct cui_multi_select_opts {
     int max_chips;             /* chips before "+N", default 3 */
     cui_size width;
 } cui_multi_select_opts;
+/* A disabled or closing list ignores Enter and Space. */
 CUI_API bool cui_multi_select_ex(cui_ctx *ui, const char *id, const char *const *items, int count, bool *selected, const cui_multi_select_opts *opts);
 
 /* Date ranges. A zero start means nothing is chosen. */
@@ -3631,7 +3897,7 @@ CUI_API const char *cui_key_name(cui_key key);
  *     }
  *
  * Node, pin and link ids are your own integers (pin ids unique in the
- * editor). Scroll to zoom around the pointer; pan with the middle button or
+ * editor). Scroll or pinch to zoom around the pointer; pan with the middle button or
  * Space and drag. Drag a card to move it (with the rest of the selection),
  * click to select, Shift or Ctrl to add, drag on the empty canvas for a
  * marquee. Drag from a pin to make a link; drag a link's input end off its
@@ -3647,6 +3913,7 @@ typedef struct cui_node_editor_opts {
     float min_zoom, max_zoom;  /* default 0.25 .. 2 */
     bool no_grid;
     bool minimap;              /* an overview of the graph in the bottom right corner; click it to move there */
+    bool plain;                /* no background or border: the canvas sits on what you draw behind it */
 } cui_node_editor_opts;
 CUI_API bool cui_node_editor_begin_ex(cui_ctx *ui, const char *id, cui_node_view *view, const cui_node_editor_opts *opts);
 CUI_API void cui_node_editor_end(cui_ctx *ui);
@@ -3681,6 +3948,147 @@ CUI_API bool cui_node_deleted(cui_ctx *ui, int *node_id);
 #define cui_node_input(ui, pin, label, ...)  cui_node_input_ex((ui), (pin), (label), CUI__OPTS(cui_pin_opts, __VA_ARGS__))
 #define cui_node_output(ui, pin, label, ...) cui_node_output_ex((ui), (pin), (label), CUI__OPTS(cui_pin_opts, __VA_ARGS__))
 #define cui_node_content(ui)                 CUI__SCOPE(cui_node_content_begin(ui), cui_node_content_end(ui))
+#endif
+
+/* ---- Board ---- */
+
+/* Board: boxes placed freely on a canvas that pans and zooms, joined by
+ * lines, for mind maps, concept maps and whiteboards. You own the items (an
+ * id and a rectangle in canvas points each) and the links; the board moves
+ * and resizes the rectangles you pass and reports what the user did.
+ * Read what it reports right after cui_board_begin, so an item you remove is
+ * not built in that frame:
+ *
+ *     static cui_node_view view;
+ *     if (cui_board_begin(ui, "map", &view, .height = CUI_PX(480))) {
+ *         int id;
+ *         while (cui_board_item_deleted(ui, &id)) remove_item(id);
+ *         while (cui_board_link_removed(ui, &id)) remove_link(id);
+ *         for (each item it)
+ *             cui_board_item(ui, it->id, &it->rect, .tone = it->tone) {
+ *                 cui_inline_edit(ui, "##title", it->title, sizeof it->title);
+ *             }
+ *         for (each link l) cui_board_link(ui, l->id, l->from, l->to);
+ *         cui_board_end(ui);
+ *     }
+ *
+ * Any component goes inside an item, except another board (boards do not
+ * nest: cui_board_begin returns false inside one): it is laid out at 100%
+ * and scaled with the view, and stays interactive at any zoom. Strings and
+ * other data it shows must live until the end of the frame, as for every
+ * component.
+ * Mouse: the wheel or a pinch zooms around the pointer; dragging the empty canvas pans
+ * it (Shift or Ctrl, Command on macOS, and drag draws a marquee; with .drag_selects the other
+ * way round), as do the middle button and Space and drag. Drag an item to
+ * move it with the rest of the selection, its edges and corners to resize
+ * it. Click an item or a line to select it, Shift or Ctrl (Command) to add. A
+ * hovered item shows a handle on each side: drag one onto another item to
+ * join them (cui_board_link_created), or onto the empty canvas to ask for
+ * a new item there (cui_board_link_dropped). Double-click an item or the
+ * empty canvas for cui_board_activated.
+ * Keyboard: Tab moves between items, arrows move the selection (Shift for
+ * a point), Alt and an arrow go along a line to the item joined that way,
+ * Delete removes the selection, Ctrl+A (Command+A) selects all, Esc clears, F fits,
+ * + - and 0 zoom, Shift+F10 opens the context menu. The view is the node editor's: cui_canvas_controls and
+ * cui_live_cursors work with it. */
+typedef enum cui_board_path {
+    CUI_BOARD_CURVE = 0,       /* leaves and enters the sides facing each other, in a soft curve */
+    CUI_BOARD_STRAIGHT,        /* from centre to centre, cut at the edges */
+    CUI_BOARD_ELBOW            /* between the sides facing each other in right angles, with rounded corners */
+} cui_board_path;
+typedef enum cui_board_dash { CUI_BOARD_SOLID = 0, CUI_BOARD_DASHED, CUI_BOARD_DOTTED } cui_board_dash;
+typedef enum cui_board_cap {
+    CUI_BOARD_CAP_NONE = 0,
+    CUI_BOARD_CAP_ARROW,       /* a filled arrowhead touching the item */
+    CUI_BOARD_CAP_DOT          /* a dot on the item's edge */
+} cui_board_cap;
+typedef struct cui_board_opts {
+    int _;
+    cui_size width, height;    /* default: fill the width, 480 tall */
+    float min_zoom, max_zoom;  /* default 0.1 .. 4 */
+    float snap;                /* moved and resized items land on this grid step, in canvas points, when dropped; 0 off */
+    bool no_grid;
+    bool minimap;              /* an overview in the bottom right corner; click or drag it to move there */
+    bool drag_selects;         /* dragging the empty canvas draws a marquee and Shift and drag pans */
+    bool read_only;            /* pan, zoom and select only: nothing moves, resizes, is deleted or joined */
+    bool no_connect;           /* no handles on the items: lines are not made from the board */
+} cui_board_opts;
+CUI_API bool cui_board_begin_ex(cui_ctx *ui, const char *id, cui_node_view *view, const cui_board_opts *opts);
+CUI_API void cui_board_end(cui_ctx *ui);
+/* An item at *rect in canvas points, moved and resized in place. A width of
+ * 0 is 160; a height of 0 follows the content. Returns true when the item is
+ * in view: build its content then and call cui_board_item_end (the macro
+ * does both); otherwise it is only drawn as a box in the minimap and its
+ * lines still meet it. */
+typedef struct cui_board_item_opts {
+    int _;
+    cui_color fill;            /* background; unset: `tone`. Content keeps the theme's text colors, so pick a light fill in a light theme */
+    cui_tone tone;             /* background as a light tint of a tone of the theme when `fill` is unset; NEUTRAL: the surface */
+    cui_color border;          /* unset: from the fill's tone */
+    float border_width;        /* default 1; negative for none */
+    float radius;              /* corner radius, default the theme's control radius; negative: a pill */
+    float pad;                 /* space around the content, default 12 */
+    float min_width, min_height;   /* resizing stops here, default 64 x 32 */
+    bool fixed_size;           /* the edges do not resize it */
+    bool locked;               /* cannot be moved, resized or deleted; it can still be selected */
+} cui_board_item_opts;
+CUI_API bool cui_board_item_begin_ex(cui_ctx *ui, int item_id, cui_rect *rect, const cui_board_item_opts *opts);
+CUI_API void cui_board_item_end(cui_ctx *ui);
+/* Inside a board: the item is selected. */
+CUI_API bool cui_board_selected(cui_ctx *ui, int item_id);
+/* A line between two items, drawn under them. Returns true while it is selected. */
+typedef struct cui_board_link_opts {
+    int _;
+    cui_board_path path;
+    cui_board_dash dash;
+    cui_board_cap start_cap;   /* at the `from` item; default none */
+    cui_board_cap end_cap;     /* at the `to` item; default none */
+    const char *label;         /* text in a pill halfway along the line; `NULL` for none */
+    char *label_edit;          /* an editable label instead: a click edits it in place, Enter or a click elsewhere keeps it,
+                                * Esc puts it back; empty, it shows only while the line is selected */
+    size_t label_cap;          /* size of `label_edit` in bytes */
+    float width;               /* points at 100%, default 1.5 */
+    cui_color color;           /* unset: `tone` */
+    cui_tone tone;             /* NEUTRAL: the strong border color */
+} cui_board_link_opts;
+CUI_API bool cui_board_link_ex(cui_ctx *ui, int link_id, int from_item, int to_item, const cui_board_link_opts *opts);
+/* What the user deleted, one id per call; call them right after
+ * cui_board_begin. Delete is weighed against the frame it was pressed in (its
+ * items, their locks and its lines) and reported in the next one. Deleting an
+ * item also removes its lines. */
+CUI_API bool cui_board_item_deleted(cui_ctx *ui, int *item_id);
+CUI_API bool cui_board_link_removed(cui_ctx *ui, int *link_id);
+/* A line whose `label_edit` was changed and kept, one per call, reported in the frame after; call
+ * it right after cui_board_begin, like the events below. */
+CUI_API bool cui_board_label_changed(cui_ctx *ui, int *link_id);
+/* A line pulled from an item's handle and dropped on another item: add it if you want it.
+ * The board does not report a second line between the same two items. */
+CUI_API bool cui_board_link_created(cui_ctx *ui, int *from_item, int *to_item);
+/* A line pulled from an item's handle and dropped on the empty canvas at (*x, *y), canvas
+ * points: the place for a new item joined to it. */
+CUI_API bool cui_board_link_dropped(cui_ctx *ui, int *from_item, float *x, float *y);
+/* An item double-clicked or given Enter, with (*x, *y) the canvas point clicked (its centre for
+ * Enter), reported in the frame after; *item_id -1 for a double click on the empty canvas: the
+ * place for a new item. */
+CUI_API bool cui_board_activated(cui_ctx *ui, int *item_id, float *x, float *y);
+/* What a board's context menu was opened on: an item or a line (-1 when not one), and the
+ * canvas point. A right click opens it (selecting what it was on), as does Shift+F10 for the
+ * selected item or line. */
+typedef struct cui_board_target {
+    int item;                  /* the item, or -1 */
+    int link;                  /* the line, or -1; both -1 on the empty canvas */
+    float x, y;                /* canvas points */
+} cui_board_target;
+/* The context menu of board `id` (after cui_board_end): true while it is open, with what it
+ * is for in *target; fill it with cui_menu_item and friends, then call cui_board_menu_end.
+ * A board whose caller builds no menu opens none. */
+CUI_API bool cui_board_menu_begin(cui_ctx *ui, const char *id, cui_board_target *target);
+CUI_API void cui_board_menu_end(cui_ctx *ui);
+#ifndef __cplusplus
+#define cui_board_begin(ui, id, view, ...) cui_board_begin_ex((ui), (id), (view), CUI__OPTS(cui_board_opts, __VA_ARGS__))
+#define cui_board_item(ui, id, rect, ...)  CUI__SCOPE_IF(cui_board_item_begin_ex((ui), (id), (rect), CUI__OPTS(cui_board_item_opts, __VA_ARGS__)), cui_board_item_end(ui))
+#define cui_board_link(ui, id, a, b, ...)  cui_board_link_ex((ui), (id), (a), (b), CUI__OPTS(cui_board_link_opts, __VA_ARGS__))
+#define cui_board_menu(ui, id, target)     CUI__SCOPE_IF(cui_board_menu_begin((ui), (id), (target)), cui_board_menu_end(ui))
 #endif
 
 /* ------------------------------------------------------------------------ */
@@ -3785,6 +4193,37 @@ CUI_API bool cui_status_bar_item_ex(cui_ctx *ui, const char *label, const cui_st
 /* A small progress bar with an optional label. value is 0..1. */
 typedef struct cui_status_progress_opts { int _; const char *label; bool indeterminate; float width; } cui_status_progress_opts;
 CUI_API void cui_status_bar_progress_ex(cui_ctx *ui, float value, const cui_status_progress_opts *opts);
+
+/* Title bar: the top row of a window that draws its own title bar (cui_app_desc.custom_title_bar),
+ * with an optional icon and title, then the app's controls, and the window buttons (minimize,
+ * maximize or restore, close) at the end. Its empty space and its title move the window, and a
+ * double click there maximizes or restores it, as on the system's title bar. The bar is 40 points
+ * high: give the controls in it CUI_SIZE_SM. Like the other bars it has no fill of its own and a
+ * hairline under it. The title and the window buttons dim while the window is in the background.
+ * On macOS the system's own window buttons stay, at the left end of the bar, which leaves room for
+ * them, and a double click does what the user chose in the system's settings.
+ * Where the system draws the title bar (X11, Wayland, SDL2, GLFW, an app without custom_title_bar)
+ * it is the same bar without window buttons, so one layout serves both.
+ *
+ * A sidebar can reach up into the title bar: put a segment with .no_window_buttons at the top of
+ * the sidebar and the main one at the top of the content beside it. Each segment moves the
+ * window; up to four make up the title bar of one frame.
+ *
+ *     cui_title_bar(ui, "title", .icon = CUI_ICON_NOTEBOOK_PEN, .title = "Notes") {
+ *         cui_search(ui, "find", query, sizeof query, .size = CUI_SIZE_SM, .width = CUI_PX(240));
+ *         cui_spacer(ui);
+ *         if (cui_icon_button(ui, CUI_ICON_SETTINGS, .size = CUI_SIZE_SM, .tooltip = "Settings")) ...
+ *     }
+ */
+typedef struct cui_title_bar_opts {
+    int _;
+    const char *icon;          /* before the title, in the accent color */
+    const char *title;         /* the app's or the document's name */
+    bool no_border;            /* no hairline under the bar */
+    bool no_window_buttons;    /* a segment over a sidebar: the window buttons are in another one */
+} cui_title_bar_opts;
+CUI_API void cui_title_bar_begin(cui_ctx *ui, const char *id, const cui_title_bar_opts *opts);
+CUI_API void cui_title_bar_end(cui_ctx *ui);
 
 /* Document tabs: editor style tabs. Clicking selects (*selected is
  * updated), the x or a middle click asks to close, dragging reorders, and
@@ -4186,8 +4625,9 @@ CUI_API void cui_hex_view_goto(cui_ctx *ui, const char *id, size_t offset);
  * The spans need to be valid only during the call. color_key picks the color
  * (0: hashed from the name), so the same function keeps its color.
  *
- * Mouse: the wheel zooms around the pointer, Shift+wheel or a sideways scroll
- * pans, drag pans (sideways and, for deep stacks, up and down). Click selects
+ * Mouse: wheel scrolls overflowing rows; on the ruler or when all rows fit it
+ * zooms at the pointer. Ctrl/Cmd+vertical wheel or a pinch zooms; Shift+wheel or a sideways
+ * scroll pans time. Drag pans sideways and up/down. Click selects
  * a span (empty space clears), double-click zooms to fit it (on empty space:
  * fits everything). Hover shows a tooltip: name, duration and its share of
  * the parent (or of the view, at depth 0).
@@ -4213,12 +4653,18 @@ typedef struct cui_flame_opts {
     float height;              /* default: fits the rows (up to 360) */
     float row_height;          /* default 20 */
     double min_range;          /* deepest zoom in seconds, default 1e-8 */
+    const cui_color *colors;   /* span colors, theme tokens or RGBA, read during the call; `NULL`: the six series colors */
+    int color_count;           /* number of `colors`; 0 or less: the six series colors */
+    double clock_epoch;        /* nonzero: span time 0 is this Unix time and the ruler reads the local clock, as the trace viewer's */
+    bool utc;                  /* with `clock_epoch`: the ruler reads UTC instead of local time */
 } cui_flame_opts;
 typedef struct cui_flame_result {
     bool selection_changed;    /* *selected changed (click or keys) */
     bool view_changed;         /* *view changed (zoom, pan, fit, animation) */
     int hovered;               /* span under the pointer, or -1 */
     int zoomed;                /* span zoomed to this frame (double-click, Enter), or -1 */
+    bool has_hover_time;       /* the pointer is over the graph, ruler included, and not panning: */
+    double hover_time;         /* the time under it, in span time like `view.start`; 0 otherwise */
 } cui_flame_result;
 /* selected: index into spans, -1 for none (may be NULL). */
 CUI_API cui_flame_result cui_flame_graph_ex(cui_ctx *ui, const char *id, const cui_flame_span *spans, int count,
@@ -4525,8 +4971,9 @@ CUI_API int cui_seed_field_ex(cui_ctx *ui, const char *label, uint32_t *seed, bo
  * selected keys to move them, by whole frames (hold Shift to move freely);
  * double-click a row to add a key there (on the curve, so the motion is
  * kept); drag a clip to move it, its ends to trim it; click a track name to
- * select its keys. The wheel zooms time around the pointer, Shift+wheel or a
- * sideways scroll pans, the wheel over the track list scrolls the rows, and
+ * select its keys. Wheel scrolls the track list or overflowing rows. On the
+ * time ruler or when all rows fit in the plot, it zooms at the pointer.
+ * Ctrl/Cmd+vertical wheel or a pinch zooms anywhere, Shift+wheel or sideways scroll pans time, and
  * a middle-button drag pans both ways. Hovering a key shows its time and
  * value.
  * Keys when focused: Left/Right step the playhead a frame (Shift: 10),
@@ -4819,7 +5266,7 @@ CUI_API cui_commit_graph_result cui_commit_graph_ex(cui_ctx *ui, const char *id,
 
 /* Nodes and directed edges laid out in layers (each edge points to a later
  * layer, cycles are broken), for build targets, packages, services or call
- * graphs. The layout is computed when the graph changes. Wheel zooms, drag
+ * graphs. The layout is computed when the graph changes. Wheel or pinch zooms, drag
  * pans, click selects; hovering a node lights up what it depends on and what
  * depends on it. F fits the graph. */
 typedef struct cui_graph_node {
@@ -4827,9 +5274,18 @@ typedef struct cui_graph_node {
     const char *detail;        /* smaller second line under the label, e.g. the node's kind; `NULL` for none */
     cui_tone tone;
 } cui_graph_node;
+typedef enum cui_graph_edge_style {
+    CUI_GRAPH_EDGE_SOLID = 0,
+    CUI_GRAPH_EDGE_DASHED,
+    CUI_GRAPH_EDGE_DOTTED
+} cui_graph_edge_style;
 typedef struct cui_graph_edge {
-    int from;                  /* index of the node the arrow starts at */
-    int to;                    /* index of the node the arrow points to */
+    int from;                   /* index of the node the arrow starts at */
+    int to;                     /* index of the node the arrow points to */
+    float weight;               /* stroke width multiplier; 0: 1.0, positive clamped to 0.5..4.0 */
+    const char *label;          /* optional short label drawn in a pill at the edge's midpoint; `NULL` for none */
+    cui_graph_edge_style style; /* CUI_GRAPH_EDGE_SOLID (0), CUI_GRAPH_EDGE_DASHED, or CUI_GRAPH_EDGE_DOTTED */
+    cui_tone tone;              /* optional edge color; CUI_TONE_NEUTRAL (0): theme border / emphasis color */
 } cui_graph_edge;
 typedef struct cui_graph_opts {
     int _;
@@ -4837,6 +5293,7 @@ typedef struct cui_graph_opts {
     float height;
     bool top_down;             /* layers stack from top to bottom instead of running side by side */
     int *selected;             /* the selected node or -1, kept by you; `NULL` keeps it in the component */
+    bool plain;                /* no background or border: the graph sits on what you draw behind it */
 } cui_graph_opts;
 typedef struct cui_graph_result {
     int clicked;               /* node clicked this frame, or -1 */
@@ -4880,8 +5337,10 @@ CUI_API cui_waterfall_result cui_waterfall_ex(cui_ctx *ui, const char *id, const
 
 /* A tracing timeline: one lane per thread, process or service, each with its
  * nested spans, on one time ruler, with markers (frames, GC pauses, deploys)
- * drawn across every lane. Wheel zooms around the pointer, Shift+wheel or a
- * drag pans, click selects a span, Shift+drag measures a time range. A lane's
+ * drawn across every lane. Wheel scrolls the gutter or overflowing rows; the
+ * ruler, marker strip and a plot whose rows fit zoom at the pointer. Ctrl/Cmd
+ * plus vertical wheel or a pinch zooms anywhere. Shift+wheel or sideways scroll pans time. Drag
+ * pans, click selects a span, Shift+drag measures a time range. A lane's
  * name folds it. Keys: Left and Right step through the selected span's lane,
  * + and - zoom, F fits, Esc clears. Spans must be sorted by track, depth and
  * start (cui_trace_sort), with no overlap within a depth of a track. Like the
@@ -4927,12 +5386,21 @@ typedef struct cui_trace_opts {
     int marker_count;                /* number of `markers` */
     const cui_trace_link *links;     /* dependencies drawn as curves between spans */
     int link_count;                  /* number of `links` */
+    const cui_color *colors;         /* span colors, as in cui_flame_opts; `NULL`: the six series colors */
+    int color_count;                 /* number of `colors`; 0 or less: the six series colors */
+    double clock_epoch;              /* nonzero: span time 0 is this Unix time (seconds) and the ruler reads the local clock -
+                                        "14:00", "Sat, Nov 15" - on whole clock steps, where it counts durations otherwise */
+    bool utc;                        /* with `clock_epoch`: the ruler reads UTC instead of local time */
+    float gutter_width;              /* lane-name column width in points; 0: 150 (96 below 560 wide), clamped to leave room for the plot */
 } cui_trace_opts;
 typedef struct cui_trace_result {
     bool selection_changed;    /* `*selected` changed this frame (click or keys) */
     bool view_changed;         /* time range, scroll position, or measurement in `*view` changed */
     int hovered;               /* span under the pointer, or -1 */
     int hovered_link;          /* link under the pointer (when no span is), or -1 */
+    int hovered_track;         /* lane under the pointer (gutter or plot), or -1 */
+    bool has_hover_time;       /* the pointer is over the rows, markers or ruler (not the lane names) and not panning: */
+    double hover_time;         /* the time under it, in span time like `view.start`; 0 otherwise */
 } cui_trace_result;
 CUI_API cui_trace_result cui_trace_view_ex(cui_ctx *ui, const char *id, cui_trace_track *tracks, int track_count,
                                            const cui_trace_span *spans, int span_count, cui_trace_view *view, int *selected, const cui_trace_opts *opts);
@@ -4950,11 +5418,14 @@ CUI_API cui_rect cui_trace_span_rect(cui_ctx *ui, cui_id trace, const cui_trace_
 /* ---- Regular expressions and the regex tester ---- */
 
 /* A backtracking engine for the common syntax: literals and escapes, . [] [^]
- * with ranges, \d \w \s \D \W \S, \b \B, ^ $, groups ( ), (?: ) and
- * (?<name> ), | and the quantifiers * + ? {n} {n,} {n,m}, each with a lazy ?.
- * Lookaround and backreferences are not supported. cui_regex_search finds the
- * first match at or after `from` and returns 1, 0 for none, -1 for an invalid
- * pattern and -2 when matching would take too long (*error says why). */
+ * with ranges ([\b] is a backspace), \d \w \s \D \W \S, \b \B, ^ $, groups
+ * ( ), (?: ), (?<name> ) and (?P<name> ) nested up to 63 deep, | and the
+ * quantifiers * + ? {n} {n,} {n,m}, each with a lazy ?, on up to 128 groups
+ * in a pattern (a repeated character or class does not count). Lookaround and
+ * backreferences are not supported. cui_regex_search finds the first match at
+ * or after `from` and returns 1, 0 for none, -1 for an invalid pattern and -2
+ * when matching would take too long, with a budget that grows with the text
+ * searched (*error says why). */
 #define CUI_REGEX_GROUPS 10
 enum { CUI_REGEX_ICASE = 1, CUI_REGEX_MULTILINE = 2, CUI_REGEX_DOTALL = 4 };
 typedef struct cui_regex_match {
@@ -5113,7 +5584,13 @@ typedef struct cui_coverage_file {
     int functions;                   /* functions in the file */
     int functions_hit;               /* functions the tests called */
 } cui_coverage_file;
-typedef struct cui_coverage_opts { int _; cui_size width; float height; float low, high; /* percent; default 50 and 80 */ } cui_coverage_opts;
+typedef struct cui_coverage_opts {
+    int _;
+    cui_size width;
+    float height;
+    float low, high;           /* percent; default 50 and 80 */
+    bool plain;                /* no surface, border or rounded corners: the tree sits on what you draw behind it */
+} cui_coverage_opts;
 typedef struct cui_coverage_result {
     int activated;             /* file opened this frame (Enter or a double-click), or -1 */
     float lines;               /* percent of all lines covered */
@@ -5395,7 +5872,7 @@ typedef struct cui_format_bar_opts {
     const cui_tone *colors;        /* the color grid; `NULL`: eight tones, the text color first */
     int color_count;
     const char *footer;            /* a muted line under the styles, default "Text options"; "" leaves it out */
-    const char *footer_keys;       /* keycaps beside it, default "Ctrl Alt 0" ("" for none); a hint, the shortcut is yours */
+    const char *footer_keys;       /* keycaps beside it, default "Ctrl Alt 0", on macOS "Opt Cmd 0" ("" for none); a hint, the shortcut is yours */
     const char *delete_question;   /* default "Delete this text?" */
     bool no_delete;                /* leaves out the delete button */
     bool no_more;                  /* leaves out the "..." button */
@@ -5566,10 +6043,15 @@ CUI_API void cui_pop_clip(cui_ctx *ui);
  * runs after layout (during cui_end_frame), with the final rectangle; inside
  * a disabled scope (cui_push_disabled) it sees cui_is_disabled return true.
  * `user` is shallow-copied into frame memory (`user_size` bytes); any pointer
- * fields inside `user` must stay valid until cui_end_frame — use
+ * fields inside `user` must stay valid until cui_end_frame; use
  * cui_frame_alloc / cui_frame_strdup for temporary strings or slices.
  * Returns interaction info. */
 typedef void (*cui_paint_fn)(cui_ctx *ui, cui_rect rect, void *user);
+/* `rect` is where the canvas was laid out in the previous frame, in window
+ * points (zero in its first frame), and `mouse` is the pointer relative to
+ * that rectangle's top-left corner. The paint callback gets this frame's final
+ * rectangle, which differs when the canvas moved or resized; for hits kept in
+ * window coordinates, use cui_mouse_pos. */
 typedef struct cui_canvas_result { cui_rect rect; bool hovered, pressed, clicked; cui_vec2 mouse; } cui_canvas_result;
 CUI_API cui_canvas_result cui_canvas(cui_ctx *ui, const char *id, cui_size width, cui_size height, cui_paint_fn paint, const void *user, size_t user_size);
 /* Inside a canvas's paint callback: whether the canvas was laid out right to left (CUI_DIRECTION_RTL on it or a box
@@ -5606,6 +6088,9 @@ CUI_API cui_id cui_focused_id(cui_ctx *ui);
  * before anything is built, so a canvas can paint its hover in the frame it is submitted:
  * cui_hovered_id(ui) == cui_make_id(ui, "row") before cui_canvas(ui, "row", ...). */
 CUI_API cui_id cui_hovered_id(cui_ctx *ui);
+/* Request keyboard focus for any focusable control by id (takes effect when
+ * that control is next built; pass 0 to clear focus). */
+CUI_API void cui_focus_id(cui_ctx *ui, cui_id id);
 CUI_API bool cui_window_focused(cui_ctx *ui);
 /* False while nobody can see the window (cui_input_visible): an animation of your own needs
  * no frames then. A window beside the one in use is visible without the focus. */
@@ -5635,12 +6120,22 @@ CUI_API void cui_wheel_region(cui_ctx *ui, cui_id id, cui_rect rect);
  * frame. Returns false and leaves *delta alone when no wheel came, and in a
  * disabled scope: call it in the scope the canvas was built in. */
 CUI_API bool cui_wheel_take(cui_ctx *ui, cui_id id, cui_vec2 *delta);
+/* The same for a pinch on a trackpad, for a canvas that zooms. Mark the part
+ * that takes it from the paint callback; it may share the id of a
+ * cui_wheel_region. Where a canvas marks none, a pinch goes on to a zoomable
+ * component around it, such as a board. */
+CUI_API void cui_pinch_region(cui_ctx *ui, cui_id id, cui_rect rect);
+/* Returns the pinch aimed at a cui_pinch_region id this frame, as a factor to
+ * multiply the zoom by, and consumes it. Returns false and leaves *scale alone
+ * when no pinch came, and in a disabled scope. */
+CUI_API bool cui_pinch_take(cui_ctx *ui, cui_id id, float *scale);
 
 /* Persistent per-id storage for your own components (zeroed on first use).
  * State not used for about 300 frames is freed (and zeroed again if it comes
  * back), so it suits what can be rebuilt. For resources held in it, such as
  * textures, set a function that frees them: it runs when the state goes or
- * the context is destroyed. */
+ * the context is destroyed. Ask for one size per id: another size is taken for
+ * another component, and gets new zeroed memory. */
 CUI_API void *cui_state(cui_ctx *ui, cui_id id, size_t size);
 CUI_API void cui_state_on_free(cui_ctx *ui, cui_id id, void (*fn)(cui_ctx *ui, void *data));
 
@@ -5681,6 +6176,18 @@ typedef struct cui_draw_cmd {
     uint32_t index_count;
 } cui_draw_cmd;
 
+/* Optional hint describing a vertical scroll area that moved by whole pixels
+ * since the previous frame. Valid until the next cui_begin_frame. Renderers
+ * may ignore hints and draw `commands` normally; an incremental renderer must
+ * validate the hint before shifting pixels. */
+typedef struct cui_scroll_blit {
+    cui_id id;
+    int x0, y0, x1, y1;         /* half-open [x0, x1) x [y0, y1) clipped viewport, framebuffer pixels */
+    int dy_px;                  /* new_scroll_y - old_scroll_y in framebuffer pixels (positive shifts content up) */
+    int scroll_y_px;            /* current vertical scroll offset in framebuffer pixels */
+    int cmd_first, cmd_last;    /* half-open [cmd_first, cmd_last) range in commands (cmd_last is exclusive) */
+} cui_scroll_blit;
+
 typedef struct cui_draw_data {
     const cui_vertex *vertices;
     int vertex_count;
@@ -5691,6 +6198,8 @@ typedef struct cui_draw_data {
     int width_px, height_px;   /* framebuffer size */
     cui_color clear_color;
     cui_texture font_atlas;
+    const cui_scroll_blit *scroll_blits;
+    int scroll_blit_count;
 } cui_draw_data;
 
 /* Valid after cui_end_frame until the next cui_begin_frame. */
@@ -5718,6 +6227,7 @@ CUI_API const cui_draw_data *cui_get_draw_data(cui_ctx *ui);
 #define cui_split(ui, id, ratio, ...) CUI__SCOPE(cui_split_begin((ui), (id), (ratio), CUI__OPTS(cui_split_opts, __VA_ARGS__)), cui_split_end(ui))
 #define cui_id_scope(ui, str)   CUI__SCOPE(cui_push_id((ui), (str)), cui_pop_id(ui))
 #define cui_disabled_scope(ui, d) CUI__SCOPE(cui_push_disabled((ui), (d)), cui_pop_disabled(ui))
+#define cui_click_on_press_scope(ui, on) CUI__SCOPE(cui_push_click_on_press((ui), (on)), cui_pop_click_on_press(ui))
 #define cui_focus_scope(ui, id, active) CUI__SCOPE(cui_push_focus_scope((ui), (id), (active)), cui_pop_focus_scope(ui))
 
 #define cui_text(ui, text, ...)             cui_text_ex((ui), (text), CUI__OPTS(cui_text_opts, __VA_ARGS__))
@@ -5743,6 +6253,7 @@ CUI_API const cui_draw_data *cui_get_draw_data(cui_ctx *ui);
 #define cui_tour(ui, id, steps, count, step, ...) cui_tour_ex((ui), (id), (steps), (count), (step), CUI__OPTS(cui_tour_opts, __VA_ARGS__))
 #define cui_menu(ui, label, ...)            CUI__SCOPE_IF(cui_menu_begin((ui), (label), CUI__OPTS(cui_menu_opts, __VA_ARGS__)), cui_menu_end(ui))
 #define cui_context_menu(ui, id)            CUI__SCOPE_IF(cui_context_menu_begin((ui), (id)), cui_context_menu_end(ui))
+#define cui_tree_table_menu(ui, id, node)  CUI__SCOPE_IF(cui_tree_table_menu_begin((ui), (id), (node)), cui_tree_table_menu_end(ui))
 #define cui_menu_item(ui, label, ...)       cui_menu_item_ex((ui), (label), CUI__OPTS(cui_menu_item_opts, __VA_ARGS__))
 #define cui_dialog(ui, title, open, ...)    CUI__SCOPE_IF(cui_dialog_begin((ui), (title), (open), CUI__OPTS(cui_dialog_opts, __VA_ARGS__)), cui_dialog_end(ui))
 #define cui_dialog_footer(ui)               CUI__SCOPE(cui_dialog_footer_begin(ui), cui_dialog_footer_end(ui))
@@ -5762,6 +6273,7 @@ CUI_API const cui_draw_data *cui_get_draw_data(cui_ctx *ui);
 #define cui_list_item(ui, title, ...)       cui_list_item_ex((ui), (title), CUI__OPTS(cui_list_item_opts, __VA_ARGS__))
 #define cui_virtual_list(ui, id, n, rh, h, first, last) CUI__SCOPE(cui_virtual_list_begin((ui), (id), (n), (rh), (h), (first), (last)), cui_virtual_list_end(ui))
 #define cui_table(ui, id, cols, ncols, ...) CUI__SCOPE_IF(cui_table_begin_ex((ui), (id), (cols), (ncols), CUI__OPTS(cui_table_opts, __VA_ARGS__)), cui_table_end(ui))
+#define cui_table_group_row(ui, open, ...)  cui_table_group_row_ex((ui), (open), CUI__OPTS(cui_table_group_row_opts, __VA_ARGS__))
 #define cui_line_chart(ui, id, s, n, ...)   cui_line_chart_ex((ui), (id), (s), (n), CUI__OPTS(cui_chart_opts, __VA_ARGS__))
 #define cui_bar_chart(ui, id, s, n, ...)    cui_bar_chart_ex((ui), (id), (s), (n), CUI__OPTS(cui_chart_opts, __VA_ARGS__))
 #define cui_donut_chart(ui, id, v, l, n, ...) cui_donut_chart_ex((ui), (id), (v), (l), (n), CUI__OPTS(cui_chart_opts, __VA_ARGS__))
@@ -5867,6 +6379,7 @@ CUI_API const cui_draw_data *cui_get_draw_data(cui_ctx *ui);
 #define cui_toolbar_radio(ui, id, icons, n, index, ...) cui_toolbar_radio_ex((ui), (id), (icons), (n), (index), CUI__OPTS(cui_toolbar_radio_opts, __VA_ARGS__))
 #define cui_toolbar_primary(ui, icon, ...)  cui_toolbar_primary_ex((ui), (icon), CUI__OPTS(cui_tool_opts, __VA_ARGS__))
 #define cui_toolbar_cycle(ui, id, items, n, index, ...) cui_toolbar_cycle_ex((ui), (id), (items), (n), (index), CUI__OPTS(cui_tool_opts, __VA_ARGS__))
+#define cui_title_bar(ui, id, ...)          CUI__SCOPE(cui_title_bar_begin((ui), (id), CUI__OPTS(cui_title_bar_opts, __VA_ARGS__)), cui_title_bar_end(ui))
 #define cui_status_bar(ui, id, ...)         CUI__SCOPE(cui_status_bar_begin((ui), (id), CUI__OPTS(cui_status_bar_opts, __VA_ARGS__)), cui_status_bar_end(ui))
 #define cui_status_bar_text(ui, text, ...)  cui_status_bar_text_ex((ui), (text), CUI__OPTS(cui_status_item_opts, __VA_ARGS__))
 #define cui_status_bar_item(ui, label, ...) cui_status_bar_item_ex((ui), (label), CUI__OPTS(cui_status_item_opts, __VA_ARGS__))

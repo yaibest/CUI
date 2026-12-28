@@ -53,6 +53,7 @@ static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bo
     cui_id id = cui_make_id(ui, label);
     cui_interact r = cui__interact(ui, id, 0);
     bool hl = cui__menu_nav_lit(ui, nav, index, id, r.hovered);
+    cui__menu_reveal(ui, nav, index, id);
     float *st = cui_state(ui, id, sizeof(float) * 2);
     cui__tween(ui, &st[0], hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     cui__tween(ui, &st[1], checked ? 1.0f : 0.0f, CUI__T_STATE);
@@ -77,7 +78,7 @@ static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bo
     ui->nodes[t].line_height = 1.3f;
     ui->nodes[t].w = CUI_FILL;
     cui__close(ui);
-    bool toggle = r.clicked || (hl && (cui_key_pressed(ui, CUI_KEY_ENTER) || cui_key_pressed(ui, CUI_KEY_SPACE)));
+    bool toggle = r.clicked || (hl && (cui_key_pressed(ui, CUI_KEY_ENTER) || cui_shortcut(ui, 0, CUI_KEY_SPACE)));
     return toggle;
 }
 
@@ -165,18 +166,25 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
     cui__focus_ring(ui, field, r.focus_visible ? 1.0f : 0.0f);
     if (col >= 0) cui__close(ui);
     ui->last_id = id;
-    if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true)) {
+    if (cui__popup_begin_ex(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true, false)) {
+        bool filtered = false;
         if (o->searchable) {
             cui_input_opts io;
             memset(&io, 0, sizeof io);
             io.placeholder = "Search";
             io.size = CUI_SIZE_SM;
             cui_id sid = cui_make_id(ui, "#q");
-            if (p && p->opened_frame == ui->frame - 1) ui->focus = sid;
+            /* A later control may already own the next text input. */
+            if (p && p->opened_frame == ui->frame - 1 && !cui_is_disabled(ui) &&
+                ui->focus == id && !ui->focus_next_request) ui->focus = sid;
             int box = cui__node_new(ui, 0);
             ui->nodes[box].pad[0] = 2; ui->nodes[box].pad[2] = 4;
             cui__open(ui, box);
-            cui__text_field(ui, sid, st->query, sizeof st->query, &io, false, 0, CUI_ICON_SEARCH);
+            int edit = cui__text_field(ui, sid, st->query, sizeof st->query, &io, false, 0, CUI_ICON_SEARCH);
+            filtered = (edit & CUI_CHANGED) != 0;
+            /* Leave modified Space available to application shortcuts. */
+            if (ui->focus == sid && !cui_is_disabled(ui) && cui_shortcut(ui, 0, CUI_KEY_SPACE))
+                ui->kpressed[CUI_KEY_SPACE] = 0;
             cui__close(ui);
         }
         /* header: how many are chosen, and a way to clear them */
@@ -192,7 +200,10 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
         memset(&co, 0, sizeof co);
         co.size = CUI_SIZE_SM; co.variant = CUI_BUTTON_GHOST;
         bool all = n_sel == count;
-        if (cui_button_ex(ui, all ? "Clear##ms" : "Select all##ms", &co)) {
+        /* Fading controls still draw even when the disabled stack cannot hold the exit scope. */
+        bool interactive = p && p->open && !cui_is_disabled(ui);
+        bool header_click = cui_button_ex(ui, all ? "Clear##ms" : "Select all##ms", &co);
+        if (header_click && interactive) {
             for (int k = 0; k < count; k++) selected[k] = !all;
             changed = true;
         }
@@ -202,17 +213,28 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
         cui_box sb;
         memset(&sb, 0, sizeof sb);
         sb.max_height = 280;
-        cui__scroll_begin_ex(ui, cui_make_id(ui, "#list"), &sb, false);
+        cui_id scid = cui_make_id(ui, "#list");
+        ui->pb_stack[ui->pb_depth - 1].reveal_id = scid;
+        cui__scroll_begin_ex(ui, scid, &sb, false);
         ui->nodes[cui__current(ui)].h = CUI_FIT;
         ui->nodes[cui__current(ui)].min_h = 0;
         int index = 0, visible = 0;
         for (int k = 0; k < count; k++) {
             if (o->searchable && !cui__contains_nocase(items[k], st->query)) continue;
             cui_push_id_int(ui, k);
-            if (cui__check_item(ui, items[k], o->icons ? o->icons[k] : NULL, selected[k], index, nav)) { selected[k] = !selected[k]; changed = true; }
+            bool toggle = cui__check_item(ui, items[k], o->icons ? o->icons[k] : NULL, selected[k], index, nav);
+            if (toggle && interactive) {
+                selected[k] = !selected[k];
+                changed = true;
+            }
             cui_pop_id(ui);
             index++;
             visible++;
+        }
+        /* Keep a valid keyboard choice, otherwise let Enter select the first match. */
+        if (filtered && (nav->highlight < 0 || nav->highlight >= visible)) {
+            nav->highlight = visible ? 0 : -1;
+            nav->keyboard = true;
         }
         if (visible == 0) {
             int e = cui__node_new(ui, 0);
@@ -438,13 +460,16 @@ typedef struct { float hover; int preset; } cui__drp_state;
 
 static void cui__fmt_range(cui_ctx *ui, char *out, size_t cap, cui_date_range r) {
     if (!r.start.year) { out[0] = 0; return; }
-    const char *m0 = cui__month_short(ui, r.start.month - 1);
-    if (!r.end.year) { snprintf(out, cap, "%s %d, %d", m0, r.start.day, r.start.year); return; }
-    const char *m1 = cui__month_short(ui, r.end.month - 1);
-    if (r.start.year == r.end.year)
-        snprintf(out, cap, "%s %d \xe2\x80\x93 %s %d, %d", m0, r.start.day, m1, r.end.day, r.end.year);
-    else
-        snprintf(out, cap, "%s %d, %d \xe2\x80\x93 %s %d, %d", m0, r.start.day, r.start.year, m1, r.end.day, r.end.year);
+    if (!r.end.year) { snprintf(out, cap, "%s", cui__date_mdy(ui, r.start.month - 1, r.start.day, r.start.year)); return; }
+    if (r.start.year == r.end.year) {
+        const char *a = cui__date_md(ui, r.start.month - 1, r.start.day);
+        const char *b = cui__date_mdy(ui, r.end.month - 1, r.end.day, r.end.year);
+        snprintf(out, cap, "%s \xe2\x80\x93 %s", a, b);
+    } else {
+        const char *a = cui__date_mdy(ui, r.start.month - 1, r.start.day, r.start.year);
+        const char *b = cui__date_mdy(ui, r.end.month - 1, r.end.day, r.end.year);
+        snprintf(out, cap, "%s \xe2\x80\x93 %s", a, b);
+    }
 }
 
 /* The preset ranges, as menu items in the current container. */
@@ -510,7 +535,9 @@ bool cui_date_range_picker_ex(cui_ctx *ui, const char *id_str, cui_date_range *r
     if (col >= 0) cui__close(ui);
     ui->last_id = id;
     bool changed = false;
-    if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 0, 0, false)) {
+    int place = cui__prev_rtl(ui, id) ? CUI_PLACE_BOTTOM_END : CUI_PLACE_BOTTOM_START;   /* at the start of the field */
+    if (cui__popup_begin(ui, pid, id, place, 0, 0, 0, false)) {
+        ui->nodes[cui__current(ui)].min_w = 0;   /* as wide as the calendar, not the field */
         /* The popover adapts to the screen: presets beside two months, beside
          * one month, or above one month on a phone. */
         float avail = ui->vw - 16, month = 7 * 36, cal_w = month + 28, side = 157;
@@ -1094,13 +1121,17 @@ bool cui_ruler_slider_ex(cui_ctx *ui, const char *label, float *value, float min
             target = *value;
         }
     }
-    float wheel = r.hovered && !st->dragging ? cui__take_vertical_wheel(ui, rid) : 0;
-    if (r.hovered && (ui->scroll_dx != 0 || wheel != 0) && !st->dragging) {
-        float dv = (wheel != 0 ? -wheel : -ui->scroll_dx) * step;
-        *value = cui__clampf(*value + (dv > 0 ? CUI_MAX(dv, step) : CUI_MIN(dv, -step)), min, max);
-        *value = cui__clampf(roundf((*value - min) / step) * step + min, min, max);
-        target = *value;
-        if (wheel == 0) ui->scroll_dx = 0;
+    if (r.hovered && cui__scroll_reaches(ui, rid) && !st->dragging && !ui->trackpad.owner) {   /* a row keeps its swipe, wherever the pointer goes */
+        /* one axis, where the scroll as a whole goes: the drift along the other must not turn the ruler */
+        bool sideways = fabsf(ui->trackpad.way.x) > fabsf(ui->trackpad.way.y);
+        float wheel = cui__take_vertical_wheel(ui, rid);
+        float dv = -(sideways ? ui->scroll_dx : wheel) * step;
+        if (dv != 0) {
+            *value = cui__clampf(*value + (dv > 0 ? CUI_MAX(dv, step) : CUI_MIN(dv, -step)), min, max);
+            *value = cui__clampf(roundf((*value - min) / step) * step + min, min, max);
+            target = *value;
+        }
+        if (sideways) ui->scroll_dx = 0;
     }
     if (ui->focus == rid) {
         float k = (ui->mods & CUI_MOD_SHIFT) ? major : 1;
@@ -1134,6 +1165,7 @@ bool cui_ruler_slider_ex(cui_ctx *ui, const char *label, float *value, float min
     ui->nodes[tape].self_align = CUI_ALIGN_STRETCH;
     cui__mark_interactive(ui, tape, CUI_IF_FOCUSABLE | CUI_IF_DRAG);
     if (!cui_is_disabled(ui) && !st->dragging) {
+        ui->nodes[tape].flags |= CUI_HIT_WHEEL_X;
         if (*value > min) ui->nodes[tape].flags |= CUI_HIT_WHEEL_UP;
         if (*value < max) ui->nodes[tape].flags |= CUI_HIT_WHEEL_DOWN;
     }

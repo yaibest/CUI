@@ -2,12 +2,12 @@
 
 - Upstream: https://github.com/yappologistic/CUI (MIT, see `LICENSE`).
 - This is the `yaibest` branch (named `ycode` until 2026-12-20; a ruleset now refuses pushes to `ycode`) of yaibest's fork (https://github.com/yaibest/CUI); `main` follows upstream. ycode (`third_party/cui`) and YRemote use it as a git submodule (2026-12-19).
-- The branch starts at upstream release 1.4 (`e0124ea`, 2026-11-11, "instruments"). Its first commit is everything ycode had changed when it began keeping CUI in its own repository (2026-11-27); every commit after it is one of ycode's, split out of ycode's history. `git diff e0124ea yaibest` shows all of ycode's changes. Each has a line in `CHANGELOG.md` under "Unreleased" and its docs page, as `CLAUDE.md` asks.
+- The branch starts at upstream release 1.4 (`e0124ea`, 2026-11-11, "instruments"). Its first commit is everything ycode had changed when it began keeping CUI in its own repository (2026-11-27); every commit after it is one of ycode's, split out of ycode's history, or a merge of upstream. The last merge: `f6e58e6` (2026-12-28, after 1.6). `git diff f6e58e6 yaibest` shows all of ycode's changes. Each has a line in `CHANGELOG.md` under "Unreleased" and its docs page, as `CLAUDE.md` asks.
 - Its own tests build on their own: `cmake -S . -B build && cmake --build build -j8 && ctest --test-dir build` (`cui_test_window_state` fails on the development Mac for its window manager, not for a change).
 
 ## What ycode added
 
-To take a newer upstream: rebase this branch on it (the commits below are ycode's), keep the CHANGELOG lines.
+To take a newer upstream: merge it into this branch (`git merge`, never a rebase: ycode and YRemote pin commits of this branch), keep the CHANGELOG lines of both sides (ycode's stay under "Unreleased"), and write the merged commit above. Where upstream has made the same thing in the meantime, take upstream's and drop ycode's; the 2026-12-28 merge did so for: a modifier let go before the frame, the bracket and backslash keys, menus that scroll, fullscreen, the window layer under an app's own title bar on Windows.
 
 | Change | Why ycode needs it |
 |---|---|
@@ -28,7 +28,6 @@ To take a newer upstream: rebase this branch on it (the commits below are ycode'
 | `cui_set_theme_builder` | the app's theme animating with light/dark |
 | `cui_font_set_plain_advances` | text widths like the editor it follows |
 | `cui_app_desc.hidden` (no Dock, no focus on macOS) | silent self tests |
-| `CUI_KEY_LEFT_BRACKET`, `CUI_KEY_RIGHT_BRACKET`, `CUI_KEY_BACKSLASH` | fold and split shortcuts |
 | `cui_draw_text_slanted` | a synthesized italic |
 | `cui_markdown_opts.code_block` | the app's own code blocks |
 | composer `.bg`, `.border_color`, `.radius`, `.flat`, `.tools` | the app's composer look |
@@ -67,13 +66,11 @@ To take a newer upstream: rebase this branch on it (the commits below are ycode'
 | moving down a menu no longer leaves the item it left lit beside the new one (fix) | menus follow the pointer as the thread list does |
 | `cui_multi_select`'s rows and the model picker's items use `cui_menu_look.highlight` | every item of a menu lit alike, with the lists' hover tint |
 | debug builds report two interactive parts sharing an id in one frame | the sidebar's hide and show buttons, one id, took one click twice |
-| a modifier let go before the frame still counts for the key pressed with it (fix) | ⌘, and the other shortcuts no longer go missing once frames are slow |
 | macOS: the cursor set again when the pointer comes back into the view (fix) | the editor's I-beam and arrows right after leaving the window |
 | `cui_markdown_blocks` (where the top-level blocks were laid out, with their first bytes) | the split view's source and preview scrolled together |
 | `cui_selectable` takes in code blocks and tables (tab-separated) (fix) | the Markdown preview copies code and tables |
 | `cui_markdown_opts.image` (a paragraph that is one picture is the app's) | the Markdown preview shows the pictures beside the file |
 | `cui_code_block_fn` returns false to keep the built-in code block | the preview draws ```mermaid mind maps, other blocks stay CUI's |
-| Menus scroll the items that do not fit (fix) | a long menu (the provider presets, a model list) in a short window: its last items were cut off |
 | Word wrap between CJK characters, closing punctuation kept on its line (fix) | Chinese text in dialogs and descriptions broke only at spaces |
 | A wrapping text's narrowest width breaks where its lines may break, CJK included (fix) | a Chinese setting description asked for a whole sentence's width and pushed the settings' cards past their padding |
 | `cui_menu_keep_check_column` | the composer's model menu builds only its rows in view: its labels stay in place when the checked one scrolls away |
@@ -118,7 +115,7 @@ To take a newer upstream: rebase this branch on it (the commits below are ycode'
 | the Metal renderer: an image update waits only for the frame that last sampled that texture, not for the last frame (fix) | the remote desktop spike: a video's next texture (of three in turn) is written at once; `cui_image_update` p95 3.6 → 1.5 ms at 1080p |
 | `cui_image_wrap` (a texture over an image the system holds: macOS a CVPixelBufferRef over an IOSurface, Windows D3D12 a shareable D3D11 texture's NT handle, no copy; `cui_renderer_iface.texture_wrap`) | YRemote's viewer: a decoded video frame shown without converting it to RGBA or uploading 8 MB |
 | `cui_app_set_low_latency`, `cui_gpu_set_vsync` (frames presented as soon as drawn, two drawables in line on Metal; D3D12 and Vulkan not yet) | YRemote's viewer: the P0 spike measured 42 -> 20 ms from capture to screen without vsync |
-| `cui_app_toggle_fullscreen`, `cui_app_is_fullscreen` (macOS the system's full screen, Windows borderless over the monitor; X11, SDL2, GLFW not yet) | YRemote's control center: the remote screen full screen (its plan 11 T3) |
+| `cui_app_toggle_fullscreen`, `cui_app_is_fullscreen` (over upstream's `cui_app_fullscreen` and `cui_app_restore` since the 2026-12-28 merge) | YRemote's control center: the remote screen full screen (its plan 11 T3) |
 | low latency: three drawables on Metal (two made `nextDrawable` wait 14-21 ms for the compositor every frame), and another thread's wake starts the frame at once (it waited for the clock: 8 ms on average); D3D12's `cui_gpu_set_vsync` (it was a no-op) | YRemote's viewer (its plan 09 S1): a decoded picture handed to the display p50 26 -> 0.5 ms (2026-12-22) |
 | `cui_app_set_key_hook` (every key before CUI: the system's key code, down, mods; a modifier key on its own; taken keys never reach CUI. macOS; Windows with the scan code, 2026-12-19) | YRemote's remote screen: keys sent on to the other computer as they are, shortcuts included |
 | `cui_png_encode` (`cui_write_png`'s picture as bytes; any thread) | YRemote's screenshots of the remote screen (its plan 13 T6): written with a UTF-8 path, off the UI thread |

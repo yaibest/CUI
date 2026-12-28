@@ -440,7 +440,7 @@ int cui_calendar_heatmap_ex(cui_ctx *ui, const char *id_str, cui_date start, con
         cui_date dd = cui_date_from_days(base + p->hover);
         int wd = ((base + p->hover + 3) % 7 + 7) % 7;
         p->tip.alpha = st->hover_t; p->tip.x = ui->mx; p->tip.y = ui->my; p->tip.bounds = pr;
-        p->tip.title = cui__frame_printf(ui, "%s, %s %d, %d", cui__weekday_short(ui, wd), cui__month_short(ui, dd.month - 1), dd.day, dd.year);
+        p->tip.title = cui__frame_printf(ui, "%s, %s", cui__weekday_short(ui, wd), cui__date_mdy(ui, dd.month - 1, dd.day, dd.year));
         cui__tip_row(&p->tip, o->unit ? o->unit : "Value", cui__fmt_value(ui, o->format, values[p->hover]),
                      cui__heat_step(ui, p->base, cui__cal_level(values[p->hover], maxv)));
     }
@@ -1536,14 +1536,45 @@ typedef struct { cui_viz_item *items; int count; cui_rings_opts o; float size, t
 #define CUI__RING_LEGEND_GAP 28
 #define CUI__RING_ROW 26
 
+/** The center text and its caption, in the circle of radius `room` that the rings leave free, with a margin
+ * around them. Text that doesn't fit gets smaller; a caption that would be too small to read is left out. */
+static void cui__rings_center(cui_ctx *ui, const cui__rings_paint *p, cui_vec2 c, float room) {
+    const char *caption = p->o.caption && *p->o.caption ? p->o.caption : NULL;
+    float full = cui__fs(ui, p->size * 0.16f), xs = cui__fs(ui, ui->theme.text_xs), legible = cui__fs(ui, 9);
+    if (full <= 0) return;
+    float ratio = CUI_MAX(0.62f, xs / full);   /* the caption gets smaller only once the value is close to its size */
+    room -= CUI_MAX(4.0f, room * 0.2f);
+    float fv = full, fc, cap, h;
+    for (;;) {
+        fc = CUI_CLAMP(fv * ratio, CUI_MIN(xs, legible), xs);
+        cap = cui__font_cap_height(ui, CUI_FONT_DISPLAY, fv);
+        h = cap + (caption ? fv * 0.25f + cui__font_cap_height(ui, CUI_FONT_BODY, fc) : 0);
+        float w = cui__text_width(ui, CUI_FONT_DISPLAY, fv, p->o.center, -1, true);
+        if (caption) w = CUI_MAX(w, cui__text_width(ui, CUI_FONT_BODY, fc, caption, -1, false));
+        /* the corners of the block of both lines, whose middle is the middle of the rings */
+        if (hypotf(w, h) * 0.5f <= room) break;
+        float least = CUI_MIN(full, caption ? legible * 1.2f : legible);
+        if (fv > least) fv = CUI_MAX(least, fv * 0.97f);
+        else if (caption) { caption = NULL; fv = full; }
+        else break;
+    }
+    /* cui__draw_text_at centers the line, so go from the baseline to the middle of it */
+    float vy = c.y - h * 0.5f + cap - cui__font_ascent(ui, CUI_FONT_DISPLAY, fv) + cui__font_line_height(ui, CUI_FONT_DISPLAY, fv) * 0.5f;
+    cui__draw_text_at(ui, CUI_FONT_DISPLAY, fv, c.x, vy, CUI__AT_CENTER, CUI_C(ui, FOREGROUND), p->o.center, true);
+    if (!caption) return;
+    float cy = c.y + h * 0.5f - cui__font_ascent(ui, CUI_FONT_BODY, fc) + cui__font_line_height(ui, CUI_FONT_BODY, fc) * 0.5f;
+    cui__draw_text_at(ui, CUI_FONT_BODY, fc, c.x, cy, CUI__AT_CENTER, CUI_C(ui, TEXT_MUTED), caption, false);
+}
+
 static void cui__paint_rings(cui_ctx *ui, cui_node *n, void *data) {
     cui__rings_paint *p = data;
     cui_rect r = n->rect;
     cui_vec2 c = { r.x + (p->o.legend ? p->size * 0.5f : r.w * 0.5f), r.y + p->size * 0.5f };
-    float a0 = -CUI_PI * 0.5f;
+    float a0 = -CUI_PI * 0.5f, hole = p->size * 0.5f;
     for (int k = 0; k < p->count; k++) {
         float rad = p->size * 0.5f - p->th * 0.5f - k * (p->th + 3);
         if (rad <= p->th * 0.5f) break;
+        hole = rad - p->th * 0.5f;
         cui_color col = cui__viz_color(ui, p->items[k].color, k);
         bool dim = p->hover >= 0 && p->tip.alpha > 0.01f && k != p->hover;
         if (dim) col = cui_mix(col, CUI_C(ui, SURFACE), 0.4f * p->tip.alpha);
@@ -1570,11 +1601,7 @@ static void cui__paint_rings(cui_ctx *ui, cui_node *n, void *data) {
         cui_vec2 tip = { c.x + cosf(a1) * rad, c.y + sinf(a1) * rad };
         cui_draw_circle(ui, tip, p->th * 0.5f, col);
     }
-    if (p->o.center) {
-        float fd = cui__fs(ui, p->size * 0.16f);
-        cui__draw_text_at(ui, CUI_FONT_DISPLAY, fd, c.x, c.y - (p->o.caption ? 7 : 0), CUI__AT_CENTER, CUI_C(ui, FOREGROUND), p->o.center, true);
-        if (p->o.caption) cui__draw_text_at(ui, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_xs), c.x, c.y + fd * 0.55f, CUI__AT_CENTER, CUI_C(ui, TEXT_MUTED), p->o.caption, false);
-    }
+    if (p->o.center && *p->o.center) cui__rings_center(ui, p, c, hole);
     if (p->o.legend) {   /* outer ring first, as the rings read from the outside in */
         float fs = cui__fs(ui, ui->theme.text_sm);
         float lx = r.x + p->size + CUI__RING_LEGEND_GAP, ly = c.y - p->count * CUI__RING_ROW * 0.5f + CUI__RING_ROW * 0.5f;
@@ -2020,7 +2047,8 @@ typedef struct {
     float last; bool last_up, has_last;
     const char *format;
     cui_color up, down;
-    cui_id wheel; bool wheel_on;
+    cui_id wheel;             /* 0 when it is disabled */
+    float focus;                       /* keyboard focus ring alpha, drawn by the chart's own paint */
     cui__tip tip;
 } cui__cs_paint;
 
@@ -2043,7 +2071,7 @@ static float cui__cs_y(const cui__cs_paint *p, const cui__cs_geo *g, float v) {
 static void cui__paint_candles(cui_ctx *ui, cui_node *n, void *data) {
     cui__cs_paint *p = data;
     cui_rect r = n->rect;
-    if (p->wheel_on) cui__paint_wheel_hit(ui, p->wheel, r);
+    if (p->wheel) cui__paint_zoom_hit(ui, p->wheel, r, false);
     cui__cs_geo g = cui__cs_layout(r, p->axis_w, p->span, p->volume);
     float fs = cui__fs(ui, ui->theme.text_xs);
     cui_color muted = CUI_C(ui, TEXT_MUTED);
@@ -2144,6 +2172,7 @@ static void cui__paint_candles(cui_ctx *ui, cui_node *n, void *data) {
             cui__draw_text_at(ui, CUI_FONT_MEDIUM, fs, tag.x + 5, p->hover_y, CUI__AT_LEFT, cui_alpha(CUI_C(ui, BACKGROUND), p->tip.alpha), s, true);
         }
     }
+    if (p->focus > 0.01f) cui__draw_focus_ring(ui, r, n->radius, p->focus);
     cui__tip_draw(ui, &p->tip);
 }
 
@@ -2178,8 +2207,13 @@ int cui_candlestick_ex(cui_ctx *ui, const char *id_str, const cui_candle *candle
     g = cui__cs_layout(rr, st->axis_w, st->span, volume);
     /* zoom around a point (0..1 across the plot) */
 #define CUI__CS_ZOOM(f, at) do { double m_ = st->first + (at) * st->span; st->span = CUI_CLAMP(st->span * (f), min_span, max_span); st->first = m_ - (at) * st->span; } while (0)
+    float at = cui__clampf((cui__wheel_point(ui, wid).x - g.plot.x) / g.plot.w, 0, 1);   /* the pointer, across the plot */
+    float pinch = pr.w > 0 ? cui__take_pinch(ui, wid) : 1;
+    if (pinch != 1) {
+        CUI__CS_ZOOM(1.0 / pinch, at);
+        st->press_x = ui->mx; st->press_first = st->first;   /* a drag goes on from here */
+    }
     if (!cui_is_disabled(ui) && ui->scroll_target == wid && (ui->scroll_dy != 0 || ui->scroll_dx != 0) && pr.w > 0) {
-        float at = cui__clampf((cui__wheel_point(ui, wid).x - g.plot.x) / g.plot.w, 0, 1);
         if (ui->scroll_dx != 0 || (ui->mods & CUI_MOD_SHIFT)) st->first -= (ui->scroll_dx != 0 ? ui->scroll_dx : ui->scroll_dy) * st->span * 0.06;
         else CUI__CS_ZOOM(pow(1.18, -ui->scroll_dy), at);
         ui->scroll_dx = ui->scroll_dy = 0;
@@ -2235,7 +2269,7 @@ int cui_candlestick_ex(cui_ctx *ui, const char *id_str, const cui_candle *candle
             if (i < o->overlays[s].count && o->overlays[s].values[i] == o->overlays[s].values[i]) { lo = CUI_MIN(lo, o->overlays[s].values[i]); hi = CUI_MAX(hi, o->overlays[s].values[i]); }
     }
     if (lo > hi) { lo = 0; hi = 1; }
-    if (hi - lo < 1e-6f) { lo -= 0.5f; hi += 0.5f; }
+    if (hi - lo < 1e-6f) { float w = CUI_MAX(0.5f, cui__least_span(lo, hi, 1)); lo -= w; hi += w; }
     float pad = (hi - lo) * 0.07f;
     lo -= pad; hi += pad;
     if (!(st->yhi > st->ylo) || r.active) { st->ylo = lo; st->yhi = hi; }
@@ -2253,7 +2287,7 @@ int cui_candlestick_ex(cui_ctx *ui, const char *id_str, const cui_candle *candle
     p->format = o->format ? cui__frame_strdup(ui, o->format, -1) : "%.2f";
     p->up = cui__color_set(o->up) ? cui_color_of(ui, o->up) : CUI_C(ui, SUCCESS);
     p->down = cui__color_set(o->down) ? cui_color_of(ui, o->down) : CUI_C(ui, DANGER);
-    p->wheel = wid; p->wheel_on = r.hovered || r.focused;
+    p->wheel = cui_is_disabled(ui) ? 0 : wid;
     g = cui__cs_layout(rr, p->axis_w, st->span, volume);
     p->merged = g.cw < 2.5f;
     if (p->merged) {
@@ -2322,8 +2356,8 @@ int cui_candlestick_ex(cui_ctx *ui, const char *id_str, const cui_candle *candle
                                                                       (double)(c->volume >= 1e6f ? c->volume / 1e6f : c->volume >= 1e4f ? c->volume / 1e3f : c->volume)), cui__rgba(0, 0, 0, 0));
     }
     if (r.hovered && !r.active) cui__set_cursor(ui, CUI_CURSOR_ARROW);
+    p->focus = r.focus_visible ? 1.0f : 0.0f;   /* cui__focus_ring would replace the chart's paint */
     int node = cui__viz_node(ui, id, o->width.kind ? o->width : CUI_FILL, CUI_PX(h), cui__paint_candles, p, hover >= 0);
     cui__mark_interactive(ui, node, CUI_IF_FOCUSABLE);
-    cui__focus_ring(ui, node, r.focus_visible ? 1.0f : 0.0f);
     return hover;
 }

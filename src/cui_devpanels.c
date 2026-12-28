@@ -16,14 +16,15 @@ static cui_color cui__dp_method_color(cui_ctx *ui, const char *m) {
     }
 }
 
-/* scrolls a scroll area so a row that was laid out last frame is in view */
-static void cui__dp_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id) {
-    if (!cui__has_prev_rect(ui, row_id) || !cui__has_prev_rect(ui, scroll_id)) return;
-    cui_rect r = cui__prev_rect(ui, row_id), c = cui__prev_rect(ui, scroll_id);
-    cui_scroll_state *ss = cui_state(ui, scroll_id, sizeof *ss);
-    if (r.y < c.y) ss->ty -= c.y - r.y;
-    else if (r.y + r.h > c.y + c.h) ss->ty += r.y + r.h - (c.y + c.h);
-    if (ss->ty < 0) ss->ty = 0;
+/** What a list says when it has nothing to show. */
+static void cui__dp_empty(cui_ctx *ui, const char *text, float pad_y, float pad_x) {
+    int e = cui__node_new(ui, 0);
+    cui_node *en = &ui->nodes[e];
+    en->w = CUI_FILL;
+    en->pad[0] = en->pad[2] = pad_y; en->pad[1] = en->pad[3] = pad_x;
+    cui__open(ui, e);
+    cui__text_node(ui, text, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_MUTED), true);
+    cui__close(ui);
 }
 
 /* ======================================================================== */
@@ -221,6 +222,7 @@ cui_regex_tester_result cui_regex_tester_ex(cui_ctx *ui, const char *id_str, cha
 /* ======================================================================== */
 
 #define CUI__STK_FRAMES 256        /* frames that remember being open */
+#define CUI__STK_LINE 1.45f        /* line height of the error, in font sizes */
 
 typedef struct {
     bool init;
@@ -341,6 +343,13 @@ static void cui__stk_frame_row(cui_ctx *ui, cui__stk_state *s, const cui_stack_f
     cui__close(ui);
 }
 
+/** Open a box as tall as the first line of the error, which centers what is put in it. */
+static void cui__stk_first_line(cui_ctx *ui, float h) {
+    int b = cui__node_new(ui, 0);
+    ui->nodes[b].dir = CUI_ROW; ui->nodes[b].align = CUI_ALIGN_CENTER; ui->nodes[b].h = CUI_PX(h);
+    cui__open(ui, b);
+}
+
 cui_stack_trace_result cui_stack_trace_ex(cui_ctx *ui, const char *id_str, const cui_stack_frame *frames, int count, const cui_stack_trace_opts *o) {
     cui_stack_trace_opts d;
     memset(&d, 0, sizeof d);
@@ -368,24 +377,35 @@ cui_stack_trace_result cui_stack_trace_ex(cui_ctx *ui, const char *id_str, const
     on->flags |= CUI_NF_CLIP;
     cui__open(ui, outer);
     cui_push_id(ui, id_str);
-    /* the error */
+    /* the error: the icon and the copy button are level with the first line of the text. The button
+     * is the tallest, so the padding counts from it: its glyph is as far from the edge as the icon */
+    float fs = cui__fs(ui, ui->theme.text_sm), btn = cui__control_height(ui, CUI_SIZE_MD);
+    float line_h = fs * CUI__STK_LINE, first_h = CUI_MAX(line_h, btn);
     int head = cui__node_new(ui, 0);
     cui_node *hn = &ui->nodes[head];
     hn->dir = CUI_ROW; hn->gap = 10; hn->w = CUI_FILL; hn->align = CUI_ALIGN_START;
-    hn->pad[0] = hn->pad[2] = 12; hn->pad[1] = hn->pad[3] = 14;
+    hn->pad[0] = hn->pad[2] = 4; hn->pad[1] = CUI_MAX(0.0f, 14 - (btn - 16) * 0.5f); hn->pad[3] = 14;
     hn->bg = cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, DANGER), ui->mode == CUI_THEME_DARK ? 0.10f : 0.05f);
     cui__open(ui, head);
+    cui__stk_first_line(ui, first_h);
     cui__icon_node(ui, CUI_ICON_CIRCLE_X, 18, CUI_C(ui, DANGER));
+    cui__close(ui);
     int tx = cui__node_new(ui, 0);
     ui->nodes[tx].gap = 2; ui->nodes[tx].w = CUI_FILL;
+    ui->nodes[tx].pad[0] = ui->nodes[tx].pad[2] = (first_h - line_h) * 0.5f;
     cui__open(ui, tx);
-    if (o->title) cui__text_node(ui, o->title, -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, DANGER), false);
+    if (o->title) {
+        int t = cui__text_node(ui, o->title, -1, CUI_FONT_MEDIUM, fs, CUI_C(ui, DANGER), false);
+        ui->nodes[t].line_height = CUI__STK_LINE;
+    }
     if (o->message) {
-        int m = cui__text_node(ui, o->message, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, FOREGROUND), true);
-        ui->nodes[m].w = CUI_FILL;
+        int m = cui__text_node(ui, o->message, -1, CUI_FONT_BODY, fs, CUI_C(ui, FOREGROUND), true);
+        ui->nodes[m].w = CUI_FILL; ui->nodes[m].line_height = CUI__STK_LINE;
     }
     cui__close(ui);
+    cui__stk_first_line(ui, first_h);
     cui_copy_button(ui, "copy", cui__stk_text(ui, frames, count, o));
+    cui__close(ui);
     cui__close(ui);
     int line = cui__node_new(ui, 0);
     ui->nodes[line].w = CUI_FILL; ui->nodes[line].h = CUI_PX(1); ui->nodes[line].bg = CUI_C(ui, BORDER);
@@ -419,10 +439,7 @@ cui_stack_trace_result cui_stack_trace_ex(cui_ctx *ui, const char *id_str, const
         if (lib_open) for (int k = i; k < j; k++) cui__stk_frame_row(ui, s, &frames[k], k, o->lang, narrow, &res);
         i = j;
     }
-    if (count == 0) {
-        int e = cui__text_node(ui, "No frames", -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_MUTED), false);
-        ui->nodes[e].pad[0] = 8; ui->nodes[e].pad[3] = 14;
-    }
+    if (count == 0) cui__dp_empty(ui, "No frames", 10, 14);
     cui__close(ui);
     cui_pop_id(ui);
     cui__close(ui);
@@ -761,10 +778,7 @@ cui_feature_flags_result cui_feature_flags_ex(cui_ctx *ui, const char *id_str, c
         cui__close(ui);
         cui_pop_id(ui);
     }
-    if (shown == 0) {
-        int e = cui__text_node(ui, count == 0 ? "No flags" : "No flags match", -1, CUI_FONT_BODY, fs, CUI_C(ui, TEXT_MUTED), false);
-        ui->nodes[e].pad[0] = ui->nodes[e].pad[2] = 14; ui->nodes[e].pad[3] = 12;
-    }
+    if (shown == 0) cui__dp_empty(ui, count == 0 ? "No flags" : "No flags match", 14, 12);
     if (scrolls) cui_scroll_end(ui);
     cui__close(ui);
     cui_pop_id(ui);
@@ -1009,13 +1023,10 @@ cui_api_explorer_result cui_api_explorer_ex(cui_ctx *ui, const char *id_str, con
             cui_badge_ex(ui, "Deprecated", &bo);
         }
         cui__close(ui);
-        if (is_sel && s->scroll_to_sel) { if (scrolls) cui__dp_reveal(ui, scroll_id, rid); s->scroll_to_sel = false; }
+        if (is_sel && s->scroll_to_sel) { if (scrolls) cui__scroll_reveal(ui, scroll_id, rid); s->scroll_to_sel = false; }
         if (open) { cui_push_id_int(ui, i); cui__ax_params(ui, ep, i, narrow, &res); cui_pop_id(ui); }
     }
-    if (no == 0) {
-        int e = cui__text_node(ui, count == 0 ? "No endpoints" : "No endpoints match", -1, CUI_FONT_BODY, fs, CUI_C(ui, TEXT_MUTED), false);
-        ui->nodes[e].pad[0] = ui->nodes[e].pad[2] = 14; ui->nodes[e].pad[3] = 12;
-    }
+    if (no == 0) cui__dp_empty(ui, count == 0 ? "No endpoints" : "No endpoints match", 14, 12);
     if (scrolls) cui_scroll_end(ui);
     cui__close(ui);
     cui_pop_id(ui);

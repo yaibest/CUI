@@ -16,7 +16,7 @@ cui_app_create(&(cui_app_desc){ .theme = CUI_THEME_DARK, .accent = CUI_ACCENT_GR
 cui_app_create(&(cui_app_desc){ .follow_system_theme = true });   /* Windows and macOS */
 ```
 
-A theme switcher with Light, Dark and System changes this while the app runs. `cui_app_follow_system_theme(NULL, false)` stops following, so the `cui_set_theme` you call next lasts; `cui_app_follow_system_theme(NULL, true)` applies the system's setting at once and follows it again. `NULL` is the running app, as in a `cui_app_run` callback.
+A theme switcher with Light, Dark and System changes this while the app runs. `cui_app_follow_system_theme(NULL, false)` stops following, so the `cui_set_theme` you call next lasts; `cui_app_follow_system_theme(NULL, true)` applies the system's setting at once and follows it again. `NULL` is the running app, as in a `cui_app_run` callback; pass the app itself when more than one is open.
 
 | Neutral, light | Green, dark |
 |---|---|
@@ -65,7 +65,32 @@ t->font_scale = 1.1f;            /* scale all text */
 t->colors[CUI_TOKEN_ACCENT] = cui_oklch(0.62f, 0.19f, 145, 1);   /* your brand color */
 ```
 
-`cui_set_theme` and `cui_set_accent` rebuild the colors but keep your radii, motion and font scale. To build a theme from scratch, fill all of `colors`.
+`cui_set_theme` and `cui_set_accent` rebuild the colors but keep your radii, motion, font scale and spacing. To build a theme from scratch, fill all of `colors`.
+
+### Button and inspector spacing
+
+For a denser tool panel, reduce the spacing and the medium control height together:
+
+```c
+cui_theme *t = cui_theme_get(ui);
+t->spacing = 0.6f;
+t->control_md = 28;
+```
+
+`spacing` multiplies the padding and gaps that buttons and the property inspector set internally.
+CUI rounds each result to whole points. At 0.6, a medium button's side padding goes from 14 to 8
+points and its icon gap from 6 to 4. The default is 1. A zero value also means 1.
+
+In a two-column inspector, `control_md` sets the minimum row height. The divider stays in the
+middle of the scaled gap between labels and editors. Other components do not yet use `spacing`.
+Dimensions you supply, such as a row's `.gap`, a column's `.pad` or a button's `.width`, stay as written.
+
+| Light | Dark |
+|---|---|
+| ![Dense buttons](images/components/buttons-dense.png) | ![Dense buttons](images/components/buttons-dense-dark.png) |
+| ![Dense inspector](images/components/inspector-dense.png) | ![Dense inspector](images/components/inspector-dense-dark.png) |
+
+### Color helpers
 
 For a theme of your own in both modes, give CUI a builder. It runs after CUI fills a theme for a mode and accent (at start, and on every `cui_set_theme` and `cui_set_accent`), so a light/dark switch animates into your colors the same way it does into CUI's:
 
@@ -139,6 +164,8 @@ cui_font cjk = cui_font_load_file(ui, "fonts/NotoSansCJK-Regular.otf");
 cui_font_add_fallback(ui, CUI_FONT_BODY, cjk);      /* missing glyphs come from here */
 cui_font_add_fallback(ui, CUI_FONT_MEDIUM, cjk);
 ```
+
+For the CJK font the system already has, `cui_font_add_system_fallback(ui)` loads it and adds it to the body, medium, display and mono roles in one call; see [Text in other languages](integration.md#text-in-other-languages).
 
 Text is kerned by the font's kerning pairs and tracked a little by size (looser when small, tighter when large, tuned for the embedded fonts). `cui_font_set_plain_advances(ui, font, true)` lays a font's text out by the glyphs' advances alone, with neither, for an app that matches an editor that draws its interface text that way; set it right after loading the font.
 

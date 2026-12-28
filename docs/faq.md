@@ -25,15 +25,15 @@ If you want an overlay inside a game engine, Dear ImGui has many more backends a
 
 ## How is it different from Qt, GTK or wxWidgets?
 
-Those keep a tree of widgets, and they are far more mature. They have screen reader support, complete input-method support, printing, and many years of use. CUI has none of those. What CUI offers instead is size (a complete app is about 250 KB, with nothing to install), a C API with no code generation, and components that are designed together.
+Those keep a tree of widgets, and they are far more mature. They have screen reader support, complete input-method support, printing, and many years of use. CUI has none of those. What CUI offers instead is size (a complete app is about 270 KB, with nothing to install), a C API with no code generation, and components that are designed together.
 
 ## What can it not do?
 
 - **Screen readers.** There is no accessibility tree. Blind users cannot use a CUI app.
 - **All of the keyboard.** Most components work from the keyboard and each page lists the keys. Some still need a pointer, such as the rating and the reorderable list; the [README](../README.md#limitations) lists them.
-- **Complex scripts everywhere.** Arabic-script shaping and bidirectional text are an optional, experimental build option for static text, and editing such text is not supported. CJK needs a fallback font that you add.
+- **Complex scripts everywhere.** Arabic-script shaping and bidirectional text are an optional, experimental build option for static text and single-line text fields; editing such text in a multi-line text area is not supported. CJK draws once you call `cui_font_add_system_fallback` or set `cui_ctx_desc.load_system_cjk`; the built-in fonts stay Latin-only so that apps without CJK text don't pay for the face.
 - **Inline input-method composition with GLFW.** With the other backends the text being composed shows in the field; GLFW has no API for it, so there it shows in the input method's window. On X11 it shows in the field when the input method supports on-the-spot composition (`XIMPreeditCallbacks`), and in its own window at the caret when it does not.
-- **Native Wayland, Android and iOS.** On Wayland use the SDL2 or GLFW backend, or XWayland. There is no platform layer for phones.
+- **Android and iOS, fully.** Their backends are experimental: they build with the NDK and Xcode and map touch to the mouse, but have had little testing on devices. See [Getting started](getting-started.md).
 
 ## Is it ready for real use?
 
@@ -47,7 +47,7 @@ Most of it is written by AI models under the maintainer's direction. Every commi
 
 ## How small is it, really?
 
-`examples/hello`, a window with a few components, is about 250 KB on Linux as a stripped executable, with the fonts and icons inside. The whole library with every component is about 1,130 KB. An app carries only the components it calls, provided it is linked the way [Getting started](getting-started.md) shows. CI builds the guide's commands and fails if the result grows past its limit.
+`examples/hello`, a window with a few components, is about 270 KB on Linux as a stripped executable, with the fonts and icons inside. The whole library with every component is about 1,300 KB. An app carries only the components it calls, provided it is linked the way [Getting started](getting-started.md) shows. CI builds the guide's commands and fails if the result grows past its limit.
 
 ## Does it work from C++?
 

@@ -2,6 +2,9 @@
  * number field. Supports selection with mouse and keyboard, word jumps,
  * clipboard, undo/redo, placeholder, clear button and IME positioning. */
 #include "cui_internal.h"
+#ifdef CUI_TEXT_SHAPING
+#include "cui_bidi.h"
+#endif
 
 
 /* cui_edit_state and CUI__UNDO_MAX live in cui_internal.h (the code editor shares them) */
@@ -42,17 +45,199 @@ static int cui__cp_count(const char *s, int len) {
     return n;
 }
 
+/* byte offset of the cp-th code point in s: track the byte offset of each
+ * complete code point separately from the code point count, so a position
+ * after a multibyte character returns the right offset instead of falling
+ * through to the byte-zero replacement; -1 when cp is not on a code point */
+static int cui__cp_to_byte(const char *s, int cp) {
+    int i = 0, seen = 0;
+    while (s[i]) {
+        if (((unsigned char)s[i] & 0xC0) != 0x80) {
+            if (seen == cp) return i;
+            seen++;
+        }
+        i++;
+    }
+    return seen == cp ? i : -1;
+}
 
+
+/** Width of the first off bytes of a line, measured as bullets when the text is masked. */
 static float cui__x_at(cui_ctx *ui, const cui__edit_paint *p, const char *line, int line_len, int off) {
     if (p->password) {
+        /* every painted bullet counts: longer masks than the stack buffer go to frame memory */
         char tmp[1024];
-        int cps = cui__cp_count(line, off);
-        int n = cui__edit_mask(tmp, sizeof tmp, cps);
-        return cui__text_width(ui, p->font, p->size, tmp, n, false);
+        int cps = cui__cp_count(line, off), cap = cps * 3 + 4;
+        char *mask = cap <= (int)sizeof tmp ? tmp : cui__frame_alloc(ui, (size_t)cap);
+        int n = cui__edit_mask(mask, cap, cps);
+        return cui__text_width(ui, p->font, p->size, mask, n, false);
     }
     (void)line_len;
     return cui__text_width(ui, p->font, p->size, line, off, false);
 }
+
+/** Text offset nearest to x in one line. A masked line is masked once and searched by
+ * bullet count, since its width grows with every bullet. */
+static int cui__edit_hit(cui_ctx *ui, const cui__edit_paint *p, const char *line, int line_len, float x) {
+    if (!p->password) return cui__text_hit(ui, p->font, p->size, line, line_len, x);
+    int cps = cui__cp_count(line, line_len), cap = cps * 3 + 4;
+    char *mask = cui__frame_alloc(ui, (size_t)cap);
+    cui__edit_mask(mask, cap, cps);
+    int lo = 0, hi = cps;   /* the fewest bullets that reach x */
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (cui__text_width(ui, p->font, p->size, mask, mid * 3, false) < x) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo > 0) {   /* the bullet boundary before it may be nearer */
+        float before = cui__text_width(ui, p->font, p->size, mask, (lo - 1) * 3, false);
+        float at = cui__text_width(ui, p->font, p->size, mask, lo * 3, false);
+        if (x - before <= at - x) lo--;
+    }
+    int pos = 0;
+    for (int k = 0; k < lo; k++) pos = cui__utf8_next(line, line_len, pos);
+    return pos;
+}
+
+/** What a line paints: the text itself, or one bullet per code point in frame memory. */
+static const char *cui__edit_masked(cui_ctx *ui, const cui__edit_paint *p, const char *line, int line_len, int *shown_len) {
+    *shown_len = line_len;
+    if (!p->password) return line;
+    char *mask = cui__frame_alloc(ui, (size_t)line_len * 3 + 4);
+    *shown_len = cui__edit_mask(mask, line_len * 3 + 4, cui__cp_count(line, line_len));
+    return mask;
+}
+
+#ifdef CUI_TEXT_SHAPING
+/* ---- single line with right-to-left or mixed text ----
+ * Such a line is shaped once into caret cells (cui__edit_line); the caret, the mouse, the arrows, Delete,
+ * the selection and the scroll all follow that model. Latin-only text, masked passwords and the text area keep
+ * the code above. */
+
+static int cui__el_index(const cui_edit_line *L, int pos) {   /* boundary number of byte offset pos; inside a grapheme: the next one */
+    int lo = 0, hi = L->n;
+    while (lo < hi) {
+        int m = (lo + hi) / 2;
+        if (L->cell[m].a < pos) lo = m + 1; else hi = m;
+    }
+    return lo;
+}
+
+static int cui__el_offset(const cui_edit_line *L, int j) { return j >= L->n ? L->len : L->cell[j].a; }
+
+float cui__el_caret_x(const cui_edit_line *L, int pos) {
+    int j = cui__el_index(L, pos);
+    int base = L->base ? 1 : 0;
+    /* the caret sits on the edge of the neighbour with the lower bidi level: the line's own edge at either end */
+    float pe, ne;
+    int pl, nl;
+    if (j == 0) { pl = base; pe = base ? L->width : 0; }
+    else { const cui_edit_cell *c = &L->cell[j - 1]; pl = c->level; pe = (pl & 1) ? c->l : c->r; }
+    if (j >= L->n) { nl = base; ne = base ? 0 : L->width; }
+    else { const cui_edit_cell *c = &L->cell[j]; nl = c->level; ne = (nl & 1) ? c->r : c->l; }
+    return pl <= nl ? pe : ne;
+}
+
+int cui__el_hit(const cui_edit_line *L, float x) {
+    int best = 0;
+    float bestd = 1e30f;
+    for (int j = 0; j <= L->n; j++) {
+        float d = fabsf(cui__el_caret_x(L, cui__el_offset(L, j)) - x);
+        if (d < bestd) { bestd = d; best = j; }
+    }
+    return cui__el_offset(L, best);
+}
+
+int cui__el_step(const cui_edit_line *L, int pos, int dir) {
+    int j = cui__el_index(L, pos) + (dir > 0 ? 1 : -1);
+    return cui__el_offset(L, CUI_CLAMP(j, 0, L->n));
+}
+
+int cui__el_spans(const cui_edit_line *L, int s0, int s1, cui_edit_span *out, int cap) {
+    int j0 = cui__el_index(L, s0), j1 = cui__el_index(L, s1), n = 0;
+    for (int j = j0; j < j1 && n < cap; j++) {
+        cui_edit_span b = { L->cell[j].l, L->cell[j].r };
+        int k = n++;
+        while (k > 0 && out[k - 1].l > b.l) { out[k] = out[k - 1]; k--; }
+        out[k] = b;
+    }
+    int m = 0;
+    for (int k = 0; k < n; k++) {   /* boxes that touch become one */
+        if (m > 0 && out[k].l <= out[m - 1].r + 0.01f) out[m - 1].r = CUI_MAX(out[m - 1].r, out[k].r);
+        else out[m++] = out[k];
+    }
+    return m;
+}
+
+typedef struct { bool on; cui_edit_line line; } cui__fieldline;
+
+/* Base direction of a field: the context's when it is right-to-left, else the first strong letter, else left-to-right. */
+static int cui__field_base(const char *buf, int len, bool rtl_ctx) {
+    if (rtl_ctx) return 1;
+    for (int at = 0; at < len;) {
+        uint32_t cp;
+        at += cui__utf8_decode(buf + at, len - at, &cp);
+        int d = cui__bidi_strong_direction(cp);
+        if (d >= 0) return d;
+    }
+    return 0;
+}
+
+/* Builds the model when the text needs it: right-to-left or joiner characters, or no text in a right-to-left context. */
+static bool cui__field_model(cui_ctx *ui, const char *buf, int len, bool rtl_ctx, cui_font font, float size, cui__fieldline *m) {
+    memset(m, 0, sizeof *m);
+    if (len > 0 ? !cui__text_has_rtl(buf, len) : !rtl_ctx) return false;
+    m->on = cui__edit_line(ui, font, size, buf, len, cui__field_base(buf, len, rtl_ctx), &m->line);
+    return m->on;
+}
+
+/* Where the line's left edge is: left-to-right text starts at the area's left and scrolls left; right-to-left
+ * text starts at its right and scroll_x moves it back to the right (scroll_x is the distance past the start). */
+static float cui__field_origin(const cui__fieldline *m, cui_rect area, float scroll_x) {
+    return m->line.base ? area.x + area.w - m->line.width + scroll_x : area.x - scroll_x;
+}
+#endif
+
+#ifdef CUI_TEXT_SHAPING
+/* The single line of a right-to-left or mixed field: selection boxes, the text, the caret, all from the caret
+ * model. False when the text does not need it; the caller then paints the plain way. */
+static bool cui__paint_edit_shaped(cui_ctx *ui, cui_node *n, const cui__edit_paint *p, int s0, int s1) {
+    cui_rect r = n->rect;
+    float fh = cui__font_line_height(ui, p->font, p->size);
+    float y = r.y + (r.h - fh) * 0.5f;
+    cui__fieldline m;
+    if (p->password || !cui__field_model(ui, p->buf, p->len, n->rtl, p->font, p->size, &m)) return false;
+    float x = cui__field_origin(&m, r, p->scroll_x);
+    if (p->focused && s1 > s0) {
+        cui_edit_span *sp = cui__frame_alloc(ui, sizeof *sp * (size_t)CUI_MAX(m.line.n, 1));
+        int count = sp ? cui__el_spans(&m.line, s0, s1, sp, m.line.n) : 0;
+        for (int k = 0; k < count; k++) {
+            cui_rect sr = { x + sp[k].l, r.y + (r.h - fh) * 0.5f - 1, sp[k].r - sp[k].l, fh + 2 };
+            cui_draw_rect(ui, sr, CUI_CORNERS(3), p->selection);
+        }
+    }
+    const char *saved = ui->text_paragraph;
+    cui_direction direction = ui->text_direction;
+    ui->text_paragraph = NULL;
+    ui->text_direction = m.line.base ? CUI_DIRECTION_RTL : CUI_DIRECTION_LTR;
+    ui->text_unshaped = false;   /* the model and the drawing shape the same line the same way */
+    cui__draw_text_line(ui, p->font, p->size, x, y, p->text, p->buf, p->len, false);
+    ui->text_unshaped = true;
+    ui->text_paragraph = saved;
+    ui->text_direction = direction;
+    if (p->focused && s1 == s0) {
+        float blink = 0.5f + 0.5f * cosf((float)p->caret_phase * 2.0f * CUI_PI / 1.06f);
+        float a = blink > 0.35f ? 1.0f : 0.0f;
+        if (p->caret_phase < 0.5) a = 1;
+        float cx = x + cui__el_caret_x(&m.line, p->cursor);
+        /* the caret at either end of the line stays inside the field */
+        float left = CUI_CLAMP(roundf(cx * ui->scale) / ui->scale - 0.5f, r.x, CUI_MAX(r.x, r.x + r.w - 1.5f));
+        cui_rect cr = { left, r.y + (r.h - fh) * 0.5f, 1.5f, fh };
+        cui_draw_rect(ui, cr, CUI_CORNERS(0.75f), cui_alpha(p->caret, a));
+    }
+    return true;
+}
+#endif
 
 /* One line with the composition inserted at `at` (a byte offset in line):
  * the text before it, the composition underlined, the rest after it, and the
@@ -81,7 +266,12 @@ static int cui__atom_at(const cui__edit_paint *p, const char *line, int len, int
 /* One line of the text, its atoms marked (cui_input_opts.atom_color): a light tint of the color behind each, its
  * text in the color; the rest as the text. An atom the wrap cut in two stays plain. */
 static void cui__draw_edit_line(cui_ctx *ui, const cui__edit_paint *p, float x, float y, float fh, const char *line, int len) {
-    if (!p->natoms || p->atom_color.a == 0 || p->password) { cui__draw_text_line(ui, p->font, p->size, x, y, p->text, line, len, false); return; }
+    if (!p->natoms || p->atom_color.a == 0 || p->password) {
+        int n;
+        const char *shown = cui__edit_masked(ui, p, line, len, &n);
+        cui__draw_text_line(ui, p->font, p->size, x, y, p->text, shown, n, false);
+        return;
+    }
     int run = 0;
     for (int i = 0; i < len;) {
         int al = cui__atom_at(p, line, len, i);
@@ -97,6 +287,7 @@ static void cui__draw_edit_line(cui_ctx *ui, const cui__edit_paint *p, float x, 
     if (run < len) cui__draw_text_line(ui, p->font, p->size, x + cui__text_width(ui, p->font, p->size, line, run, false), y, p->text, line + run, len - run, false);
 }
 
+/** Paint the text, masked or not, with its selection, caret and placeholder. */
 static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
     bool unshaped = ui->text_unshaped;
     cui__edit_paint *p = data;
@@ -124,40 +315,37 @@ static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
     if (!p->multiline) {
         float y = r.y + (r.h - fh) * 0.5f;
         float x = r.x - p->scroll_x;
-        const char *shown = p->buf;
-        int shown_len = p->len;
-        char *mask = NULL;
-        if (p->password) {
-            mask = cui__frame_alloc(ui, (size_t)p->len * 3 + 4);
-            shown_len = cui__edit_mask(mask, p->len * 3 + 4, cui__cp_count(p->buf, p->len));
-            shown = mask;
-        }
         if (p->preedit) {
             cui__paint_preedit_line(ui, p, x, y, fh, p->buf, p->len, p->cursor);
             cui_pop_clip(ui);
             ui->text_unshaped = unshaped;
             return;
         }
-        if (p->focused && s1 > s0) {
-            float a = cui__x_at(ui, p, p->buf, p->len, s0), b = cui__x_at(ui, p, p->buf, p->len, s1);
-            cui_rect sr = { x + a, r.y + (r.h - fh) * 0.5f - 1, b - a, fh + 2 };
-            cui_draw_rect(ui, sr, CUI_CORNERS(3), p->selection);
-        }
-        if (p->password) cui__draw_text_line(ui, p->font, p->size, x, y, p->text, shown, shown_len, false);
-        else cui__draw_edit_line(ui, p, x, y, fh, shown, shown_len);
-        if (p->focused && s1 == s0) {
-            float blink = 0.5f + 0.5f * cosf((float)p->caret_phase * 2.0f * CUI_PI / 1.06f);
-            float a = blink > 0.35f ? 1.0f : 0.0f;
-            if (p->caret_phase < 0.5) a = 1;
-            float cx = x + cui__x_at(ui, p, p->buf, p->len, p->cursor);
-            if (p->cursor == 0) cx -= 1.0f;   /* stand clear of the first glyph or the placeholder */
-            cui_rect cr = { roundf(cx * ui->scale) / ui->scale - 0.5f, r.y + (r.h - fh) * 0.5f, 1.5f, fh };
-            /* At offset 0 the bar sits left of the text clip (that is where "stand clear of
-             * the first glyph" puts it), so draw it against the field's clip instead. */
-            bool outside = cr.x < r.x;
-            if (outside) cui_pop_clip(ui);
-            cui_draw_rect(ui, cr, CUI_CORNERS(0.75f), cui_alpha(p->caret, a));
-            if (outside) cui_push_clip(ui, r);
+        bool shaped = false;
+#ifdef CUI_TEXT_SHAPING
+        shaped = cui__paint_edit_shaped(ui, n, p, s0, s1);
+#endif
+        if (!shaped) {
+            if (p->focused && s1 > s0) {
+                float a = cui__x_at(ui, p, p->buf, p->len, s0), b = cui__x_at(ui, p, p->buf, p->len, s1);
+                cui_rect sr = { x + a, r.y + (r.h - fh) * 0.5f - 1, b - a, fh + 2 };
+                cui_draw_rect(ui, sr, CUI_CORNERS(3), p->selection);
+            }
+            cui__draw_edit_line(ui, p, x, y, fh, p->buf, p->len);
+            if (p->focused && s1 == s0) {
+                float blink = 0.5f + 0.5f * cosf((float)p->caret_phase * 2.0f * CUI_PI / 1.06f);
+                float a = blink > 0.35f ? 1.0f : 0.0f;
+                if (p->caret_phase < 0.5) a = 1;
+                float cx = x + cui__x_at(ui, p, p->buf, p->len, p->cursor);
+                if (p->cursor == 0) cx -= 1.0f;   /* stand clear of the first glyph or the placeholder */
+                cui_rect cr = { roundf(cx * ui->scale) / ui->scale - 0.5f, r.y + (r.h - fh) * 0.5f, 1.5f, fh };
+                /* At offset 0 the bar sits left of the text clip (that is where "stand clear of
+                 * the first glyph" puts it), so draw it against the field's clip instead. */
+                bool outside = cr.x < r.x;
+                if (outside) cui_pop_clip(ui);
+                cui_draw_rect(ui, cr, CUI_CORNERS(0.75f), cui_alpha(p->caret, a));
+                if (outside) cui_push_clip(ui, r);
+            }
         }
     } else {
         float y0 = r.y - p->scroll_y;
@@ -172,8 +360,8 @@ static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
                 int a0 = CUI_MAX(s0, L->start), a1 = CUI_MIN(s1, L->end);
                 bool extends = s1 > L->end && k < p->line_count - 1;
                 if (a1 > a0 || (extends && a0 <= L->end && s0 <= L->end)) {
-                    float xa = cui__text_width(ui, p->font, p->size, line, a0 - L->start, false);
-                    float xb = cui__text_width(ui, p->font, p->size, line, CUI_MAX(a1, a0) - L->start, false) + (extends ? 4 : 0);
+                    float xa = cui__x_at(ui, p, line, ll, a0 - L->start);
+                    float xb = cui__x_at(ui, p, line, ll, CUI_MAX(a1, a0) - L->start) + (extends ? 4 : 0);
                     cui_rect sr = { r.x + xa, ly, xb - xa, p->line_h };
                     cui_draw_rect(ui, sr, CUI_CORNERS(2), p->selection);
                 }
@@ -199,7 +387,7 @@ static void cui__paint_edit(cui_ctx *ui, cui_node *n, void *data) {
                 if (here) {
                     float blink = 0.5f + 0.5f * cosf((float)p->caret_phase * 2.0f * CUI_PI / 1.06f);
                     float a = (blink > 0.35f || p->caret_phase < 0.5) ? 1.0f : 0.0f;
-                    float cx = r.x + cui__text_width(ui, p->font, p->size, line, p->cursor - L->start, false);
+                    float cx = r.x + cui__x_at(ui, p, line, ll, p->cursor - L->start);
                     cui_rect cr = { roundf(cx * ui->scale) / ui->scale - 0.5f, ty, 1.5f, fh };
                     cui_draw_rect(ui, cr, CUI_CORNERS(0.75f), cui_alpha(p->caret, a));
                 }
@@ -343,8 +531,43 @@ const char *cui__edit_shown(cui_ctx *ui, bool composing, const char *buf, int le
     return s;
 }
 
-/* Lines for a multi-line layout at the given width. */
-int cui__edit_lines(cui_ctx *ui, cui_font f, float size, const char *buf, int len, float width, cui_text_layout_line **out) {
+/** Masked lines break at newlines and after as many bullets as fit, so they
+ * show neither the words nor their lengths. Lines stay contiguous for caret math. */
+static int cui__edit_masked_lines(cui_ctx *ui, cui_font f, float size, const char *buf, int len, float width, cui_text_layout_line **out) {
+    float bullet = cui__text_width(ui, f, size, "\xE2\x80\xA2", 3, false);
+    int per = bullet > 0 ? (int)(width / bullet) : len;
+    if (per < 1) per = 1;
+    int n = 1, cps = 0;
+    for (int i = 0; i < len; i = cui__utf8_next(buf, len, i)) {
+        if (buf[i] == '\n') { n++; cps = 0; }
+        else if (cps == per) { n++; cps = 1; }
+        else cps++;
+    }
+    cui_text_layout_line *lines = cui__frame_alloc(ui, sizeof(cui_text_layout_line) * (size_t)n);
+    int k = 0, start = 0;
+    cps = 0;
+    for (int i = 0; i < len; i = cui__utf8_next(buf, len, i)) {
+        if (buf[i] == '\n') {
+            lines[k++] = (cui_text_layout_line){ start, i, (float)cps * bullet };
+            start = i + 1;
+            cps = 0;
+            continue;
+        }
+        if (cps == per) {
+            lines[k++] = (cui_text_layout_line){ start, i, (float)cps * bullet };
+            start = i;
+            cps = 0;
+        }
+        cps++;
+    }
+    lines[k++] = (cui_text_layout_line){ start, len, (float)cps * bullet };
+    *out = lines;
+    return k;
+}
+
+/** Lines for a multi-line layout at the given width, masked ones by code point. */
+int cui__edit_lines(cui_ctx *ui, cui_font f, float size, const char *buf, int len, float width, bool password, cui_text_layout_line **out) {
+    if (password) return cui__edit_masked_lines(ui, f, size, buf, len, width > 0 ? width : 1, out);
     return cui__edit_lines_composing(ui, f, size, buf, len, width, -1, 0, out);
 }
 
@@ -391,6 +614,10 @@ typedef struct {
     bool shift, word_mod, line_mod, prim;
     bool moved, edited, vertical;
     const char *const *atoms; int natoms;   /* cui_input_opts.atoms */
+#ifdef CUI_TEXT_SHAPING
+    bool area_rtl;                       /* the area's direction last frame */
+    cui__fieldline fl;                   /* caret cells of a right-to-left or mixed single line */
+#endif
 } cui__edit_frame;
 
 /* ---- atoms: strings that edit as one piece ---- */
@@ -449,7 +676,7 @@ static void cui__edit_replace_selection(cui__edit_frame *c, const char *text, in
     c->edited = true;
 }
 
-/* the pointer: place the caret, select by dragging, words on a double click, all on a triple */
+/** The pointer: place the caret, select by dragging, words on a double click, all on a triple. */
 static void cui__edit_pointer(cui__edit_frame *c, cui_interact r) {
     cui_ctx *ui = c->ui;
     cui_edit_state *e = c->e;
@@ -459,25 +686,17 @@ static void cui__edit_pointer(cui__edit_frame *c, cui_interact r) {
     int pos;
     if (!c->multiline) {
         float x = ui->mx - c->area.x + e->scroll_x;
-        if (c->password) {
-            /* walk code points */
-            int p = 0, best = 0;
-            float bestd = 1e9f;
-            for (;;) {
-                float px = cui__x_at(ui, &c->measure, buf, len, p);
-                float dd = fabsf(px - x);
-                if (dd < bestd) { bestd = dd; best = p; }
-                if (p >= len) break;
-                p = cui__utf8_next(buf, len, p);
-            }
-            pos = best;
-        } else pos = cui__text_hit(ui, c->font, c->size, buf, len, x);
+#ifdef CUI_TEXT_SHAPING
+        if (c->fl.on) pos = cui__el_hit(&c->fl.line, ui->mx - cui__field_origin(&c->fl, c->area, e->scroll_x));
+        else
+#endif
+        pos = cui__edit_hit(ui, &c->measure, buf, len, x);
     } else {
         float y = ui->my - c->area.y + e->scroll_y;
         int ln = (int)floorf(y / c->line_h);
         ln = CUI_CLAMP(ln, 0, c->nlines - 1);
         cui_text_layout_line *L = &c->lines[ln];
-        pos = L->start + cui__text_hit(ui, c->font, c->size, buf + L->start, L->end - L->start, ui->mx - c->area.x);
+        pos = L->start + cui__edit_hit(ui, &c->measure, buf + L->start, L->end - L->start, ui->mx - c->area.x);
         if (pos > L->end) pos = L->end;
         if (ln < c->nlines - 1 && pos == L->end && L->end == c->lines[ln + 1].start && pos > L->start) pos = cui__utf8_prev(buf, pos);
     }
@@ -499,36 +718,55 @@ static void cui__edit_pointer(cui__edit_frame *c, cui_interact r) {
     e->preferred_x = -1;
 }
 
-/* arrows, Home, End and select all */
+/* the caret one character on: a grapheme with its marks and joiners in the shaped line, else a code point */
+static int cui__edit_char_step(const cui__edit_frame *c, bool back) {
+#ifdef CUI_TEXT_SHAPING
+    if (c->fl.on) return cui__el_step(&c->fl.line, c->e->cursor, back ? -1 : 1);
+#endif
+    return back ? cui__utf8_prev(c->buf, c->e->cursor) : cui__utf8_next(c->buf, c->len, c->e->cursor);
+}
+
+/* one Left or Right press; `back` is toward the start of the text */
+static void cui__edit_arrow(cui__edit_frame *c, bool back, int s0, int s1) {
+    cui_edit_state *e = c->e;
+    if (!c->shift && s1 > s0 && !c->word_mod) { e->cursor = e->anchor = back ? s0 : s1; c->moved = true; return; }
+    int to;
+    if (c->line_mod) to = back ? 0 : c->len;
+    else if (c->word_mod) to = back ? cui__word_left(c->buf, e->cursor) : cui__word_right(c->buf, c->len, e->cursor);
+    else to = cui__edit_char_step(c, back);
+    cui__edit_move(c, to);
+}
+
+/** Arrows, Home, End and select all. */
 static void cui__edit_move_keys(cui__edit_frame *c) {
     cui_ctx *ui = c->ui;
     cui_edit_state *e = c->e;
     const char *buf = c->buf;
     int len = c->len;
-    bool shift = c->shift, word_mod = c->word_mod, line_mod = c->line_mod;
     int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
-    for (int rep = cui_key_pressed(ui, CUI_KEY_LEFT) ? ui->kpressed[CUI_KEY_LEFT] : 0; rep > 0; rep--) {
-        if (!shift && s1 > s0 && !word_mod) { e->cursor = e->anchor = s0; c->moved = true; continue; }
-        cui__edit_move(c, line_mod ? 0 : word_mod ? cui__word_left(buf, e->cursor) : cui__utf8_prev(buf, e->cursor));
-    }
-    for (int rep = cui_key_pressed(ui, CUI_KEY_RIGHT) ? ui->kpressed[CUI_KEY_RIGHT] : 0; rep > 0; rep--) {
-        if (!shift && s1 > s0 && !word_mod) { e->cursor = e->anchor = s1; c->moved = true; continue; }
-        cui__edit_move(c, line_mod ? len : word_mod ? cui__word_right(buf, len, e->cursor) : cui__utf8_next(buf, len, e->cursor));
-    }
+    /* in right-to-left text the arrows follow the reading order, not the screen: Left goes forward */
+    bool left_is_forward = false;
+#ifdef CUI_TEXT_SHAPING
+    left_is_forward = c->fl.on && c->fl.line.base;
+#endif
+    for (int rep = cui_key_pressed(ui, CUI_KEY_LEFT) ? ui->kpressed[CUI_KEY_LEFT] : 0; rep > 0; rep--)
+        cui__edit_arrow(c, !left_is_forward, s0, s1);
+    for (int rep = cui_key_pressed(ui, CUI_KEY_RIGHT) ? ui->kpressed[CUI_KEY_RIGHT] : 0; rep > 0; rep--)
+        cui__edit_arrow(c, left_is_forward, s0, s1);
     c->vertical = c->multiline && (cui_key_pressed(ui, CUI_KEY_UP) || cui_key_pressed(ui, CUI_KEY_DOWN));
     if (c->vertical) {
         cui_text_layout_line *lines = c->lines;
         int nlines = c->nlines;
         int ln = cui__line_of(lines, nlines, e->cursor);
         cui_text_layout_line *L = &lines[ln];
-        float x = e->preferred_x >= 0 ? e->preferred_x : cui__text_width(ui, c->font, c->size, buf + L->start, e->cursor - L->start, false);
+        float x = e->preferred_x >= 0 ? e->preferred_x : cui__x_at(ui, &c->measure, buf + L->start, L->end - L->start, e->cursor - L->start);
         int dir = cui_key_pressed(ui, CUI_KEY_UP) ? -1 : 1;
         int target = ln + dir;
         if (target < 0) cui__edit_move(c, 0);
         else if (target >= nlines) cui__edit_move(c, len);
         else {
             cui_text_layout_line *T = &lines[target];
-            int pos = T->start + cui__text_hit(ui, c->font, c->size, buf + T->start, T->end - T->start, x);
+            int pos = T->start + cui__edit_hit(ui, &c->measure, buf + T->start, T->end - T->start, x);
             if (target < nlines - 1 && pos == T->end && T->end == lines[target + 1].start && pos > T->start) pos = cui__utf8_prev(buf, pos);
             cui__edit_move(c, pos);
         }
@@ -543,7 +781,10 @@ static void cui__edit_move_keys(cui__edit_frame *c) {
             cui_text_layout_line *lines = c->lines;
             int ln = cui__line_of(lines, c->nlines, e->cursor);
             int end = lines[ln].end;
-            if (ln < c->nlines - 1 && end == lines[ln + 1].start && end > lines[ln].start && buf[end - 1] == ' ') end--;
+            /* A soft break the next line starts at belongs to that line: stop before it, after a
+             * space where words wrap, or before the last character where masked text breaks. */
+            if (ln < c->nlines - 1 && end == lines[ln + 1].start && end > lines[ln].start && (c->password || buf[end - 1] == ' '))
+                end = cui__utf8_prev(buf, end);
             cui__edit_move(c, end);
         } else cui__edit_move(c, len);
     }
@@ -577,6 +818,21 @@ static void cui__edit_clipboard(cui__edit_frame *c) {
     }
 }
 
+/* where Delete stops: the end of the word, or the end of the character with its marks and joiners.
+ * `stale`: the text changed this frame, so the shaped line is rebuilt first. */
+static int cui__edit_delete_end(cui__edit_frame *c, bool stale) {
+    cui_edit_state *e = c->e;
+#ifdef CUI_TEXT_SHAPING
+    if (c->fl.on && !c->word_mod) {
+        if (stale) cui__field_model(c->ui, c->buf, c->len, c->area_rtl, c->font, c->size, &c->fl);
+        if (c->fl.on) return cui__el_step(&c->fl.line, e->cursor, 1);
+    }
+#else
+    (void)stale;
+#endif
+    return c->word_mod ? cui__word_right(c->buf, c->len, e->cursor) : cui__utf8_next(c->buf, c->len, e->cursor);
+}
+
 /* undo and redo, Backspace, Delete, Enter in a text area, and typed text */
 static void cui__edit_typing(cui__edit_frame *c, cui__edit_result *res) {
     cui_ctx *ui = c->ui;
@@ -606,7 +862,7 @@ static void cui__edit_typing(cui__edit_frame *c, cui__edit_result *res) {
         cui__undo_push_kind(ui, e, buf, s1 > s0 ? 3 : 2);
         if (s1 > s0) { cui__atoms_grow(c, &s0, &s1); cui__delete_range(buf, &c->len, s0, s1); e->cursor = e->anchor = s0; }
         else if (e->cursor < c->len) {
-            int to = c->word_mod ? cui__word_right(buf, c->len, e->cursor) : cui__utf8_next(buf, c->len, e->cursor), from = e->cursor;
+            int from = e->cursor, to = cui__edit_delete_end(c, c->edited || res->changed);
             cui__atoms_grow(c, &from, &to);
             cui__delete_range(buf, &c->len, from, to);
             e->cursor = e->anchor = from;
@@ -625,7 +881,7 @@ static void cui__edit_typing(cui__edit_frame *c, cui__edit_result *res) {
     }
 }
 
-/* scroll so the caret stays in view, and tell the input method where it is */
+/** Scroll so the caret stays in view, and tell the input method where it is. */
 static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *res) {
     cui_ctx *ui = c->ui;
     cui_edit_state *e = c->e;
@@ -639,6 +895,15 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
         float pre = composing ? cui__text_width(ui, c->font, c->size, ui->preedit.text, ui->preedit.len, false) : 0;
         float cx = cui__x_at(ui, &c->measure, c->buf, len, e->cursor) + (composing ? cui__text_width(ui, c->font, c->size, ui->preedit.text, ui->preedit.caret, false) : 0);
         float full = cui__x_at(ui, &c->measure, c->buf, len, len) + pre;
+#ifdef CUI_TEXT_SHAPING
+        c->fl.on = false;
+        if (!c->password && !composing) cui__field_model(ui, c->buf, len, c->area_rtl, c->font, c->size, &c->fl);   /* the text may have changed; a composition is laid out the plain way */
+        if (c->fl.on) {   /* distances from the start edge, so a right-to-left line scrolls the same way */
+            cx = cui__el_caret_x(&c->fl.line, e->cursor);
+            full = c->fl.line.width;
+            if (c->fl.line.base) cx = full - cx;
+        }
+#endif
         if (area.w > 0) {
             if (cx - e->scroll_x > area.w - 2) e->scroll_x = cx - area.w + 2;
             if (cx - e->scroll_x < 0) e->scroll_x = cx;
@@ -647,7 +912,8 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
     } else if (area.h > 0) {
         int shown_len, at;
         const char *shown = cui__edit_shown(ui, composing, c->buf, len, e->cursor, &shown_len, &at);
-        if (res->changed || composing) c->nlines = cui__edit_lines_composing(ui, c->font, c->size, shown, shown_len, area.w, at, ui->preedit.len, &c->lines);
+        if (composing) c->nlines = cui__edit_lines_composing(ui, c->font, c->size, shown, shown_len, area.w, at, ui->preedit.len, &c->lines);
+        else if (res->changed) c->nlines = cui__edit_lines(ui, c->font, c->size, c->buf, len, area.w, c->password, &c->lines);
         if (res->changed || c->moved || e->selecting || composing) {   /* follow the caret only when it moved (or composes) */
             int ln = cui__line_of(c->lines, c->nlines, caret);
             float cy = ln * c->line_h;
@@ -659,14 +925,18 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
     }
     if (ui->platform.set_text_input_rect) {
         cui_rect cr = area;
-        if (!c->multiline) cr.x = area.x + cui__x_at(ui, &c->measure, c->buf, len, e->cursor) - e->scroll_x
-                                  + (composing ? cui__text_width(ui, c->font, c->size, ui->preedit.text, ui->preedit.caret, false) : 0);
-        else if (c->nlines > 0) {   /* the caret's line, so the candidate list opens under it, not under the whole area */
+        if (!c->multiline) {
+            cr.x = area.x + cui__x_at(ui, &c->measure, c->buf, len, e->cursor) - e->scroll_x
+                 + (composing ? cui__text_width(ui, c->font, c->size, ui->preedit.text, ui->preedit.caret, false) : 0);
+#ifdef CUI_TEXT_SHAPING
+            if (c->fl.on) cr.x = cui__field_origin(&c->fl, area, e->scroll_x) + cui__el_caret_x(&c->fl.line, e->cursor);
+#endif
+        } else if (c->nlines > 0) {   /* the caret's line, so the candidate list opens under it, not under the whole area */
             int shown_len;
             const char *shown = cui__edit_shown(ui, composing, c->buf, len, e->cursor, &shown_len, NULL);
             int ln = cui__line_of(c->lines, c->nlines, caret);
             const cui_text_layout_line *L = &c->lines[ln];
-            cr.x = area.x + cui__text_width(ui, c->font, c->size, shown + L->start, caret - L->start, false);
+            cr.x = area.x + cui__x_at(ui, &c->measure, shown + L->start, L->end - L->start, caret - L->start);
             cr.y = area.y + (float)ln * c->line_h - e->scroll_y;
             cr.h = c->line_h;
         }
@@ -677,13 +947,14 @@ static void cui__edit_follow_caret(cui__edit_frame *c, const cui__edit_result *r
 
 /** Report focus loss in the same frame so a second Escape can reach a dialog. */
 static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *e, char *buf, size_t cap,
-                                        bool multiline, bool password, bool read_only, cui_rect area,
-                                        cui_font font, float size, float line_h, cui_interact r, const cui_input_opts *o) {
+                                        bool multiline, bool password, bool read_only, bool pw_field, cui_rect area,
+                                        cui_font font, float size, float line_h, cui_interact r, bool area_rtl, const cui_input_opts *o) {
     cui__edit_result res;
     memset(&res, 0, sizeof res);
     int len = (int)strlen(buf);
     if (e->cursor > len) e->cursor = len;
     if (e->anchor > len) e->anchor = len;
+    (void)area_rtl;
     bool focused = ui->focus == id;
     if (focused && !e->had_focus) res.gained = true;
     if (!focused && e->had_focus) res.blurred = true;
@@ -701,7 +972,11 @@ static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *
     c.multiline = multiline; c.password = password; c.read_only = read_only;
     c.area = area; c.font = font; c.size = size; c.line_h = line_h;
     c.measure.font = font; c.measure.size = size; c.measure.password = password;
-    if (multiline) c.nlines = cui__edit_lines(ui, font, size, buf, len, area.w, &c.lines);
+    if (multiline) c.nlines = cui__edit_lines(ui, font, size, buf, len, area.w, password, &c.lines);
+#ifdef CUI_TEXT_SHAPING
+    c.area_rtl = area_rtl;
+    if (!multiline && !password) cui__field_model(ui, buf, len, area_rtl, font, size, &c.fl);
+#endif
     c.atoms = o ? o->atoms : NULL; c.natoms = o && o->atoms ? o->atom_count : 0;
     int was_cursor = e->cursor;
 
@@ -718,6 +993,73 @@ static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *
     c.line_mod = false;
 #endif
     c.prim = (mods & CUI_MOD_PRIMARY) != 0;
+
+    /* pending IME edits from the platform layer, applied before anything else this frame */
+    if (ui->ime.replace.set && !read_only) {
+        char tmp[256];
+        int n = (int)strlen(ui->ime.text);
+        if (n > (int)sizeof tmp - 1) n = (int)sizeof tmp - 1;
+        memcpy(tmp, ui->ime.text, (size_t)n); tmp[n] = 0;
+        /* convert against the LIVE document, not a mirror-sized scan limit: a
+         * failed or invalid conversion rejects the edit instead of collapsing
+         * the range to byte zero and inserting at the top */
+        int start_cp = ui->ime.replace.start;
+        int del_cp = ui->ime.replace.del;
+        /* an unrepresentable sum (overflow) or a deletion past the document end is
+         * rejected whole: never let it wrap into a smaller range */
+        int a = del_cp > INT_MAX - start_cp ? -1 : cui__cp_to_byte(c.buf, start_cp);
+        int b = del_cp > INT_MAX - start_cp ? -1 : cui__cp_to_byte(c.buf, start_cp + del_cp);
+        if (a < 0 || b < 0 || a > b || b > c.len) {
+            /* rejected before any undo record: redo history survives a
+             * desynced replacement */
+            ui->ime.replace.set = false;
+        } else {
+        cui__undo_push_kind(ui, c.e, c.buf, 1);
+        cui__delete_range(c.buf, &c.len, a, b);
+        int ins = cui__insert(c.buf, &c.len, c.cap, a, tmp, n, c.multiline);
+        /* the buffer changed length: wrap the lines again BEFORE move keys run,
+         * so up/down/home/end use line boundaries of the updated buffer */
+        if (c.multiline) c.nlines = cui__edit_lines(ui, c.font, c.size, c.buf, c.len, c.area.w, c.password, &c.lines);
+#ifdef CUI_TEXT_SHAPING
+        /* the shaped line too: move keys later in this frame must step on the
+         * new text, not the line from before the replacement */
+        if (!c.multiline && !c.password) cui__field_model(ui, c.buf, c.len, c.area_rtl, c.font, c.size, &c.fl);
+#endif
+        /* the delta carries the resulting selection (Flutter setEditingState shape):
+         * base/extent override the default caret-after-insert; base keeps its
+         * direction (base != extent stays reversed: the active caret moves with
+         * Shift+Left from the right end) */
+        int end_cp = ui->ime.replace.end_sel >= 0 ? ui->ime.replace.end_sel
+                     : cui__cp_count(c.buf, a + ins);
+        int ext_cp = ui->ime.replace.end_sel2 >= 0 ? ui->ime.replace.end_sel2 : end_cp;
+        /* the platform's chunked continuation continues at the ACTUAL end of the
+         * inserted text, not at the resulting selectable caret */
+        ui->ime.ins_end_cp = cui__cp_count(c.buf, a + ins);
+        int ab = cui__cp_to_byte(c.buf, end_cp);
+        int eb = cui__cp_to_byte(c.buf, ext_cp);
+        if (ab < 0) ab = c.len;
+        if (eb < 0) eb = ab;
+        c.e->anchor = ab;
+        c.e->cursor = eb;
+        c.edited = true;
+        /* consumed: a later field must not apply it again this frame */
+        ui->ime.replace.set = false;
+        /* the delta carries the resulting caret: a selection report the IME
+         * queued before this replacement is stale against it */
+        ui->ime.select.set = false;
+        }
+    }
+    if (ui->ime.select.set) {
+        int a = cui__cp_to_byte(c.buf, ui->ime.select.start);
+        int b = ui->ime.select.end < 0 ? a : cui__cp_to_byte(c.buf, ui->ime.select.end);
+        if (a >= 0 && b >= 0) {
+            c.e->cursor = b;
+            c.e->anchor = a;
+            c.moved = true;
+            /* consumed: a later field must not apply it again this frame */
+            ui->ime.select.set = false;
+        }
+    }
 
     cui__edit_move_keys(&c);
     cui__edit_clipboard(&c);
@@ -739,6 +1081,45 @@ static cui__edit_result cui__edit_logic(cui_ctx *ui, cui_id id, cui_edit_state *
     if (c.edited || c.moved) ui->caret_time = ui->time;
     if (c.edited) e->last_cursor = e->cursor;
     if ((c.edited || c.moved) && !c.vertical) e->preferred_x = -1;
+
+    /* publish this frame's document copy for the platform's set_edit_doc hook (message
+     * out: the platform reads a copy under its mutex, never the live buffer); a field
+     * that lost focus this frame (Escape) publishes nothing so the hook can send the
+     * no-target NULL notification. The WHOLE document is mirrored (Flutter's
+     * setEditingState): all IME offsets then share one coordinate space with the buffer
+     * and no window translation exists. A password field mirrors a same-length PLACEHOLDER
+     * document (one bullet per code point): the IME's offsets stay in step with the real
+     * buffer, so editing works, while the characters typed never reach the IME. */
+    if (res.focused && ui->platform.set_edit_doc) {
+        /* base/extent, keeping the anchored end and the active caret distinct:
+         * an anchored selection must not be normalized to min/max over the bridge */
+        ui->ime.doc_base_cp = cui__cp_count(buf, e->anchor);
+        ui->ime.doc_ext_cp = cui__cp_count(buf, e->cursor);
+        /* a failed allocation keeps the old buffer and publishes nothing: the
+         * IME then gets the no-target notification, never stale bytes */
+        int doc_n = pw_field
+            ? 3 * cui__cp_count(buf, (int)strlen(buf)) + 1   /* one bullet (3 bytes) per cp */
+            : (int)strlen(buf) + 1;
+        if (doc_n > ui->ime.doc_cap) {
+            int cap = ui->ime.doc_cap ? ui->ime.doc_cap : 256;
+            while (cap < doc_n) cap *= 2;
+            /* the plain allocator, not cui__realloc: an out-of-memory mirror
+             * must not abort the app */
+            char *grown = ui->alloc.realloc(ui->ime.doc, (size_t)cap, ui->alloc.user);
+            if (grown) { ui->ime.doc = grown; ui->ime.doc_cap = cap; }
+        }
+        if (ui->ime.doc_cap >= doc_n) {
+            if (pw_field)
+                for (int i = 0; i < doc_n - 1; i++) ui->ime.doc[i] = "\xe2\x80\xa2"[i % 3];
+            else
+                memcpy(ui->ime.doc, buf, (size_t)doc_n);
+            ui->ime.doc[doc_n - 1] = 0;
+            ui->ime.doc_edit = e;
+            ui->ime.doc_field = id;
+            ui->ime.doc_password = pw_field;
+            ui->ime.doc_valid = true;
+        }
+    }
 
     cui__edit_follow_caret(&c, &res);
     return res;
@@ -800,13 +1181,18 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
     float line_h = size * (size > 18 ? 1.3f : 1.5f);
     cui_rect area = cui__prev_rect(ui, area_id);
     bool password = o->password && !e->show_password;
-    cui__edit_result er = cui__edit_logic(ui, id, e, buf, cap, multiline, password, o->read_only || disabled, area,
-                                          font, size, line_h, rf, o);
+#ifdef CUI_TEXT_SHAPING
+    bool area_rtl = cui__prev_rtl(ui, area_id);
+#else
+    bool area_rtl = false;
+#endif
+    cui__edit_result er = cui__edit_logic(ui, id, e, buf, cap, multiline, password, o->read_only || disabled, o->password, area,
+                                          font, size, line_h, rf, area_rtl, o);
     float wheel = multiline && !disabled && area.h > 0 ? cui__take_vertical_wheel(ui, area_id) : 0;
     if (wheel != 0) {
         /* wheel scrolls the text whether or not the field has focus */
         cui_text_layout_line *wl = NULL;
-        int wn = cui__edit_lines(ui, font, size, buf, (int)strlen(buf), area.w, &wl);
+        int wn = cui__edit_lines(ui, font, size, buf, (int)strlen(buf), area.w, password, &wl);
         float total = wn * line_h;
         e->scroll_y = cui__clampf(e->scroll_y - wheel * 40, 0, CUI_MAX(0, total - area.h));
     }
@@ -916,17 +1302,28 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
                 p->cursor = p->anchor = at + p->preedit_caret;
             } else p->preedit = NULL;
         }
-        p->line_count = cui__edit_lines_composing(ui, font, size, p->buf, p->len, a.w > 0 ? a.w : 200,
-                                                  p->preedit ? p->preedit_at : -1, p->preedit_len, &p->lines);
+        if (p->preedit) p->line_count = cui__edit_lines_composing(ui, font, size, p->buf, p->len, a.w > 0 ? a.w : 200, p->preedit_at, p->preedit_len, &p->lines);
+        else p->line_count = cui__edit_lines(ui, font, size, p->buf, p->len, a.w > 0 ? a.w : 200, password, &p->lines);
     }
     an_->paint = multiline && !disabled ? cui__paint_scrollable_edit : cui__paint_edit;
     an_->paint_data = p;
+    cui__line_node(ui, ar, font, size, line_h);
     if (p->focused) cui__caret_wake(ui);
 
     if (o->suffix) {
         int st_ = cui__text_node(ui, o->suffix, -1, CUI_FONT_BODY, size, CUI_C(ui, TEXT_MUTED), false);
         ui->nodes[st_].line_height = 1.3f;
         ui->nodes[st_].self_align = CUI_ALIGN_CENTER;
+    }
+    if (o->badge && *o->badge) {
+        cui_badge_opts bo;
+        memset(&bo, 0, sizeof bo);
+        bo.tone = o->badge_tone;
+        bo.size = o->size == CUI_SIZE_LG ? CUI_SIZE_MD : CUI_SIZE_SM;
+        cui_badge_ex(ui, o->badge, &bo);
+        if (style == CUI__FIELD_BOXED) {
+            ui->nodes[box].pad[1] = (!multiline && o->size == CUI_SIZE_SM) ? 5 : (!multiline && o->size == CUI_SIZE_LG) ? 10 : 8;
+        }
     }
     /* trailing affordances */
     if (o->clearable && len > 0 && !disabled && !o->read_only) {
@@ -940,6 +1337,15 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
             buf[0] = 0;
             e->cursor = e->anchor = 0;
             e->scroll_x = 0;
+            /* the mirror was already published this frame, before the clear:
+             * refresh it, so the IME sees the cleared document and caret now */
+            if (ui->platform.set_edit_doc && ui->ime.doc_valid && ui->ime.doc && ui->ime.doc_edit == e) {
+                ui->ime.doc[0] = 0;
+                ui->ime.doc_base_cp = ui->ime.doc_ext_cp = 0;
+                ui->ime.doc_field = id;
+                ui->ime.doc_password = o->password;
+            }
+            cui_request_redraw(ui);
             flags |= CUI_CHANGED;
             ui->focus = id;
         }
@@ -977,6 +1383,7 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
         cui__close(ui);
     }
     ui->last_id = id;
+    ui->last_node = outer >= 0 ? outer : box;   /* not its suffix, button or message: components size the field by it */
     ui->text_unshaped = unshaped;
     return flags;
 }
@@ -1084,6 +1491,25 @@ bool cui_number_ex(cui_ctx *ui, const char *id_str, double *value, double min, d
             cui_edit_state *edit = cui_state(ui, id, sizeof *edit);
             edit->cursor = edit->anchor = len;
             edit->scroll_x = 0;
+            /* the field was built with the draft and its document already
+             * published: refresh the mirror now, so the IME never sees the old
+             * text with the new caret */
+            if (ui->platform.set_edit_doc && ui->ime.doc_valid && ui->ime.doc_edit == edit) {
+                ui->ime.doc_base_cp = ui->ime.doc_ext_cp = cui__cp_count(canonical, len);
+                int doc_n = len + 1;
+                if (doc_n > ui->ime.doc_cap) {
+                    int cap2 = ui->ime.doc_cap ? ui->ime.doc_cap : 256;
+                    while (cap2 < doc_n) cap2 *= 2;
+                    char *grown = ui->alloc.realloc(ui->ime.doc, (size_t)cap2, ui->alloc.user);
+                    if (grown) { ui->ime.doc = grown; ui->ime.doc_cap = cap2; }
+                }
+                if (ui->ime.doc_cap >= doc_n) {
+                    memcpy(ui->ime.doc, canonical, (size_t)doc_n);
+                    ui->ime.doc_field = id;
+                    ui->ime.doc_password = false;
+                    ui->ime.doc_valid = true;
+                }
+            }
             cui_request_redraw(ui);   /* the field was built with the draft: show the value next frame, even when idle */
         }
     }

@@ -51,7 +51,7 @@ block "One file" sh 1 > "$D/build.sh"
 (cd "$D" && sh -e build.sh && test -x my_app)
 size=$(stat -c %s "$D/my_app")
 echo "my_app: $size bytes"
-[ "$size" -lt 400000 ] || { echo "the guide says about 265 KB"; exit 1; }
+[ "$size" -lt 400000 ] || { echo "the guide says about 290 KB"; exit 1; }
 
 say "With CMake: the guide's CMakeLists.txt, and cui_app_target keeps the app small"
 D=$WORK/cmake; mkdir -p "$D"; cp "$WORK/main.c" "$D/"; ln -s "$ROOT" "$D/CUI"
@@ -62,7 +62,7 @@ cmake --build "$D/build" -j 4 > /dev/null
 strip "$D/build/my_app"
 size=$(stat -c %s "$D/build/my_app")
 echo "my_app: $size bytes"
-[ "$size" -lt 350000 ] || { echo "the guide says about 250 KB"; exit 1; }
+[ "$size" -lt 350000 ] || { echo "the guide says about 265 KB"; exit 1; }
 
 say "An installed CUI through find_package"
 D=$WORK/installed; mkdir -p "$D/app"; cp "$WORK/main.c" "$D/app/"

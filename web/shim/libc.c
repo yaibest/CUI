@@ -241,9 +241,30 @@ char *strstr(const char *h, const char *n) {
     for (; *h; h++) if (*h == *n && strncmp(h, n, nl) == 0) return (char *)h;
     return NULL;
 }
+char *strcasestr(const char *hay, const char *needle) {
+    size_t n = strlen(needle);
+    if (!n) return (char *)hay;
+    int first = tolower((unsigned char)*needle);
+    for (; *hay; hay++) {
+        if (tolower((unsigned char)*hay) == first && strncasecmp(hay, needle, n) == 0) return (char *)hay;
+    }
+    return NULL;
+}
 char *strdup(const char *s) { size_t n = strlen(s) + 1; char *d = malloc(n); if (d) memcpy(d, s, n); return d; }
 size_t strspn(const char *s, const char *a) { size_t i = 0; while (s[i] && strchr(a, s[i])) i++; return i; }
 size_t strcspn(const char *s, const char *r) { size_t i = 0; while (s[i] && !strchr(r, s[i])) i++; return i; }
+char *strtok_r(char *restrict s, const char *restrict delim, char **restrict save) {
+    if (!save) return NULL;
+    if (!s) s = *save;
+    if (!s) return NULL;
+    s += strspn(s, delim);
+    if (!*s) { *save = NULL; return NULL; }
+    char *end = s + strcspn(s, delim);
+    if (*end) *end++ = '\0';
+    else end = NULL;
+    *save = end;
+    return s;
+}
 char *strerror(int e) { (void)e; return (char *)"error"; }
 
 /* ---- numbers ---- */

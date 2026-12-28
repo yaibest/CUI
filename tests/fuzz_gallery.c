@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
             switch (rnd() % 10) {
             case 0: case 1: case 2: cui_input_mouse_move(ui, frand(-20, W + 20), frand(-20, H + 20)); break;
             case 3: cui_input_mouse_button(ui, (cui_mouse_button)(rnd() % 3), rnd() % 2); break;
-            case 4: cui_input_scroll(ui, frand(-3, 3), frand(-5, 5)); break;
+            case 4: cui_input_scroll(ui, frand(-3, 3), frand(-5, 5)); cui_input_pinch(ui, frand(0.5f, 2)); break;
             case 5: case 6: {
                 int mods = (int)(rnd() % 16);
                 cui_input_key(ui, keys[rnd() % (sizeof keys / sizeof keys[0])], true, mods);

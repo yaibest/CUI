@@ -23,13 +23,17 @@ typedef struct { int16_t row, c0, c1, line; uint8_t kind; bool cont_l, cont_r; i
 
 typedef struct {
     cui_date sel;
+    bool more_close;   /* the press was on the "+N more" whose list is open */
     int hover_ev, hover_day, more_day;   /* day indices are days since 1970 */
     int focus_day;
-    bool has_sel, init;
+    int drag, grab_day, drag_days;   /* the held event + 1 (-1: given up, until the release), the day it was taken by, the days it moved */
+    float press_x, press_y;
+    bool has_sel, init, drag_moved;
 } cui__mc_state;
 
 typedef struct {
     int start_day, rows, first_wd, today, sel, hover_ev, hover_day, month, focus_day;
+    int drop0, drop1;            /* the days under a dragged event; none when drop1 < drop0 */
     bool compact, has_sel, focused;
     float cell_h;
     cui__mc_item *items; int nitems;
@@ -170,7 +174,7 @@ static void cui__paint_month(cui_ctx *ui, cui_node *n, void *data) {
             cui_rect cell = { r.x + c * g.cw, r.y + row * g.ch, g.cw, g.ch };
             cui_date dt = cui_date_from_days(day);
             bool in_month = dt.month == p->month, sel = p->has_sel && day == p->sel;
-            if (!p->compact && sel) cui_draw_rect(ui, cell, CUI_CORNERS(0), p->sel_bg);
+            if (!p->compact && (sel || (day >= p->drop0 && day <= p->drop1))) cui_draw_rect(ui, cell, CUI_CORNERS(0), p->sel_bg);
             else if (!p->compact && day == p->hover_day && p->hover_ev < 0) cui_draw_rect(ui, cell, CUI_CORNERS(0), p->hover_bg);
             char num[4];
             snprintf(num, sizeof num, "%d", dt.day);
@@ -326,11 +330,37 @@ static int cui__mc_agenda(cui_ctx *ui, cui_id id, const cui_month_event *ev, int
     return clicked;
 }
 
+/* the day of the cell at (x, y), or of the nearest one */
+static int cui__mc_day_at(const cui__mc_geo *g, int start_day, int rows, float x, float y) {
+    int c = CUI_CLAMP((int)floorf((x - g->grid.x) / g->cw), 0, 6), row = CUI_CLAMP((int)floorf((y - g->grid.y) / g->ch), 0, rows - 1);
+    return start_day + row * 7 + c;
+}
+
+/* Follow a held event. Sets how far it moved; true on the frame a drag ends, whose release is no click. */
+static bool cui__mc_drag(cui_ctx *ui, cui__mc_state *st, const cui_interact *r, cui_rect gr, int start_day, int rows, int count, bool movable) {
+    if (!st->drag) return false;
+    if (st->drag > count || !movable || gr.w <= 0) { st->drag = -1; st->drag_days = 0; }   /* what was held is gone */
+    bool held = r->active && ui->mdown[CUI_MOUSE_LEFT];
+    if (st->drag > 0 && (held || r->released)) {
+        float x = ui->mx, y = ui->my;   /* on the release too: the pointer waits there for this frame */
+        if (fabsf(x - st->press_x) + fabsf(y - st->press_y) > 4) st->drag_moved = true;
+        cui__mc_geo g = cui__mc_geom(gr, rows);
+        st->drag_days = st->drag_moved ? cui__mc_day_at(&g, start_day, rows, x, y) - st->grab_day : 0;
+        if (held && st->drag_moved) {
+            cui__set_cursor(ui, CUI_CURSOR_MOVE);
+            if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) { st->drag = -1; st->drag_days = 0; ui->kpressed[CUI_KEY_ESCAPE] = 0; }
+        }
+    }
+    if (held) return false;
+    if (!r->released) { st->drag = 0; st->drag_days = 0; return false; }   /* let go while the calendar was not built */
+    return st->drag < 0 || st->drag_moved;
+}
+
 cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date *month, const cui_month_event *events, int count, const cui_month_opts *o) {
     cui_month_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
-    cui_month_result res = { -1, false, false, false };
+    cui_month_result res = { .event = -1, .moved = -1 };
     if (!events) count = 0;
     count = CUI_MAX(0, count);
     cui_id id = cui_make_id(ui, id_str ? id_str : "month");
@@ -399,6 +429,7 @@ cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date
         ui->nodes[t].line_height = 1.6f;
     }
     cui__close(ui);
+    cui__keep_ltr(ui, wh);   /* the days are painted left to right under it */
     /* the weeks in view */
     int first = cui_date_to_days((cui_date){ mon->year, mon->month, 1 });
     int lead = (cui__mc_weekday(first) - fwd + 7) % 7;
@@ -406,16 +437,34 @@ cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date
     int rows = (lead + cui__mc_days_in(mon->year, mon->month) + 6) / 7;
     float cell_h = compact ? 46 : o->cell_height > 0 ? o->cell_height : 104;   /* a phone's cells hold a number and dots */
     int lines = compact ? 99 : CUI_MAX(1, (int)((cell_h - CUI__MC_HEAD - 4) / CUI__MC_LINE));
+    /* a held event is laid out where the pointer has taken it */
+    cui_interact r = cui__interact(ui, gid, CUI_IF_FOCUSABLE);
+    cui_rect gr = cui__prev_rect(ui, gid);
+    bool dropped = cui__mc_drag(ui, st, &r, gr, start_day, rows, count, o->movable && !compact);
+    int held_ev = st->drag > 0 && st->drag_moved ? st->drag - 1 : -1, drop0 = 0, drop1 = -1;
+    if (held_ev >= 0) {
+        int a, b;
+        cui__mc_span(&events[held_ev], &a, &b);
+        drop0 = a + st->drag_days; drop1 = b + st->drag_days;
+        cui_month_event *ev = cui__frame_alloc(ui, sizeof *ev * (size_t)count);
+        memcpy(ev, events, sizeof *ev * (size_t)count);
+        ev[held_ev].start = cui_date_from_days(drop0);
+        ev[held_ev].end = cui_date_from_days(drop1);
+        events = ev;
+    }
+    if (dropped || (st->drag > 0 && r.released)) {
+        if (held_ev >= 0 && st->drag_days && !ui->release_away) { res.moved = held_ev; res.moved_days = st->drag_days; }
+        st->drag = 0; st->drag_days = 0;
+        drop1 = drop0 - 1;
+    }
     cui__mc_item *items = cui__frame_alloc(ui, sizeof(cui__mc_item) * CUI__MC_MAXIT);
     cui__mc_timed *timed;
     int ntimed = cui__mc_collect(ui, events, count, start_day, start_day + rows * 7 - 1, &timed);
     int nitems = cui__mc_layout(events, count, start_day, rows, lines, timed, ntimed, items, CUI__MC_MAXIT);
     /* the pointer, from last frame's grid */
-    cui_interact r = cui__interact(ui, gid, CUI_IF_FOCUSABLE);
-    cui_rect gr = cui__prev_rect(ui, gid);
-    int hover_ev = -1, hover_day = -1;
+    int hover_ev = held_ev, hover_day = -1;
     bool on_more = false;
-    if (r.hovered && gr.w > 0) {
+    if (r.hovered && gr.w > 0 && held_ev < 0) {
         cui__mc_geo g = cui__mc_geom(gr, rows);
         int c = (int)floorf((ui->mx - gr.x) / g.cw), row = (int)floorf((ui->my - gr.y) / g.ch);
         if (c >= 0 && c < 7 && row >= 0 && row < rows) hover_day = start_day + row * 7 + c;
@@ -425,10 +474,23 @@ cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date
                 if (cui__rect_contains(q, ui->mx, ui->my)) { hover_ev = items[k].ev; on_more = items[k].kind == CUI__MC_MORE; break; }
             }
         if (hover_ev >= 0 || on_more) cui__set_cursor(ui, CUI_CURSOR_HAND);
+        if (ui->mpressed[CUI_MOUSE_LEFT]) {
+            cui_popup *mp = cui__popup_get(ui, pid, false);
+            st->more_close = on_more && mp && mp->open && st->more_day == hover_day;
+        }
     }
-    if (r.clicked && hover_day >= 0) {
+    if (o->movable && !compact && r.hovered && ui->mpressed[CUI_MOUSE_LEFT] && ui->mdown[CUI_MOUSE_LEFT] && hover_ev >= 0 && hover_day >= 0) {
+        st->drag = hover_ev + 1; st->drag_moved = false; st->drag_days = 0;
+        st->grab_day = hover_day;
+        st->press_x = ui->mx; st->press_y = ui->my;
+    }
+    if (r.clicked && !r.keyboard_activate && !dropped && hover_day >= 0) {
         if (hover_ev >= 0) res.event = hover_ev;
-        else if (on_more) { st->more_day = hover_day; cui__popup_set(ui, pid, true); }
+        else if (on_more) {
+            /* the press closes the open list: the release must not open it again */
+            cui__popup_set(ui, pid, !(st->more_close && st->more_day == hover_day));
+            st->more_day = hover_day;
+        }
         else {
             sel_n = hover_day; res.day_clicked = true;
             if (r.double_clicked || ui->click_count >= 2) res.day_activated = true;
@@ -481,6 +543,7 @@ cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date
     p->start_day = start_day; p->rows = rows; p->today = today_n; p->sel = sel_n; p->has_sel = sel_n >= 0;
     p->hover_ev = on_more ? -2 : hover_ev; p->hover_day = hover_day; p->month = mon->month;
     p->compact = compact; p->cell_h = cell_h; p->focused = r.focus_visible; p->focus_day = st->focus_day;
+    p->drop0 = drop0; p->drop1 = drop1;
     p->items = items; p->nitems = nitems;
     /* only the events the items name are read in the paint: copy their titles and times */
     p->ev = cui__frame_alloc(ui, sizeof(cui_month_event) * (size_t)CUI_MAX(1, count));
@@ -516,7 +579,10 @@ cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date
             cui__close(ui);
             if (cui__popup_begin(ui, pid, aid, CUI_PLACE_BOTTOM_START, 240, 10, 4, false)) {
                 cui_date md = cui_date_from_days(st->more_day);
-                int t = cui__text_node(ui, cui__frame_printf(ui, "%s %d", mn[md.month - 1], md.day), -1, CUI_FONT_MEDIUM,
+                const char *title = cui__day_first(ui)
+                    ? cui__frame_printf(ui, "%d %s", md.day, mn[md.month - 1])
+                    : cui__frame_printf(ui, "%s %d", mn[md.month - 1], md.day);
+                int t = cui__text_node(ui, title, -1, CUI_FONT_MEDIUM,
                                        cui__fs(ui, ui->theme.text_sm), CUI_C(ui, FOREGROUND), false);
                 ui->nodes[t].line_height = 1.6f;
                 for (int i = 0; i < count; i++) {

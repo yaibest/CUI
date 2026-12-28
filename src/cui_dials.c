@@ -51,7 +51,7 @@ static float cui__dl_input(cui_ctx *ui, cui_interact r, cui_id wheel_id, float t
         if (cui_key_pressed(ui, CUI_KEY_DELETE) || cui_key_pressed(ui, CUI_KEY_BACKSPACE)) t = reset_t;
     }
     if (ui->scroll_target == wheel_id && (ui->scroll_dy != 0 || ui->scroll_dx != 0)) {
-        float d = ui->scroll_dy != 0 ? ui->scroll_dy : -ui->scroll_dx;
+        float d = fabsf(ui->scroll_dx) > fabsf(ui->scroll_dy) ? -ui->scroll_dx : ui->scroll_dy;   /* a swipe on a trackpad drifts a little */
         t += d * k * ((ui->mods & CUI_MOD_SHIFT) ? 0.25f : 1.0f);
         ui->scroll_dy = ui->scroll_dx = 0;   /* consumed */
     }

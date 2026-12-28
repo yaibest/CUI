@@ -403,7 +403,7 @@ body.wrap-code pre.code.copyable { padding-right: 80px; }
 .docs-head .spacer { flex: 1; }
 .doc { max-width: none; }
 .doc > p, .doc > ul, .doc > ol, .doc > h4, .doc > table { max-width: 76ch; }
-.doc { font-size: 16px; line-height: 1.75; }
+.doc { font-size: 16px; line-height: 1.75; overflow-wrap: break-word; }   /* a long path or name in the text breaks on a phone */
 .doc p { margin: 14px 0; color: var(--fg); }
 .doc h4 { font-size: 16px; font-weight: 500; margin: 32px 0 6px; }
 .doc ul, .doc ol { padding-left: 20px; }
@@ -819,6 +819,7 @@ body.app-mode .sidebar { display: none; }
 @media (max-width: 1100px) {
   .search-trigger span, .search-trigger kbd { display: none; }
   .search-trigger { width: 34px; padding: 0; justify-content: center; }
+  .search-trigger, .topbar .icon-btn { flex: none; }   /* the links scroll; the buttons keep their size */
 }
 @media (max-width: 1100px) { .demo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 860px) {

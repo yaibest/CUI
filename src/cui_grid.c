@@ -4,6 +4,7 @@
 #define CUI__GRID_COLS 32
 #define CUI__GRID_HEAD 40.0f
 #define CUI__GRID_CHECK 44.0f
+#define CUI__GRID_SCROLL 0x5C011u   /* salt of the scroll area's id */
 
 typedef struct {
     float widths[CUI__GRID_COLS];
@@ -32,6 +33,8 @@ struct cui_grid_build {
     bool in_row;
     bool clicked_row;
     bool row_double;         /* the current row was double clicked this frame */
+    bool row_pressed;        /* the current row was pressed this frame */
+    bool row_right;          /* the current row was pressed with the right button this frame */
     bool focused;
 };
 
@@ -83,7 +86,7 @@ bool cui_data_grid_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_colu
     struct cui_grid_build *b = cui__frame_alloc(ui, sizeof *b);
     memset(b, 0, sizeof *b);
     b->id = cui_make_id(ui, id_str);
-    b->sid = b->id ^ 0x5C011u;
+    b->sid = b->id ^ CUI__GRID_SCROLL;
     b->cols = cols; b->ncols = ncols; b->nrows = nrows; b->o = *o;
     b->row_h = o->row_height > 0 ? o->row_height : 40;
     b->row = -1;
@@ -132,7 +135,8 @@ bool cui_data_grid_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_colu
     /* keyboard: the grid is one tab stop; arrows move the cursor row */
     cui_interact gr = cui__interact(ui, b->id, CUI_IF_FOCUSABLE);
     b->focused = ui->focus == b->id;
-    if (b->focused && nrows > 0 && st->edit_row < 0) {
+    bool keys = b->focused && !cui__keys_covered(ui);   /* an open menu over the grid takes the keys */
+    if (keys && nrows > 0 && st->edit_row < 0) {
         int c = st->cursor < 0 ? 0 : st->cursor;
         int page = (int)(view_h / b->row_h) - 1;
         if (cui_key_pressed(ui, CUI_KEY_DOWN)) c++;
@@ -232,10 +236,7 @@ bool cui_data_grid_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_colu
         cui_id hid = cui__hash(&k, sizeof k, b->id ^ 0x4E1u);
         cui_interact hr = cui__interact(ui, hid, c->sortable ? CUI_IF_FOCUSABLE : 0);
         float hv_v = cui__hover_fade(ui, hid, (hr.hovered && c->sortable), CUI__T_HOVER), *hv = &hv_v;
-        if (hr.clicked && c->sortable && o->sort) {
-            if (o->sort->column == k) o->sort->descending = !o->sort->descending;
-            else { o->sort->column = k; o->sort->descending = false; }
-        }
+        if (hr.clicked && c->sortable && o->sort) cui__sort_header_click(o->sort, k, c->descending_first);
         int cell = cui__node_new(ui, hid);
         cui_node *cn = &ui->nodes[cell];
         cn->dir = CUI_ROW; cn->align = CUI_ALIGN_CENTER; cn->gap = 4;
@@ -300,6 +301,13 @@ static void cui__grid_close_row(cui_ctx *ui, struct cui_grid_build *b) {
     b->in_row = false;
 }
 
+/** Select the rows from the anchor to row, and only them. */
+static void cui__grid_select_to(struct cui_grid_build *b, int row) {
+    int a = b->st->anchor < 0 ? row : b->st->anchor;
+    int lo = CUI_MIN(a, row), hi = CUI_MAX(a, row);
+    for (int k = 0; k < b->nrows; k++) b->o.selected[k] = k >= lo && k <= hi;
+}
+
 bool cui_data_grid_row(cui_ctx *ui, int row) {
     struct cui_grid_build *b = ui->building.grid;
     if (!b) return false;
@@ -310,14 +318,14 @@ bool cui_data_grid_row(cui_ctx *ui, int row) {
     bool sel = b->o.selected && b->o.selected[row];
     bool clicked = false;
     b->row_double = r.double_clicked || (r.clicked && ui->click_count >= 2);
+    b->row_pressed = r.hovered && ui->mpressed[0];
+    b->row_right = r.right_clicked;
     if (r.clicked) {
         clicked = true;
         if (st->edit_row < 0) ui->focus = b->id;   /* a cell editor that just opened keeps the focus */
         if (b->o.selected) {
             if (ui->mods & CUI_MOD_SHIFT) {
-                int a = st->anchor < 0 ? row : st->anchor;
-                int lo = CUI_MIN(a, row), hi = CUI_MAX(a, row);
-                for (int k = 0; k < b->nrows; k++) b->o.selected[k] = k >= lo && k <= hi;
+                cui__grid_select_to(b, row);
             } else if (ui->mods & CUI_MOD_PRIMARY) {
                 b->o.selected[row] = !b->o.selected[row];
                 st->anchor = row;
@@ -362,7 +370,11 @@ bool cui_data_grid_row(cui_ctx *ui, int row) {
         cui__open(ui, cell);
         cui_id cid = rid ^ 0xC4Eu;
         cui_interact cr = cui__interact(ui, cid, 0);
-        if (cr.clicked) { b->o.selected[row] = !b->o.selected[row]; st->anchor = row; }
+        if (cr.clicked) {
+            if (ui->mods & CUI_MOD_SHIFT) cui__grid_select_to(b, row);
+            else { b->o.selected[row] = !b->o.selected[row]; st->anchor = row; }
+            if (b->o.anchor) *b->o.anchor = st->anchor;
+        }
         cui__grid_checkbox(ui, cid, b->o.selected[row], false);
         if (cr.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
         cui__close(ui);
@@ -430,7 +442,7 @@ bool cui_data_grid_edit(cui_ctx *ui, char *buf, size_t cap) {
         bool over = cui__rect_contains(cr, ui->mx, ui->my);
         bool start = b->row_double && over;
         /* Enter on the cursor row edits its first editable cell */
-        if (!start && b->focused && st->cursor == b->row && st->edit_row < 0 && cui_key_pressed(ui, CUI_KEY_ENTER)) {
+        if (!start && b->focused && st->cursor == b->row && st->edit_row < 0 && cui_key_pressed(ui, CUI_KEY_ENTER) && !cui__keys_covered(ui)) {
             start = true;
             ui->kpressed[CUI_KEY_ENTER] = 0;
         }
@@ -487,6 +499,26 @@ void cui_data_grid_end(cui_ctx *ui) {
     cui__close(ui);          /* frame */
     ui->last_id = b->id;
     ui->building.grid = NULL;
+}
+
+bool cui__grid_rows_at(cui_ctx *ui, cui_id id, cui_rect *view, float *row0_top) {
+    if (!cui__has_prev_rect(ui, id)) return false;
+    cui_rect r = cui__prev_rect(ui, id);
+    cui_scroll_state *ss = cui_state(ui, id ^ CUI__GRID_SCROLL, sizeof *ss);
+    *view = (cui_rect){ r.x, r.y + CUI__GRID_HEAD, r.w, CUI_MAX(0.0f, r.h - CUI__GRID_HEAD) };
+    *row0_top = r.y + CUI__GRID_HEAD - ss->y;
+    return true;
+}
+
+void cui__grid_scroll_by(cui_ctx *ui, cui_id id, float dy) {
+    cui_scroll_state *ss = cui_state(ui, id ^ CUI__GRID_SCROLL, sizeof *ss);
+    ss->ty = CUI_MAX(0.0f, ss->ty + dy);   /* the grid keeps it below the end */
+    ui->animating = true;
+}
+
+bool cui__grid_row_pressed(cui_ctx *ui, cui_mouse_button button) {
+    struct cui_grid_build *b = ui->building.grid;
+    return b && b->in_row && (button == CUI_MOUSE_RIGHT ? b->row_right : b->row_pressed);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -658,7 +690,7 @@ bool cui_filter_bar(cui_ctx *ui, const char *id_str, const cui_filter_field *fie
         cui__popup_set(ui, cui_make_id(ui, "chip") ^ 0x3E40u, true);
         cui_pop_id(ui);
     }
-    if (avail > 0) ui->nodes[ui->last_node].h = CUI_PX(30);
+    if (avail > 0) ui->nodes[ui->nodes[row].last].h = CUI_PX(30);   /* the menu's button; an open menu leaves its last item in last_node */
     bool any = false;
     for (int k = 0; k < count; k++) if (selected[k]) any = true;
     if (any || (search && search[0])) {

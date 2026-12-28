@@ -2,22 +2,25 @@
  * apps that want one (cui_regex_search). The syntax is the common subset of
  * JavaScript, PCRE and Python: literals and escapes, . [] [^] with ranges,
  * \d \w \s and their negations, \b \B, ^ $, groups ( ) and (?: ), named groups
- * (?<name> ), alternation |, and the quantifiers * + ? {n} {n,} {n,m} with a
- * lazy ? after them. Flags: ignore case (ASCII), multi-line ^ $, and dot
- * matches newline. Text is bytes; . steps over a whole UTF-8 character.
+ * (?<name> ) and (?P<name> ), alternation |, and the quantifiers * + ? {n}
+ * {n,} {n,m} with a lazy ? after them. Flags: ignore case (ASCII), multi-line
+ * ^ $, and dot matches newline. Text is bytes; . steps over a whole UTF-8
+ * character.
  *
- * A pattern compiles into a small tree held on the stack, then matches by
- * recursion with continuations, so every construct backtracks correctly. A
- * repeat of a single character class is matched in a loop, which keeps the
- * recursion shallow for the common .* and \w+. A step budget stops patterns
- * that would backtrack for ever. */
+ * A pattern compiles into a small tree on the stack (bounded in nesting depth
+ * and node count) and then into flat bytecode executed by an iterative
+ * backtracking VM, so non-backtracking group repeats never hit C stack or depth
+ * limits. A single-character repeat still runs in a loop with O(1) choice
+ * stack space, and an input-scaled step budget stops catastrophic backtracking. */
 #include "cui_internal.h"
 
-#define CUI__RX_NODES   512
-#define CUI__RX_KIDS    1024
-#define CUI__RX_SETS    96
-#define CUI__RX_STEPS   2000000
-#define CUI__RX_DEPTH   2400
+#define CUI__RX_NODES       512
+#define CUI__RX_KIDS        1024
+#define CUI__RX_SETS        96
+#define CUI__RX_PARSE_DEPTH 64
+#define CUI__RX_CODE        2048
+#define CUI__RX_REPS        128
+#define CUI__RX_STEPS       2000000
 
 enum { RX_CHAR, RX_ANY, RX_SET, RX_BOL, RX_EOL, RX_WORDB, RX_NWORDB, RX_SEQ, RX_ALT, RX_GROUP, RX_REPEAT };
 
@@ -30,6 +33,30 @@ typedef struct {
     int kid, nkid;              /* children: a run in the kid pool */
 } cui__rx_node;
 
+enum {
+    OP_MATCH,
+    OP_CHAR,
+    OP_ANY,
+    OP_SET,
+    OP_BOL,
+    OP_EOL,
+    OP_WORDB,
+    OP_NWORDB,
+    OP_JMP,
+    OP_SPLIT,
+    OP_SAVE_START,
+    OP_SAVE_END,
+    OP_REP_SINGLE,
+    OP_REP_ENTER,
+    OP_REP_STEP,
+    OP_REP_ADVANCE
+};
+
+typedef struct {
+    uint8_t op;
+    int16_t a, b, c;
+} cui__rx_inst;
+
 typedef struct {
     cui__rx_node node[CUI__RX_NODES]; int nn;
     int kid[CUI__RX_KIDS]; int nk;
@@ -40,6 +67,9 @@ typedef struct {
     const char *p, *end;        /* the pattern while parsing */
     const char *error;
     int root;
+    int parse_depth;
+    cui__rx_inst code[CUI__RX_CODE]; int nc;
+    int nreps;
 } cui__rx;
 
 /* ---- parsing ---- */
@@ -79,10 +109,14 @@ static bool cui__rx_class_escape(uint8_t *s, int c) {
 static int cui__rx_hex(int c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; }
 
 /* the byte an escape stands for (\n, \x41, \.), or -1 for a class escape */
-static int cui__rx_escape(cui__rx *R) {
+static int cui__rx_escape(cui__rx *R, bool in_class) {
     if (R->p >= R->end) { R->error = "Pattern ends with a backslash"; return -2; }
     int c = (unsigned char)*R->p++;
     switch (c) {
+    case 'b':
+        if (in_class) return '\b';
+        R->error = "Unknown escape";
+        return -2;
     case 'n': return '\n';
     case 't': return '\t';
     case 'r': return '\r';
@@ -98,7 +132,8 @@ static int cui__rx_escape(cui__rx *R) {
     default:
         if ((c | 32) == 'd' || (c | 32) == 'w' || (c | 32) == 's') { R->p--; return -1; }
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '1' && c <= '9')) {
-            if (c != 'b' && c != 'B') { R->error = "Unknown escape"; return -2; }
+            R->error = "Unknown escape";
+            return -2;
         }
         return c;
     }
@@ -117,7 +152,7 @@ static int cui__rx_class(cui__rx *R) {
         first = false;
         int a = (unsigned char)*R->p++;
         if (a == '\\') {
-            a = cui__rx_escape(R);
+            a = cui__rx_escape(R, true);
             if (a == -2) return -1;
             if (a == -1) { cui__rx_class_escape(s, (unsigned char)*R->p++); continue; }
         }
@@ -125,7 +160,7 @@ static int cui__rx_class(cui__rx *R) {
             R->p++;
             int b = (unsigned char)*R->p++;
             if (b == '\\') {
-                b = cui__rx_escape(R);
+                b = cui__rx_escape(R, true);
                 if (b < 0) { if (b == -1) R->error = "A range cannot end in a class"; return -1; }
             }
             if (b < a) { R->error = "Range out of order"; return -1; }
@@ -165,7 +200,7 @@ static int cui__rx_atom(cui__rx *R) {
         int g = -1;
         if (R->p < R->end && *R->p == '?') {
             if (R->p + 1 < R->end && R->p[1] == ':') R->p += 2;
-            else if (R->p + 1 < R->end && (R->p[1] == '<' || R->p[1] == 'P') && R->p + 2 < R->end && R->p[2] != '=' && R->p[2] != '!') {
+            else if (R->p + 2 < R->end && ((R->p[1] == '<' && R->p[2] != '=' && R->p[2] != '!') || (R->p[1] == 'P' && R->p[2] == '<'))) {
                 R->p += R->p[1] == 'P' ? 3 : 2;   /* (?<name> or (?P<name> */
                 const char *nm = R->p;
                 while (R->p < R->end && *R->p != '>') R->p++;
@@ -198,7 +233,7 @@ static int cui__rx_atom(cui__rx *R) {
     case '*': case '+': case '?': R->error = "Nothing to repeat"; return -1;
     case '\\': {
         if (R->p < R->end && (*R->p == 'b' || *R->p == 'B')) return cui__rx_new(R, *R->p++ == 'b' ? RX_WORDB : RX_NWORDB);
-        int e = cui__rx_escape(R);
+        int e = cui__rx_escape(R, false);
         if (e == -2) return -1;
         if (e == -1) {
             int si = cui__rx_newset(R);
@@ -264,6 +299,7 @@ static int cui__rx_seq(cui__rx *R) {
         if (ni >= 256) { R->error = "Pattern is too long"; return -1; }
         items[ni++] = q;
     }
+    if (ni == 1) return items[0];
     int n = cui__rx_new(R, RX_SEQ);
     if (n < 0 || R->nk + ni > CUI__RX_KIDS) { if (!R->error) R->error = "Pattern is too long"; return -1; }
     R->node[n].kid = R->nk; R->node[n].nkid = ni;
@@ -273,213 +309,414 @@ static int cui__rx_seq(cui__rx *R) {
 }
 
 static int cui__rx_alt(cui__rx *R) {
+    if (R->parse_depth >= CUI__RX_PARSE_DEPTH) { R->error = "Pattern is too deeply nested"; return -1; }
+    R->parse_depth++;
+    int res = -1;
     int alts[64], na = 0;
     for (;;) {
         int s = cui__rx_seq(R);
-        if (s < 0) return -1;
-        if (na >= 64) { R->error = "Too many alternatives"; return -1; }
+        if (s < 0) goto out;
+        if (na >= 64) { R->error = "Too many alternatives"; goto out; }
         alts[na++] = s;
         if (R->p < R->end && *R->p == '|') { R->p++; continue; }
         break;
     }
-    if (na == 1) return alts[0];
+    if (na == 1) { res = alts[0]; goto out; }
     int n = cui__rx_new(R, RX_ALT);
-    if (n < 0 || R->nk + na > CUI__RX_KIDS) { if (!R->error) R->error = "Pattern is too long"; return -1; }
+    if (n < 0 || R->nk + na > CUI__RX_KIDS) { if (!R->error) R->error = "Pattern is too long"; goto out; }
     R->node[n].kid = R->nk; R->node[n].nkid = na;
     memcpy(R->kid + R->nk, alts, sizeof(int) * (size_t)na);
     R->nk += na;
-    return n;
+    res = n;
+out:
+    R->parse_depth--;
+    return res;
+}
+
+/* ---- compilation to flat bytecode ---- */
+
+static bool cui__rx_single(const cui__rx_node *n) { return n->type == RX_CHAR || n->type == RX_SET || n->type == RX_ANY; }
+
+static int cui__rx_emit_inst(cui__rx *R, uint8_t op, int a, int b, int c) {
+    if (R->nc >= CUI__RX_CODE) { R->error = "Pattern is too long"; return -1; }
+    int pc = R->nc++;
+    R->code[pc].op = op;
+    R->code[pc].a = (int16_t)a;
+    R->code[pc].b = (int16_t)b;
+    R->code[pc].c = (int16_t)c;
+    return pc;
+}
+
+static bool cui__rx_emit(cui__rx *R, int node) {
+    const cui__rx_node *n = &R->node[node];
+    switch (n->type) {
+    case RX_CHAR: return cui__rx_emit_inst(R, OP_CHAR, n->ch, 0, 0) >= 0;
+    case RX_ANY:  return cui__rx_emit_inst(R, OP_ANY, 0, 0, 0) >= 0;
+    case RX_SET:  return cui__rx_emit_inst(R, OP_SET, n->set, 0, 0) >= 0;
+    case RX_BOL:  return cui__rx_emit_inst(R, OP_BOL, 0, 0, 0) >= 0;
+    case RX_EOL:  return cui__rx_emit_inst(R, OP_EOL, 0, 0, 0) >= 0;
+    case RX_WORDB:  return cui__rx_emit_inst(R, OP_WORDB, 0, 0, 0) >= 0;
+    case RX_NWORDB: return cui__rx_emit_inst(R, OP_NWORDB, 0, 0, 0) >= 0;
+    case RX_SEQ:
+        for (int k = 0; k < n->nkid; k++)
+            if (!cui__rx_emit(R, R->kid[n->kid + k])) return false;
+        return true;
+    case RX_GROUP: {
+        int g = n->group;
+        if (g >= 0 && cui__rx_emit_inst(R, OP_SAVE_START, g, 0, 0) < 0) return false;
+        if (!cui__rx_emit(R, R->kid[n->kid])) return false;
+        if (g >= 0 && cui__rx_emit_inst(R, OP_SAVE_END, g, 0, 0) < 0) return false;
+        return true;
+    }
+    case RX_ALT: {
+        int jmps[64];
+        for (int k = 0; k < n->nkid - 1; k++) {
+            int split_pc = cui__rx_emit_inst(R, OP_SPLIT, 0, 0, 0);
+            if (split_pc < 0) return false;
+            if (!cui__rx_emit(R, R->kid[n->kid + k])) return false;
+            int jmp_pc = cui__rx_emit_inst(R, OP_JMP, 0, 0, 0);
+            if (jmp_pc < 0) return false;
+            jmps[k] = jmp_pc;
+            R->code[split_pc].a = (int16_t)(split_pc + 1);
+            R->code[split_pc].b = (int16_t)R->nc;
+        }
+        if (!cui__rx_emit(R, R->kid[n->kid + n->nkid - 1])) return false;
+        int end_pc = R->nc;
+        for (int k = 0; k < n->nkid - 1; k++) R->code[jmps[k]].a = (int16_t)end_pc;
+        return true;
+    }
+    case RX_REPEAT: {
+        int child = R->kid[n->kid];
+        if (cui__rx_single(&R->node[child])) return cui__rx_emit_inst(R, OP_REP_SINGLE, node, 0, 0) >= 0;
+        if (R->nreps >= CUI__RX_REPS) { R->error = "Pattern is too complex"; return false; }
+        int slot = R->nreps++;
+        if (cui__rx_emit_inst(R, OP_REP_ENTER, slot, 0, 0) < 0) return false;
+        int loop_pc = R->nc;
+        int step_pc = cui__rx_emit_inst(R, OP_REP_STEP, slot, node, 0);
+        if (step_pc < 0) return false;
+        if (cui__rx_emit_inst(R, OP_REP_ADVANCE, slot, 0, 0) < 0) return false;
+        if (!cui__rx_emit(R, child)) return false;
+        if (cui__rx_emit_inst(R, OP_JMP, loop_pc, 0, 0) < 0) return false;
+        R->code[step_pc].c = (int16_t)R->nc;
+        return true;
+    }
+    default: return false;
+    }
 }
 
 static bool cui__rx_compile(cui__rx *R, const char *pattern, int flags) {
     memset(R->names, 0, sizeof R->names);
-    R->nn = R->nk = R->ns = R->groups = 0;
+    R->nn = R->nk = R->ns = R->groups = R->parse_depth = R->nc = R->nreps = 0;
     R->flags = flags;
     R->error = NULL;
     R->p = pattern; R->end = pattern + strlen(pattern);
     R->root = cui__rx_alt(R);
     if (R->root >= 0 && R->p < R->end) { R->error = "Unmatched )"; R->root = -1; }
+    if (R->root >= 0 && (!cui__rx_emit(R, R->root) || cui__rx_emit_inst(R, OP_MATCH, 0, 0, 0) < 0)) R->root = -1;
     if (R->root < 0 && !R->error) R->error = "Invalid pattern";
     return R->root >= 0;
 }
 
 /* ---- matching ---- */
 
-/* what to match after the current item: the rest of a sequence, another turn of a repeat,
- * or the end of a group */
-enum { RK_SEQ, RK_REP, RK_GROUP_END };
-typedef struct cui__rx_k {
-    int type;
-    int node;                   /* RK_SEQ: the sequence; RK_REP: the repeat; RK_GROUP_END: the group */
-    int index;                  /* RK_SEQ: next item; RK_REP: turns so far */
-    int from;                   /* RK_REP: where this turn started, to stop empty loops */
-    const struct cui__rx_k *next;
-} cui__rx_k;
+enum { BT_PC, BT_SINGLE_GREEDY, BT_SINGLE_LAZY };
+typedef struct {
+    uint8_t type;
+    int16_t node;
+    int pc, i, count, min_i, undo_len;
+} cui__rx_choice;
+
+enum { UNDO_CAP0, UNDO_CAP1, UNDO_REP_CNT, UNDO_REP_FROM };
+typedef struct {
+    uint8_t kind;
+    int16_t idx;
+    int val;
+} cui__rx_undo;
 
 typedef struct {
     const cui__rx *R;
     const char *s; int len;
     int cap[CUI_REGEX_GROUPS][2];
-    long steps; int depth;
+    int rep_cnt[CUI__RX_REPS];
+    int rep_from[CUI__RX_REPS];
+    int64_t steps, step_limit;
     bool abort;
     int end;
+
+    cui__rx_choice choice_buf[256];
+    cui__rx_choice *choices;
+    int choice_len, choice_cap;
+
+    cui__rx_undo undo_buf[512];
+    cui__rx_undo *undos;
+    int undo_len, undo_cap;
 } cui__rx_m;
 
-static int cui__rx_match(cui__rx_m *M, int node, int i, const cui__rx_k *k);
-static int cui__rx_cont(cui__rx_m *M, int i, const cui__rx_k *k);
-
+/* the bytes . takes at i: a whole UTF-8 character, at most four bytes so that one step of the
+ * budget is never a long run of continuation bytes; 0 at the end or at a newline it skips */
+static int cui__rx_any(const cui__rx_m *M, int i) {
+    if (i < 0 || i >= M->len) return 0;
+    int c = (unsigned char)M->s[i];
+    if (c == '\n' && !(M->R->flags & CUI_REGEX_DOTALL)) return 0;
+    int j = i + 1;
+    if (c >= 0xC0) while (j < M->len && j < i + 4 && ((unsigned char)M->s[j] & 0xC0) == 0x80) j++;
+    return j - i;
+}
 
 /* one character at i for a single-character node: the byte count it takes, or 0 */
 static int cui__rx_one(const cui__rx_m *M, const cui__rx_node *n, int i) {
-    if (i >= M->len) return 0;
+    if (i < 0 || i >= M->len) return 0;
     int c = (unsigned char)M->s[i];
     switch (n->type) {
     case RX_CHAR: return c == n->ch ? 1 : 0;
     case RX_SET: return cui__rx_has(M->R->set[n->set], c) ? 1 : 0;
-    case RX_ANY: {
-        if (c == '\n' && !(M->R->flags & CUI_REGEX_DOTALL)) return 0;
-        int j = i + 1;
-        if (c >= 0xC0) while (j < M->len && ((unsigned char)M->s[j] & 0xC0) == 0x80) j++;
-        return j - i;
-    }
+    case RX_ANY: return cui__rx_any(M, i);
     default: return 0;
     }
 }
-static bool cui__rx_single(const cui__rx_node *n) { return n->type == RX_CHAR || n->type == RX_SET || n->type == RX_ANY; }
 
 static bool cui__rx_budget(cui__rx_m *M) {
     if (M->abort) return false;
-    if (++M->steps > CUI__RX_STEPS || M->depth > CUI__RX_DEPTH) { M->abort = true; return false; }
+    if (++M->steps > M->step_limit) { M->abort = true; return false; }
     return true;
 }
 
-static int cui__rx_cont(cui__rx_m *M, int i, const cui__rx_k *k) {
-    if (!k) { M->end = i; return 1; }
-    if (!cui__rx_budget(M)) return 0;
-    const cui__rx *R = M->R;
-    M->depth++;
-    int r = 0;
-    switch (k->type) {
-    case RK_SEQ: {
-        const cui__rx_node *sq = &R->node[k->node];
-        if (k->index >= sq->nkid) { r = cui__rx_cont(M, i, k->next); break; }
-        cui__rx_k nk = { RK_SEQ, k->node, k->index + 1, 0, k->next };
-        r = cui__rx_match(M, R->kid[sq->kid + k->index], i, &nk);
-        break;
-    }
-    case RK_REP: {
-        const cui__rx_node *rp = &R->node[k->node];
-        int child = R->kid[rp->kid], turns = k->index;
-        if (i == k->from && turns > rp->min) { r = 0; break; }   /* an empty turn would loop for ever */
-        cui__rx_k again = { RK_REP, k->node, turns + 1, i, k->next };
-        bool more = rp->max < 0 || turns < rp->max, done = turns >= rp->min;
-        if (rp->lazy) {
-            r = done ? cui__rx_cont(M, i, k->next) : 0;
-            if (!r && more && !M->abort) r = cui__rx_match(M, child, i, &again);
+static bool cui__rx_push_choice(cui__rx_m *M, uint8_t type, int pc, int i, int16_t node, int count, int min_i) {
+    if (M->choice_len >= M->choice_cap) {
+        int ncap = M->choice_cap * 2;
+        if (ncap > 2000000) { M->abort = true; return false; }
+        cui__rx_choice *nb;
+        if (M->choices == M->choice_buf) {
+            nb = malloc((size_t)ncap * sizeof *nb);
+            if (!nb) { M->abort = true; return false; }
+            memcpy(nb, M->choice_buf, (size_t)M->choice_len * sizeof *nb);
         } else {
-            r = more ? cui__rx_match(M, child, i, &again) : 0;
-            if (!r && done && !M->abort) r = cui__rx_cont(M, i, k->next);
+            nb = realloc(M->choices, (size_t)ncap * sizeof *nb);
+            if (!nb) { M->abort = true; return false; }
         }
-        break;
+        M->choices = nb;
+        M->choice_cap = ncap;
     }
-    case RK_GROUP_END: {
-        int g = R->node[k->node].group;   /* -1 for a non-capturing (?: ) group */
-        if (g < 0) { r = cui__rx_cont(M, i, k->next); break; }
-        int old = M->cap[g][1];
-        M->cap[g][1] = i;
-        r = cui__rx_cont(M, i, k->next);
-        if (!r) M->cap[g][1] = old;
-        break;
-    }
-    }
-    M->depth--;
-    return r;
+    M->choices[M->choice_len++] = (cui__rx_choice){ type, node, pc, i, count, min_i, M->undo_len };
+    return true;
 }
 
-/* a repeated single character: take as many as allowed and give back one at a time (greedy),
- * or take one more at a time (lazy), without recursing per character */
-static int cui__rx_rep_single(cui__rx_m *M, const cui__rx_node *n, const cui__rx_node *c, int i, const cui__rx_k *k) {
-    int lim = n->max < 0 ? 1 << 30 : n->max, count = 0, j = i, r = 0;
-    M->depth += 4;   /* this frame is bigger than the others */
-    if (n->lazy) {
-        for (;;) {
-            if (count >= n->min && (r = cui__rx_cont(M, j, k)) != 0) break;
-            if (M->abort || count >= lim) break;
-            int w = cui__rx_one(M, c, j);
-            if (!w) break;
-            j += w; count++;
-            if (!cui__rx_budget(M)) break;
+static bool cui__rx_push_undo(cui__rx_m *M, uint8_t kind, int idx, int val) {
+    if (M->choice_len == 0) return true;   /* no active choice point can ever roll back to this */
+    if (M->undo_len >= M->undo_cap) {
+        int ncap = M->undo_cap * 2;
+        if (ncap > 4000000) { M->abort = true; return false; }
+        cui__rx_undo *nb;
+        if (M->undos == M->undo_buf) {
+            nb = malloc((size_t)ncap * sizeof *nb);
+            if (!nb) { M->abort = true; return false; }
+            memcpy(nb, M->undo_buf, (size_t)M->undo_len * sizeof *nb);
+        } else {
+            nb = realloc(M->undos, (size_t)ncap * sizeof *nb);
+            if (!nb) { M->abort = true; return false; }
         }
-        M->depth -= 4;
-        return r;
+        M->undos = nb;
+        M->undo_cap = ncap;
     }
-    while (count < lim) {   /* take as many as allowed */
-        int w = cui__rx_one(M, c, j);
-        if (!w) break;
-        j += w; count++;
-        if ((count & 1023) == 0 && !cui__rx_budget(M)) break;
-    }
-    for (; count >= n->min && !M->abort; count--) {   /* then give back one character at a time */
-        if ((r = cui__rx_cont(M, j, k)) != 0) break;
-        if (!cui__rx_budget(M) || count == 0) break;
-        j--;
-        while (j > i && ((unsigned char)M->s[j] & 0xC0) == 0x80) j--;   /* . takes whole characters */
-    }
-    M->depth -= 4;
-    return r;
+    M->undos[M->undo_len++] = (cui__rx_undo){ kind, (int16_t)idx, val };
+    return true;
 }
 
-static int cui__rx_match(cui__rx_m *M, int node, int i, const cui__rx_k *k) {
-    if (!cui__rx_budget(M)) return 0;
+static void cui__rx_rewind(cui__rx_m *M, int target_undo) {
+    while (M->undo_len > target_undo) {
+        cui__rx_undo u = M->undos[--M->undo_len];
+        if (u.kind == UNDO_CAP0) M->cap[u.idx][0] = u.val;
+        else if (u.kind == UNDO_CAP1) M->cap[u.idx][1] = u.val;
+        else if (u.kind == UNDO_REP_CNT) M->rep_cnt[u.idx] = u.val;
+        else M->rep_from[u.idx] = u.val;
+    }
+}
+
+static int cui__rx_exec(cui__rx_m *M, int start_i) {
     const cui__rx *R = M->R;
-    const cui__rx_node *n = &R->node[node];
     bool ml = (R->flags & CUI_REGEX_MULTILINE) != 0;
-    M->depth++;
-    int r = 0;
-    switch (n->type) {
-    case RX_CHAR: case RX_SET: case RX_ANY: {
-        int w = cui__rx_one(M, n, i);
-        r = w ? cui__rx_cont(M, i + w, k) : 0;
-        break;
+    int pc = 0, i = start_i;
+    M->choice_len = 0;
+    M->undo_len = 0;
+
+    for (;;) {
+        if (!cui__rx_budget(M)) return 0;
+        const cui__rx_inst *ins = &R->code[pc];
+        switch (ins->op) {
+        case OP_MATCH:
+            M->end = i;
+            return 1;
+        case OP_CHAR:
+            if (i < M->len && (unsigned char)M->s[i] == ins->a) { i++; pc++; continue; }
+            break;
+        case OP_ANY: {
+            int w = cui__rx_any(M, i);
+            if (w) { i += w; pc++; continue; }
+            break;
+        }
+        case OP_SET:
+            if (i < M->len && cui__rx_has(R->set[ins->a], (unsigned char)M->s[i])) { i++; pc++; continue; }
+            break;
+        case OP_BOL:
+            if (i == 0 || (ml && i > 0 && M->s[i - 1] == '\n')) { pc++; continue; }
+            break;
+        case OP_EOL:
+            if (i == M->len || (ml && i < M->len && M->s[i] == '\n')) { pc++; continue; }
+            break;
+        case OP_WORDB:
+        case OP_NWORDB: {
+            bool a = i > 0 && cui__rx_word((unsigned char)M->s[i - 1]);
+            bool b = i < M->len && cui__rx_word((unsigned char)M->s[i]);
+            if ((a != b) == (ins->op == OP_WORDB)) { pc++; continue; }
+            break;
+        }
+        case OP_JMP:
+            pc = ins->a;
+            continue;
+        case OP_SPLIT:
+            if (!cui__rx_push_choice(M, BT_PC, ins->b, i, 0, 0, 0)) return 0;
+            pc = ins->a;
+            continue;
+        case OP_SAVE_START: {
+            int g = ins->a;
+            if (!cui__rx_push_undo(M, UNDO_CAP0, g, M->cap[g][0]) ||
+                !cui__rx_push_undo(M, UNDO_CAP1, g, M->cap[g][1])) return 0;
+            M->cap[g][0] = i;
+            pc++;
+            continue;
+        }
+        case OP_SAVE_END: {
+            int g = ins->a;
+            if (!cui__rx_push_undo(M, UNDO_CAP1, g, M->cap[g][1])) return 0;
+            M->cap[g][1] = i;
+            pc++;
+            continue;
+        }
+        case OP_REP_ENTER: {
+            int slot = ins->a;
+            if (!cui__rx_push_undo(M, UNDO_REP_CNT, slot, M->rep_cnt[slot]) ||
+                !cui__rx_push_undo(M, UNDO_REP_FROM, slot, M->rep_from[slot])) return 0;
+            M->rep_cnt[slot] = 0;
+            M->rep_from[slot] = -1;
+            pc++;
+            continue;
+        }
+        case OP_REP_STEP: {
+            int slot = ins->a;
+            const cui__rx_node *rp = &R->node[ins->b];
+            int turns = M->rep_cnt[slot];
+            if (i == M->rep_from[slot] && turns > rp->min) break;   /* stop empty loops */
+            bool more = rp->max < 0 || turns < rp->max;
+            bool done = turns >= rp->min;
+            if (rp->lazy) {
+                if (done) {
+                    if (more && !cui__rx_push_choice(M, BT_PC, pc + 1, i, 0, 0, 0)) return 0;
+                    pc = ins->c;
+                    continue;
+                }
+                if (more) { pc++; continue; }
+                break;
+            } else {
+                if (more) {
+                    if (done && !cui__rx_push_choice(M, BT_PC, ins->c, i, 0, 0, 0)) return 0;
+                    pc++;
+                    continue;
+                }
+                if (done) { pc = ins->c; continue; }
+                break;
+            }
+        }
+        case OP_REP_ADVANCE: {
+            int slot = ins->a;
+            if (!cui__rx_push_undo(M, UNDO_REP_CNT, slot, M->rep_cnt[slot]) ||
+                !cui__rx_push_undo(M, UNDO_REP_FROM, slot, M->rep_from[slot])) return 0;
+            M->rep_cnt[slot]++;
+            M->rep_from[slot] = i;
+            pc++;
+            continue;
+        }
+        case OP_REP_SINGLE: {
+            const cui__rx_node *rp = &R->node[ins->a];
+            const cui__rx_node *c = &R->node[R->kid[rp->kid]];
+            int lim = rp->max < 0 ? 1 << 30 : rp->max;
+            if (rp->lazy) {
+                int count = 0, j = i;
+                while (count < rp->min) {
+                    int w = cui__rx_one(M, c, j);
+                    if (!w) goto single_fail;
+                    j += w; count++;
+                    if (!cui__rx_budget(M)) return 0;   /* every character taken is a step */
+                }
+                if (count < lim && !cui__rx_push_choice(M, BT_SINGLE_LAZY, pc + 1, j, ins->a, count, i)) return 0;
+                i = j; pc++;
+                continue;
+            } else {
+                int count = 0, j = i;
+                while (count < lim) {
+                    int w = cui__rx_one(M, c, j);
+                    if (!w) break;
+                    j += w; count++;
+                    if (!cui__rx_budget(M)) return 0;
+                }
+                if (count < rp->min) break;
+                if (count > rp->min && !cui__rx_push_choice(M, BT_SINGLE_GREEDY, pc + 1, j, ins->a, count, i)) return 0;
+                i = j; pc++;
+                continue;
+            }
+            single_fail:
+            break;
+        }
+        }
+
+        /* backtrack */
+        bool resumed = false;
+        while (M->choice_len > 0) {
+            if (!cui__rx_budget(M)) return 0;
+            cui__rx_choice cp = M->choices[--M->choice_len];
+            cui__rx_rewind(M, cp.undo_len);
+            if (cp.type == BT_PC) {
+                pc = cp.pc; i = cp.i;
+                resumed = true;
+                break;
+            }
+            const cui__rx_node *rp = &R->node[cp.node];
+            const cui__rx_node *c = &R->node[R->kid[rp->kid]];
+            if (cp.type == BT_SINGLE_GREEDY) {
+                if (cp.count <= rp->min || cp.i <= cp.min_i) continue;
+                int j = cp.i - 1;
+                if (c->type == RX_ANY) {
+                    /* back to the start of the character . took last: a lead byte whose character
+                     * ends here, or else the byte before, which . took alone (a continuation byte
+                     * it reached mid-character, as after [^x]* gave back part of one) */
+                    int k = j;
+                    while (k > cp.min_i && k > cp.i - 4 && ((unsigned char)M->s[k] & 0xC0) == 0x80) k--;
+                    if (k < j && (unsigned char)M->s[k] >= 0xC0 && cui__rx_any(M, k) == cp.i - k) j = k;
+                }
+                int next_count = cp.count - 1;
+                if (next_count > rp->min && !cui__rx_push_choice(M, BT_SINGLE_GREEDY, cp.pc, j, cp.node, next_count, cp.min_i))
+                    return 0;
+                pc = cp.pc; i = j;
+                resumed = true;
+                break;
+            } else { /* BT_SINGLE_LAZY */
+                int lim = rp->max < 0 ? 1 << 30 : rp->max;
+                if (cp.count >= lim) continue;
+                int w = cui__rx_one(M, c, cp.i);
+                if (!w) continue;
+                int next_i = cp.i + w, next_count = cp.count + 1;
+                if (next_count < lim && !cui__rx_push_choice(M, BT_SINGLE_LAZY, cp.pc, next_i, cp.node, next_count, cp.min_i))
+                    return 0;
+                pc = cp.pc; i = next_i;
+                resumed = true;
+                break;
+            }
+        }
+        if (!resumed) return 0;
     }
-    case RX_BOL: r = (i == 0 || (ml && M->s[i - 1] == '\n')) ? cui__rx_cont(M, i, k) : 0; break;
-    case RX_EOL: r = (i == M->len || (ml && M->s[i] == '\n')) ? cui__rx_cont(M, i, k) : 0; break;
-    case RX_WORDB: case RX_NWORDB: {
-        bool a = i > 0 && cui__rx_word((unsigned char)M->s[i - 1]), b = i < M->len && cui__rx_word((unsigned char)M->s[i]);
-        r = ((a != b) == (n->type == RX_WORDB)) ? cui__rx_cont(M, i, k) : 0;
-        break;
-    }
-    case RX_SEQ: {
-        cui__rx_k nk = { RK_SEQ, node, 0, 0, k };
-        r = cui__rx_cont(M, i, &nk);
-        break;
-    }
-    case RX_ALT:
-        for (int a = 0; a < n->nkid && !r && !M->abort; a++) r = cui__rx_match(M, R->kid[n->kid + a], i, k);
-        break;
-    case RX_GROUP: {
-        int g = n->group;   /* -1 for a non-capturing (?: ) group */
-        int o0 = g >= 0 ? M->cap[g][0] : 0, o1 = g >= 0 ? M->cap[g][1] : 0;
-        if (g >= 0) M->cap[g][0] = i;
-        cui__rx_k end = { RK_GROUP_END, node, 0, 0, k };
-        r = cui__rx_match(M, R->kid[n->kid], i, &end);
-        if (!r && g >= 0) { M->cap[g][0] = o0; M->cap[g][1] = o1; }
-        break;
-    }
-    case RX_REPEAT: {
-        const cui__rx_node *c = &R->node[R->kid[n->kid]];
-        if (cui__rx_single(c)) { r = cui__rx_rep_single(M, n, c, i, k); break; }
-        cui__rx_k first = { RK_REP, node, 0, -1, k };
-        r = cui__rx_cont(M, i, &first);
-        break;
-    }
-    }
-    M->depth--;
-    return r;
 }
 
 int cui_regex_search(const char *pattern, int flags, const char *text, int len, int from, cui_regex_match *m, const char **error) {
-    cui__rx R;   /* about 20 KB */
+    cui__rx R;
     if (error) *error = NULL;
     if (m) memset(m, 0, sizeof *m);
     if (!pattern || !text) return 0;
@@ -488,11 +725,20 @@ int cui_regex_search(const char *pattern, int flags, const char *text, int len, 
     cui__rx_m M;
     memset(&M, 0, sizeof M);
     M.R = &R; M.s = text; M.len = len;
-    for (int i = CUI_MAX(0, from); i <= len; i++) {
+    int start = CUI_MAX(0, from);
+    int64_t avail = len > start ? (int64_t)(len - start) : 0;
+    M.step_limit = (int64_t)CUI__RX_STEPS + avail * 16;
+    M.choices = M.choice_buf;
+    M.choice_cap = (int)(sizeof M.choice_buf / sizeof M.choice_buf[0]);
+    M.undos = M.undo_buf;
+    M.undo_cap = (int)(sizeof M.undo_buf / sizeof M.undo_buf[0]);
+
+    int rc = 0;
+    bool bol_anchored = !(flags & CUI_REGEX_MULTILINE) && R.nc > 0 && R.code[0].op == OP_BOL;
+    for (int i = start; i <= len; i++) {
         if (i > from && i < len && ((unsigned char)text[i] & 0xC0) == 0x80) continue;   /* start at whole characters */
         for (int g = 0; g < CUI_REGEX_GROUPS; g++) M.cap[g][0] = M.cap[g][1] = -1;
-        M.depth = 0;
-        if (cui__rx_match(&M, R.root, i, NULL)) {
+        if (cui__rx_exec(&M, i)) {
             if (m) {
                 m->start = i; m->end = M.end;
                 m->groups = R.groups;
@@ -502,9 +748,13 @@ int cui_regex_search(const char *pattern, int flags, const char *text, int len, 
                 }
                 m->group_start[0] = i; m->group_end[0] = M.end;
             }
-            return 1;
+            rc = 1;
+            break;
         }
-        if (M.abort) { if (error) *error = "Too complex: the pattern backtracks too much"; return -2; }
+        if (M.abort) { if (error) *error = "Too complex: the pattern backtracks too much"; rc = -2; break; }
+        if (bol_anchored) break;
     }
-    return 0;
+    if (M.choices != M.choice_buf) free(M.choices);
+    if (M.undos != M.undo_buf) free(M.undos);
+    return rc;
 }

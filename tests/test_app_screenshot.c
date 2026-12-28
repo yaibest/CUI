@@ -16,6 +16,8 @@ static bool is_solid_rgba(const unsigned char *pixels, size_t len, cui_color col
 
 /** Captures the same static software frame twice into one cleared buffer. */
 int main(void) {
+    cui_app_set_sw_threads(NULL, 1);
+    cui_app_set_sw_threads(NULL, 0);
 #if !defined(_WIN32) && !defined(__APPLE__)
     if (!getenv("DISPLAY") && !getenv("WAYLAND_DISPLAY")) {
         puts("skip: screenshot test needs a display");
@@ -27,7 +29,15 @@ int main(void) {
         .renderer = CUI_RENDERER_SOFTWARE
     });
     if (!app) return 1;
-    if (!cui_app_is_software(app) || !cui_app_frame(app)) {
+    if (!cui_app_is_software(app)) {
+        fprintf(stderr, "could not start a software frame\n");
+        cui_app_destroy(app);
+        return 1;
+    }
+    cui_app_set_sw_threads(app, 0);
+    cui_app_set_sw_threads(app, 1);
+    cui_app_set_sw_threads(NULL, 2);
+    if (!cui_app_frame(app)) {
         fprintf(stderr, "could not start a software frame\n");
         cui_app_destroy(app);
         return 1;

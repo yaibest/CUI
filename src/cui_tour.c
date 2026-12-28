@@ -5,7 +5,7 @@
 #include "cui_internal.h"
 
 
-typedef struct { cui_spring x, y, w, h, show; int shown_step, hole_step; bool init, gliding; } cui__tour_state;
+typedef struct { cui_spring x, y, w, h, show, card; int shown_step, hole_step; bool init, gliding; } cui__tour_state;
 typedef struct { cui_rect hole; float radius, alpha; bool has_hole; cui_color scrim, ring; } cui__tour_paint;
 
 /* the scrim around a rounded hole */
@@ -63,7 +63,7 @@ int cui_tour_ex(cui_ctx *ui, const char *id_str, const cui_tour_step *steps, int
         /* the first step, or a card in the middle: the spotlight starts where it is going */
         st->x.x = hole.x; st->y.x = hole.y; st->w.x = hole.w; st->h.x = hole.h;
         st->x.v = st->y.v = st->w.v = st->h.v = 0;
-        if (!st->init) { st->show.x = 0; st->shown_step = st->hole_step = *step; }
+        if (!st->init) { st->show = st->card = (cui_spring){ 0 }; st->shown_step = st->hole_step = *step; }
         st->init = true;
     }
     /* the spotlight glides to a new step's control, and otherwise sticks to it (scrolling, resizing) */
@@ -78,7 +78,8 @@ int cui_tour_ex(cui_ctx *ui, const char *id_str, const cui_tour_step *steps, int
     }
     if (!st->gliding) { st->x.x = hole.x; st->y.x = hole.y; st->w.x = hole.w; st->h.x = hole.h; st->x.v = st->y.v = st->w.v = st->h.v = 0; }
     cui__spring(ui, &st->show, 1, CUI__SPRING_ENTER);
-    float alpha = cui__clampf(st->show.x, 0, 1);
+    cui__spring(ui, &st->card, 1, CUI__SPRING_ENTER);
+    float alpha = cui__clampf(st->show.x, 0, 1), card_alpha = cui__clampf(st->card.x, 0, 1);
     int z = 1900;   /* above dialogs and popups, which a tour may point into */
 
     /* the scrim, catching the pointer around the hole */
@@ -123,9 +124,9 @@ int cui_tour_ex(cui_ctx *ui, const char *id_str, const cui_tour_step *steps, int
     cn->gap = 8;
     cn->w = CUI_PX(CUI_MIN(o->width > 0 ? o->width : 300, ui->vw - 24));
     cn->flags |= CUI_NF_HIT_OPAQUE;
-    cn->opacity = alpha;
-    if (st->shown_step != *step) { st->shown_step = *step; st->show.x = CUI_MIN(st->show.x, 0.6f); }   /* a new step fades the card in again */
-    cn->ty = (1 - alpha) * 6;
+    cn->opacity = card_alpha;
+    if (st->shown_step != *step) { st->shown_step = *step; st->card.x = CUI_MIN(st->card.x, 0.6f); }   /* a new step fades the card in again, not the scrim */
+    cn->ty = (1 - card_alpha) * 6;
     cui_push_id(ui, id_str ? id_str : "tour");
     float fs = cui__fs(ui, ui->theme.text_sm), fx = cui__fs(ui, ui->theme.text_xs);
     /* top: the step count and a close button */
@@ -184,6 +185,6 @@ int cui_tour_ex(cui_ctx *ui, const char *id_str, const cui_tour_step *steps, int
     if (result == CUI_TOUR_NEXT) (*step)++;
     else if (result == CUI_TOUR_BACK) (*step)--;
     else if (result == CUI_TOUR_DONE || result == CUI_TOUR_SKIPPED) { *step = -1; st->init = false; }
-    if (alpha < 0.999f || fabsf(st->x.v) + fabsf(st->y.v) + fabsf(st->w.v) + fabsf(st->h.v) > 0.01f) ui->animating = true;
+    if (alpha < 0.999f || card_alpha < 0.999f || fabsf(st->x.v) + fabsf(st->y.v) + fabsf(st->w.v) + fabsf(st->h.v) > 0.01f) ui->animating = true;
     return result;
 }

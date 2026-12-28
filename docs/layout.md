@@ -21,7 +21,7 @@ Every container accepts the same options (`cui_box` struct):
 | `gap` | Space between children, and between wrapped lines |
 | `wrap` | Rows only: children that do not fit move to a new line (see below) |
 | `columns`, `min_column_width` | Grids only: the column count, or as many columns as fit (see below) |
-| `align` | Cross axis alignment of children: `CUI_ALIGN_START`, `CENTER`, `END`, `STRETCH` |
+| `align` | Cross axis alignment of children: `CUI_ALIGN_START`, `CENTER`, `END`, `STRETCH`, and `BASELINE` in rows |
 | `justify` | Main axis distribution: `CUI_JUSTIFY_START`, `CENTER`, `END`, `BETWEEN`, `AROUND` |
 | `bg`, `border`, `border_color`, `radius`, `radius_tl`... | Painting |
 | `elevation` | `CUI_ELEVATION_RESTING`, `RAISED`, `FLOATING` shadows from the theme |
@@ -83,11 +83,13 @@ Component coverage:
   Arabic text correctly; give it an explicit direction to change it.
 - Sliders and range sliders fill from the right, follow the pointer from the right
   and swap the arrow keys; radio cards swap the arrow keys too.
-- Does not mirror yet: filled text fields (typed text and the caret stay left to
-  right), and other custom-drawn components such as charts, gauges, the mixer
+- Does not mirror yet: text areas and Latin-only text in text fields (they stay left
+  to right), and other custom-drawn components such as charts, gauges, the mixer
   controls and the node editor. They draw the same in both directions.
 
-Editing, cursor navigation and IME are unchanged.
+Editing, cursor navigation and IME are unchanged, except that with
+`CUI_TEXT_SHAPING=ON` a single-line text field edits right-to-left and mixed text by
+reading order (see [integration](integration.md#optional-arabic-script-text-shaping)).
 
 With `CUI_TEXT_SHAPING=ON`, the resolved container direction sets the paragraph
 base, including English-first mixed text in a forced RTL container. Direct drawing
@@ -164,6 +166,24 @@ cui_row(ui, .justify = CUI_JUSTIFY_CENTER) {
 }
 ```
 
+## Baselines
+
+`CUI_ALIGN_BASELINE` stands the text of a row on one line, whatever its size and whatever it is in:
+
+```c
+cui_row(ui, .gap = 8, .align = CUI_ALIGN_BASELINE) {
+    cui_text(ui, "Total", .size = 13, .color = CUI_COLOR_TEXT_MUTED);
+    cui_text(ui, "$1,240", .size = 32);
+    cui_button(ui, "Pay");
+}
+```
+
+- A box, button or field takes part with its first text: in a column the first line, in a wrapping row or a grid something from the first line. A field with a `label` takes part with the label. A [readout](components-more.md#readout) takes part with its value.
+- What has no text, such as an icon or an image, stands on the line with its bottom edge.
+- What fills the height of the row, with `CUI_FILL` or a percentage, does so from the top and leaves the line where it is.
+- The row is as tall as what is above and below the line together. In a wrapping row each line has a baseline of its own.
+- In columns, grids and stacks it is the same as `CUI_ALIGN_START`.
+
 ## Spacing helpers
 
 ```c
@@ -225,7 +245,7 @@ cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_STRETCH) {
 cui_sheet(ui, "Menu", &s->drawer, .side = CUI_SIDE_LEFT, .size = 280) { nav(ui, s); }
 ```
 
-Components already adapt to the space they get: tabs scroll sideways rather than truncate, tables and the week calendar scroll sideways once their columns would get too narrow, chart legends wrap and a donut's legend moves below it, the calendar heatmap shows the most recent weeks that fit, radio cards drop columns, the date range picker puts its presets above a single month on a phone, and every popover, menu, dialog and sheet stays inside the window. The mouse wheel goes to the innermost scroll area that can move that way, so a sideways strip inside a page does not stop the page from scrolling.
+Components already adapt to the space they get: tabs scroll sideways rather than truncate, tables and the week calendar scroll sideways once their columns would get too narrow, chart legends wrap and a donut's legend moves below it, the calendar heatmap shows the most recent weeks that fit, radio cards drop columns, the date range picker puts its presets above a single month on a phone, and every popover, menu, dialog and sheet stays inside the window. The mouse wheel goes to the innermost scroll area that can move that way, so a sideways strip inside a page does not stop the page from scrolling. A trackpad swipe goes by its larger axis, so a little sideways drift in a vertical swipe over a code block still scrolls the page.
 
 ## Stacks
 
@@ -240,6 +260,27 @@ cui_scroll(ui, .id = "messages", .gap = 8) {
 ```
 
 A scroll area fills the remaining height of its parent by default, scrolls smoothly with the wheel or trackpad, and shows a thin scrollbar while scrolling or when hovered near the edge. The thumb can be dragged. Set `.horizontal = true` to scroll both ways. A vertical-only area leaves horizontal wheel input available to its children. Shift with the wheel scrolls sideways. A sideways-only strip inside a page leaves the plain wheel to the page, unless it sets `.strip = true` (a row of tabs): then the plain wheel moves it sideways too, and it draws no scroll bar. `cui_scroll_to_x(ui, id, x)` glides it sideways. Jump with `cui_scroll_to(ui, "messages", 0)`. `cui_scroll_get(ui, "messages")` reads where it is: the offset and the content and view sizes from the latest layout, which a long list uses to build only the rows in view.
+
+For keyboard selection in a list whose rows differ in height, `cui_scroll_reveal(ui, "messages", row)` keeps the selected row in view with the least movement. It compares the row's and the area's rectangles from the latest layout: when the row is wholly in view nothing moves, otherwise the list scrolls just enough to show the edge that was cut off, and a row taller than the area gets its top at the top. Before the first layout, when neither rectangle is known yet, it does nothing. Call it on the frame the selection changes, inside or before the area, from the id scope the area was named in (as with `cui_scroll_to`):
+
+```c
+static int sel;
+bool moved = false;
+if (cui_key_pressed(ui, CUI_KEY_DOWN) && sel < count - 1) { sel++; moved = true; }
+if (cui_key_pressed(ui, CUI_KEY_UP) && sel > 0) { sel--; moved = true; }
+cui_scroll(ui, .id = "messages", .gap = 8) {
+    for (int i = 0; i < count; i++) {
+        cui_push_id_int(ui, i);
+        cui_id row = cui_box_begin(ui, &(cui_box){ .id = "row", .width = CUI_FILL });
+        message_row(ui, i, i == sel);   /* any height: wrapped text, a heading */
+        cui_box_end(ui);
+        cui_pop_id(ui);
+        if (moved && i == sel) cui_scroll_reveal(ui, "messages", row);
+    }
+}
+```
+
+A table's rows have no id of yours: there `cui_table_reveal_row(ui, sel)` does the same between the table's begin and end (see [Table](components.md#table)).
 
 Over a wheel picker or ruler, vertical wheel input changes its value while it has room to move in that direction. At its limit the surrounding scroll area can receive the wheel.
 

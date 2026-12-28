@@ -39,7 +39,10 @@ CUI_API cui_renderer_iface cui_sw_iface(cui_sw_renderer *r);
 /* Renders draw data into a pixel buffer of width x height. stride is in bytes. */
 CUI_API void cui_sw_render(cui_sw_renderer *r, const cui_draw_data *dd, void *pixels,
                            int width, int height, int stride, cui_sw_format format);
-/* Number of worker threads (1 = single threaded, default: number of cores up to 8). */
+/* Number of threads that draw, the calling one included (1 = single threaded, default:
+ * number of cores up to 8). Values outside 1 to 32 are clamped.
+ * The extra threads are started by the first frame big enough to share and then
+ * wait between frames, until the thread count changes or cui_sw_destroy. */
 CUI_API void cui_sw_set_threads(cui_sw_renderer *r, int threads);
 /* Incremental rendering: when the same buffer is passed again, with what the last
  * call drew still in it, only the parts that changed are drawn again. A frame
@@ -80,19 +83,22 @@ CUI_API bool cui_gl_is_software(const cui_gl_renderer *r);
 
 /* The platform's GPU renderer: the draw data the OpenGL renderer takes (vertices, indices,
  * commands), drawn the same way with the same shader, into the window's own swapchain or
- * layer. One per platform: Direct3D 12 on Windows, Vulkan on Linux, Metal on
+ * layer. One per platform: Direct3D 12 on Windows, Vulkan on Linux (X11, Wayland), Metal on
  * macOS. */
 typedef struct cui_gpu_renderer cui_gpu_renderer;
 
 /* Linux: the window cui_gpu_create takes. The app keeps width and height
- * (pixels) current and keeps it alive as long as the renderer. */
+ * (pixels) current and keeps it alive as long as the renderer. For a Wayland
+ * window, wl_surface is set and display is the wl_display *: the app sets the
+ * surface's scale or viewport, the renderer only attaches pictures of that size. */
 typedef struct cui_x11_window {
-    void *display;              /* Display * */
+    void *display;              /* Display *, or wl_display * */
     unsigned long window;       /* Window (X11) */
     int width, height;
+    void *wl_surface;           /* wl_surface * (Wayland); NULL for an X11 window */
 } cui_x11_window;
 
-/* window: an HWND, on Linux a cui_x11_window *, on macOS an NSWindow * (its
+/* window: an HWND, on Linux a cui_x11_window * (X11 or Wayland), on macOS an NSWindow * (its
  * content view gets a CAMetalLayer). NULL when the device or window cannot be set up. CUI_GPU
  * set to part of an adapter's name (e.g. "nvidia") picks the GPU. */
 CUI_API cui_gpu_renderer *cui_gpu_create(void *window, bool vsync);

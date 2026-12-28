@@ -22,14 +22,29 @@ static cui_draw_cmd *cui__cmd(cui_ctx *ui) {
 
 void cui__draw_reset(cui_ctx *ui) {
     cui_draw_list *dl = &ui->dl;
-    dl->vtx_count = dl->idx_count = dl->cmd_count = 0;
+    dl->vtx_count = dl->idx_count = dl->cmd_count = dl->scroll_blit_count = 0;
     dl->clip_depth = 1;
+    dl->clip_overflow = 0;
     cui_rect full = { 0, 0, ui->vw * ui->scale, ui->vh * ui->scale };
     dl->clip_stack[0] = full;
     dl->xform_depth = 1;
     cui_xform id = { 1, 0, 0, 1, 0, 0 };
     dl->xform_stack[0] = id;
     dl->cur_tex = 0;
+}
+
+/* Force a fresh draw command boundary so caller command ranges do not merge with neighbors. */
+int cui__draw_split(cui_ctx *ui) {
+    cui_draw_list *dl = &ui->dl;
+    if (dl->cmd_count > 0 && dl->cmd[dl->cmd_count - 1].index_count == 0)
+        return dl->cmd_count - 1;
+    CUI__GROW(ui, dl->cmd, dl->cmd_count, dl->cmd_cap, 1);
+    cui_draw_cmd *c = &dl->cmd[dl->cmd_count++];
+    c->clip = dl->clip_stack[dl->clip_depth - 1];
+    c->texture = dl->cur_tex;
+    c->index_offset = (uint32_t)dl->idx_count;
+    c->index_count = 0;
+    return dl->cmd_count - 1;
 }
 
 /* Composite transform: p' = p * scale + (tx, ty) (stored in ox/oy), alpha. */
@@ -60,19 +75,27 @@ static inline cui_color cui__xa(cui_color c, float a) {
     return c;
 }
 
-void cui_push_clip(cui_ctx *ui, cui_rect r) {
+static void cui__push_clip_px(cui_ctx *ui, cui_rect px) {
     cui_draw_list *dl = &ui->dl;
+    cui_rect cur = dl->clip_stack[dl->clip_depth - 1];
+    if (dl->clip_depth < CUI_COUNTOF(dl->clip_stack)) dl->clip_stack[dl->clip_depth++] = cui__rect_intersect(cur, px);
+    else dl->clip_overflow++;   /* drawing stays inside the parent clip until the matching pop */
+}
+
+void cui_push_clip(cui_ctx *ui, cui_rect r) {
     cui_xform x = cui__xf(ui);
     float s = ui->scale;
     cui_rect px = { r.x * s * x.scale + x.ox, r.y * s * x.scale + x.oy, r.w * s * x.scale, r.h * s * x.scale };
     /* snap to whole pixels outward */
     float x0 = floorf(px.x), y0 = floorf(px.y), x1 = ceilf(px.x + px.w), y1 = ceilf(px.y + px.h);
-    px.x = x0; px.y = y0; px.w = x1 - x0; px.h = y1 - y0;
-    cui_rect cur = dl->clip_stack[dl->clip_depth - 1];
-    if (dl->clip_depth < 64) dl->clip_stack[dl->clip_depth++] = cui__rect_intersect(cur, px);
+    cui__push_clip_px(ui, (cui_rect){ x0, y0, x1 - x0, y1 - y0 });
 }
 
-void cui_pop_clip(cui_ctx *ui) { if (ui->dl.clip_depth > 1) ui->dl.clip_depth--; }
+void cui_pop_clip(cui_ctx *ui) {
+    cui_draw_list *dl = &ui->dl;
+    if (dl->clip_overflow > 0) dl->clip_overflow--;
+    else if (dl->clip_depth > 1) dl->clip_depth--;
+}
 
 static void cui__set_texture(cui_ctx *ui, cui_texture t) { ui->dl.cur_tex = t; }
 
@@ -167,6 +190,42 @@ void cui_draw_rect_border(cui_ctx *ui, cui_rect r, cui_corners rad, cui_color fi
     float bpx = CUI_MAX(bw * s, 1.0f);
     cui__sdf_quad(ui, (r.x + r.w * 0.5f) * s, (r.y + r.h * 0.5f) * s, r.w * 0.5f * s, r.h * 0.5f * s, 1,
                   cui__scale_corners(rad, s), bpx, CUI_SHADE_RRECT, fill, fill, fill, fill, border, 0, 0, 0, 0, 0);
+}
+
+/* Splits a side of a box into runs of pixels it covers equally: up to one at each end that it
+ * covers in part, and all those between. at[k] to at[k + 1] is run k. */
+static int cui__pixel_runs(float lo, float hi, float at[4], float cover[3]) {
+    float a = ceilf(lo - 0.002f), b = floorf(hi + 0.002f);
+    int n = 0;
+    if (a > b) { at[0] = b; at[1] = a; cover[0] = hi - lo; return 1; }   /* within one pixel */
+    if (a - lo > 0.002f) { at[n] = a - 1; cover[n++] = a - lo; }
+    if (b > a) { at[n] = a; cover[n++] = 1; }
+    at[n] = b;
+    if (hi - b > 0.002f) { cover[n++] = hi - b; at[n] = b + 1; }
+    return n;
+}
+
+void cui__draw_rect_part(cui_ctx *ui, cui_rect r, cui_corners rad, cui_rect part, cui_color fill) {
+    if (ui->dl.clip_depth >= CUI_COUNTOF(ui->dl.clip_stack)) { cui_draw_rect(ui, part, CUI_CORNERS(0), fill); return; }   /* no clip left */
+    fill = cui_color_of(ui, fill);
+    cui_xform x = cui__xf(ui);
+    float s = ui->scale * x.scale;
+    float x0 = part.x * s + x.ox, x1 = (part.x + part.w) * s + x.ox, y0 = part.y * s + x.oy, y1 = (part.y + part.h) * s + x.oy;
+    /* where the part reaches the edge of r, that edge is drawn as it is: take in the pixels around it */
+    if (part.x <= r.x + 0.01f) x0 = floorf(CUI_MIN(x0, r.x * s + x.ox)) - 2;
+    if (part.y <= r.y + 0.01f) y0 = floorf(CUI_MIN(y0, r.y * s + x.oy)) - 2;
+    if (part.x + part.w >= r.x + r.w - 0.01f) x1 = ceilf(CUI_MAX(x1, (r.x + r.w) * s + x.ox)) + 2;
+    if (part.y + part.h >= r.y + r.h - 0.01f) y1 = ceilf(CUI_MAX(y1, (r.y + r.h) * s + x.oy)) + 2;
+    float ax[4], ay[4], cx[3], cy[3];
+    int nx = cui__pixel_runs(x0, x1, ax, cx), ny = cui__pixel_runs(y0, y1, ay, cy);
+    for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {
+        cui_color c = fill;
+        c.a = (uint8_t)((float)fill.a * cx[i] * cy[j] + 0.5f);
+        if (!c.a) continue;   /* without alpha a color can stand for one of the theme */
+        cui__push_clip_px(ui, (cui_rect){ ax[i], ay[j], ax[i + 1] - ax[i], ay[j + 1] - ay[j] });
+        cui_draw_rect(ui, r, rad, c);
+        cui_pop_clip(ui);
+    }
 }
 
 void cui_draw_rect_gradient(cui_ctx *ui, cui_rect r, cui_corners rad, cui_color top, cui_color bottom) {
@@ -357,6 +416,54 @@ void cui_draw_polyline_colors(cui_ctx *ui, const cui_vec2 *pts, const cui_color 
 void cui_draw_line(cui_ctx *ui, cui_vec2 a, cui_vec2 b, float thick, cui_color col) {
     cui_vec2 p[2] = { a, b };
     cui_draw_polyline(ui, p, 2, thick, col, false);
+}
+
+/* Dashes (or dots) along the polyline, spaced by length along it. It walks the line once; a
+ * stretch out of `clip` (the view on the screen) is skipped to its last pattern start, so a long
+ * patterned line mostly off screen costs about what its visible part does. The pattern counts
+ * from the line's start, so it does not shift as the view pans. With `phase`, the line goes on
+ * from a line drawn before it: *phase is how far into the pattern it starts, and on return how
+ * far into it the line ends, for the next piece. */
+void cui__draw_dashes(cui_ctx *ui, const cui_vec2 *p, int n, float th, cui_color c, bool dots, cui_rect clip, float *phase) {
+    if (n > CUI__DASH_PTS) n = CUI__DASH_PTS;
+    float on = dots ? 0 : th * 3.0f + 3.0f, period = on + (dots ? th * 2.2f + 2.5f : th * 2.0f + 2.5f);
+    float reach = dots ? th * 0.7f + 0.3f : th;   /* how far a piece paints past its centre line */
+    cui_rect seen = { clip.x - reach, clip.y - reach, clip.w + 2 * reach, clip.h + 2 * reach };
+    float at[CUI__DASH_PTS];                      /* length along the line at each point */
+    float total = 0;
+    for (int k = 0; k < n; k++) { at[k] = total; if (k + 1 < n) total += hypotf(p[k + 1].x - p[k].x, p[k + 1].y - p[k].y); }
+    float off = phase ? *phase : 0;
+    if (!(off > 0 && off < period)) off = 0;
+    if (phase) *phase = fmodf(off + total, period);
+    cui_vec2 run[CUI__DASH_PTS + 2];
+    int k = 0;
+    for (float t = off > 0 ? -off : 0; t < total && t + period > t; t += period) {
+        float t0 = CUI_MAX(t, 0);   /* a piece that began on the line before goes on from the start */
+        while (k + 2 < n && at[k + 1] <= t0) k++;
+        cui_vec2 a = p[k], b = p[k + 1];
+        bool visible = CUI_MIN(a.x, b.x) <= seen.x + seen.w && CUI_MAX(a.x, b.x) >= seen.x &&
+                       CUI_MIN(a.y, b.y) <= seen.y + seen.h && CUI_MAX(a.y, b.y) >= seen.y;
+        if (!visible) {
+            /* out of sight: on to the last start whose piece still reaches past this stretch */
+            float skip = floorf((at[k + 1] - on - t) / period);
+            if (skip >= 2) { t += (skip - 1) * period; continue; }
+        }
+        float sl = at[k + 1] - at[k], u = sl > 0 ? (t0 - at[k]) / sl : 0;
+        cui_vec2 q = { a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u };
+        if (dots) { if (t >= 0 && cui__rect_contains(seen, q.x, q.y)) cui_draw_circle(ui, q, th * 0.7f + 0.3f, c); continue; }
+        /* a dash from t to t + on, round the corners it passes */
+        float end = CUI_MIN(t + on, total);
+        if (end <= 0) continue;
+        int m = 0, j = k;
+        run[m++] = q;
+        while (j + 2 < n && at[j + 1] < end) { run[m++] = p[j + 1]; j++; }
+        float sj = at[j + 1] - at[j], w = sj > 0 ? (end - at[j]) / sj : 1;
+        cui_vec2 e = { p[j].x + (p[j + 1].x - p[j].x) * w, p[j].y + (p[j + 1].y - p[j].y) * w };
+        run[m++] = e;
+        float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+        for (int i = 0; i < m; i++) { x0 = CUI_MIN(x0, run[i].x); y0 = CUI_MIN(y0, run[i].y); x1 = CUI_MAX(x1, run[i].x); y1 = CUI_MAX(y1, run[i].y); }
+        if (x1 >= seen.x && x0 <= seen.x + seen.w && y1 >= seen.y && y0 <= seen.y + seen.h) cui_draw_polyline(ui, run, m, th, c, false);
+    }
 }
 
 void cui_draw_polygon(cui_ctx *ui, const cui_vec2 *pts, int n, cui_color col) {

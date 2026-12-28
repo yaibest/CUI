@@ -10,9 +10,11 @@ typedef struct {
     /* GLFW keeps no normal size and place for a maximized window: noted while it is normal,
      * the place in screen coordinates and the size in points */
     int normal_x, normal_y, normal_w, normal_h;
+    int screen_w, screen_h;  /* the normal size in screen coordinates, to go back to from fullscreen */
     bool normal_pos_known;
     bool geometry_changed;   /* moved or resized: note them after the batch */
-    bool was_maximized;      /* the state before a minimize */
+    bool was_maximized;      /* the state before a minimize or a fullscreen */
+    double settle_until;     /* after a fullscreen: the sizes on the way back are not normal ones */
     bool maximize_after_frame;   /* opening maximized: once the first frame is shown */
 } cui__glfw;
 
@@ -65,7 +67,10 @@ static cui_key cui__glfw_key(int k) {
     case GLFW_KEY_SLASH: return CUI_KEY_SLASH;
     case GLFW_KEY_LEFT_BRACKET: return CUI_KEY_LEFT_BRACKET;
     case GLFW_KEY_RIGHT_BRACKET: return CUI_KEY_RIGHT_BRACKET;
+    case GLFW_KEY_SEMICOLON: return CUI_KEY_SEMICOLON;
+    case GLFW_KEY_APOSTROPHE: return CUI_KEY_APOSTROPHE;
     case GLFW_KEY_BACKSLASH: return CUI_KEY_BACKSLASH;
+    case GLFW_KEY_GRAVE_ACCENT: return CUI_KEY_GRAVE;
     default: return CUI_KEY_NONE;
     }
 }
@@ -94,7 +99,7 @@ static void cb_button(GLFWwindow *w, int b, int action, int mods) {
     cui_mouse_button mb = b == GLFW_MOUSE_BUTTON_LEFT ? CUI_MOUSE_LEFT : b == GLFW_MOUSE_BUTTON_RIGHT ? CUI_MOUSE_RIGHT : CUI_MOUSE_MIDDLE;
     cui_input_mouse_button(cui__glfw_app(w)->ui, mb, action == GLFW_PRESS);
 }
-static void cb_scroll(GLFWwindow *w, double dx, double dy) { cui_input_scroll(cui__glfw_app(w)->ui, (float)-dx, (float)dy); }
+static void cb_scroll(GLFWwindow *w, double dx, double dy) { cui_input_scroll(cui__glfw_app(w)->ui, (float)dx, (float)dy); }
 static void cb_key(GLFWwindow *w, int key, int sc, int action, int mods) {
     (void)sc;
     cui_key k = cui__glfw_key(key);
@@ -109,7 +114,12 @@ static void cb_char(GLFWwindow *w, unsigned int cp) {
 }
 static void cb_focus(GLFWwindow *w, int f) { cui_input_focus(cui__glfw_app(w)->ui, f != 0); }
 static void cb_iconify(GLFWwindow *w, int i) { cui_input_visible(cui__glfw_app(w)->ui, i == 0); }
-static void cb_close(GLFWwindow *w) { cui__glfw_app(w)->running = false; }
+/** Handle a GLFW close request and clear its flag if the app stays open. */
+static void cb_close(GLFWwindow *w) {
+    cui_app *app = cui__glfw_app(w);
+    cui__app_request_close(app);
+    if (app->running) glfwSetWindowShouldClose(w, GLFW_FALSE);   /* intercepted: the window stays */
+}
 static void cb_refresh(GLFWwindow *w) { cui_request_redraw(cui__glfw_app(w)->ui); }
 static void cb_geometry(GLFWwindow *w, int a, int b) { (void)a; (void)b; cui__g(cui__glfw_app(w))->geometry_changed = true; }
 
@@ -142,6 +152,8 @@ static void cui__glfw_note_size(cui__glfw *g) {
     int ww, wh, fw, fh;
     float s = 1;
     glfwGetWindowSize(g->win, &ww, &wh);
+    g->screen_w = ww;
+    g->screen_h = wh;
     glfwGetFramebufferSize(g->win, &fw, &fh);
     cui__glfw_scale(g->win, &s);
     float points = ww > 0 && fw > 0 && s > 0 ? (float)fw / (float)ww / s : 1.0f;
@@ -211,6 +223,8 @@ bool cui__plat_init(cui_app *app) {
     g->normal_h = app->desc.height;
     int screen_w, screen_h;   /* the size in screen coordinates, the units of a saved place */
     glfwGetWindowSize(g->win, &screen_w, &screen_h);
+    g->screen_w = screen_w;
+    g->screen_h = screen_h;
     if (pl && pl->has_position && cui__glfw_positions() && cui__glfw_on_screen(pl->x, pl->y, screen_w)) {
         glfwGetError(NULL);
         glfwSetWindowPos(g->win, pl->x, pl->y);   /* still hidden: it opens there */
@@ -240,7 +254,12 @@ void cui__plat_show(cui_app *app) {
      * restore to only for a window that showed a picture at it, and GLFW_MAXIMIZED at creation
      * or a maximize before the first frame leaves the maximized size after a restore */
     const cui_window_placement *pl = app->desc.placement;
-    g->maximize_after_frame = pl && pl->state == CUI_WINDOW_MAXIMIZED;
+    bool maximized = pl && pl->state == CUI_WINDOW_MAXIMIZED;
+    g->maximize_after_frame = maximized && !app->desc.fullscreen;
+    if (app->desc.fullscreen) {
+        cui__plat_set_fullscreen(app, true);
+        g->was_maximized = maximized;
+    }
 }
 
 void cui__plat_shutdown(cui_app *app) {
@@ -296,6 +315,9 @@ void cui__plat_metrics(cui_app *app, float *w, float *h, float *scale, int *fb_w
 void cui__plat_set_title(cui_app *app, const char *title) { glfwSetWindowTitle(cui__g(app)->win, title); }
 void cui__plat_set_size(cui_app *app, int w, int h) { glfwSetWindowSize(cui__g(app)->win, w, h); }
 void *cui__plat_native(cui_app *app) { return cui__g(app)->win; }
+void *cui__plat_native_display(cui_app *app) { (void)app; return NULL; }
+
+void cui__plat_wake(cui_app *app) { (void)app; glfwPostEmptyEvent(); }
 
 void cui__plat_wait(cui_app *app, double timeout) {
     if (timeout < 0) glfwWaitEvents();
@@ -303,6 +325,7 @@ void cui__plat_wait(cui_app *app, double timeout) {
     else glfwPollEvents();
     /* after the whole batch, so a state change that came with a resize is already seen */
     cui__glfw *g = cui__g(app);
+    if (cui__plat_is_fullscreen(app) || cui__plat_now() < g->settle_until) return;
     cui_window_state state = cui__plat_window_state(app);
     if (state != CUI_WINDOW_MINIMIZED) g->was_maximized = state == CUI_WINDOW_MAXIMIZED;
     if (g->geometry_changed && state == CUI_WINDOW_NORMAL && glfwGetWindowAttrib(g->win, GLFW_VISIBLE)) {
@@ -332,8 +355,6 @@ void cui__plat_maximize(cui_app *app) {
 }
 
 void cui__plat_minimize(cui_app *app) { glfwIconifyWindow(cui__g(app)->win); }
-void cui__plat_toggle_fullscreen(cui_app *app) { (void)app; }
-bool cui__plat_is_fullscreen(cui_app *app) { (void)app; return false; }
 void cui__plat_hide(cui_app *app) { glfwHideWindow(cui__g(app)->win); }
 void cui__plat_activate(cui_app *app) { glfwShowWindow(cui__g(app)->win); glfwRestoreWindow(cui__g(app)->win); glfwFocusWindow(cui__g(app)->win); }
 void cui__plat_restore(cui_app *app) {
@@ -341,6 +362,51 @@ void cui__plat_restore(cui_app *app) {
     g->maximize_after_frame = false;   /* a restore before the first frame wins over opening maximized */
     glfwRestoreWindow(g->win);
 }
+
+/* The monitor that shows the most of the window; the primary one where windows have no place. */
+static GLFWmonitor *cui__glfw_monitor(cui__glfw *g) {
+    GLFWmonitor *best = glfwGetPrimaryMonitor();
+    if (!cui__glfw_positions()) return best;
+    int x = 0, y = 0, w = 0, h = 0, count = 0;
+    long most = 0;
+    glfwGetWindowPos(g->win, &x, &y);
+    glfwGetWindowSize(g->win, &w, &h);
+    GLFWmonitor **monitors = glfwGetMonitors(&count);
+    for (int i = 0; i < count; i++) {
+        const GLFWvidmode *mode = glfwGetVideoMode(monitors[i]);
+        int mx, my;
+        if (!mode) continue;
+        glfwGetMonitorPos(monitors[i], &mx, &my);
+        long across = CUI_MIN(x + w, mx + mode->width) - CUI_MAX(x, mx), down = CUI_MIN(y + h, my + mode->height) - CUI_MAX(y, my);
+        if (across > 0 && down > 0 && across * down > most) { most = across * down; best = monitors[i]; }
+    }
+    return best;
+}
+
+/* GLFW keeps no window underneath a fullscreen one: it goes back to the noted normal size and
+ * place, and from there to maximized. The mode asked for is the one the monitor has, so nothing
+ * switches. */
+void cui__plat_set_fullscreen(cui_app *app, bool on) {
+    cui__glfw *g = cui__g(app);
+    if (on) {
+        GLFWmonitor *monitor = cui__glfw_monitor(g);
+        const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : NULL;
+        if (!mode) return;
+        g->was_maximized = cui__plat_window_state(app) == CUI_WINDOW_MAXIMIZED || g->maximize_after_frame;
+        g->maximize_after_frame = false;
+        if (cui__plat_window_state(app) == CUI_WINDOW_MAXIMIZED) glfwRestoreWindow(g->win);
+        else if (cui__plat_now() >= g->settle_until) { cui__glfw_note_size(g); cui__glfw_note_position(g); }
+        glfwSetWindowAttrib(g->win, GLFW_AUTO_ICONIFY, GLFW_FALSE);   /* not minimized when another window gets the focus */
+        glfwSetWindowMonitor(g->win, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+    } else {
+        glfwSetWindowMonitor(g->win, NULL, g->normal_x, g->normal_y, g->screen_w, g->screen_h, GLFW_DONT_CARE);
+        g->settle_until = cui__plat_now() + 0.5;
+        if (g->was_maximized) glfwMaximizeWindow(g->win);
+    }
+    cui_request_redraw(app->ui);
+}
+
+bool cui__plat_is_fullscreen(cui_app *app) { return glfwGetWindowMonitor(cui__g(app)->win) != NULL; }
 
 cui_window_state cui__plat_window_state(cui_app *app) {
     GLFWwindow *win = cui__g(app)->win;
@@ -360,19 +426,14 @@ void cui__plat_placement(cui_app *app, cui_window_placement *out) {
     out->height = g->normal_h;
     out->has_position = g->normal_pos_known;
     cui_window_state state = cui__plat_window_state(app);
-    bool maximized = state == CUI_WINDOW_MAXIMIZED || (state == CUI_WINDOW_MINIMIZED && g->was_maximized);
+    bool maximized = state == CUI_WINDOW_MAXIMIZED ||
+                     ((state == CUI_WINDOW_MINIMIZED || cui__plat_is_fullscreen(app)) && g->was_maximized);
     out->state = maximized ? CUI_WINDOW_MAXIMIZED : CUI_WINDOW_NORMAL;
 }
 
-/* custom_titlebar is macOS only for now: the system title bar stays */
-void cui__plat_drag_window(cui_app *app) { (void)app; }
-void cui__plat_titlebar_double_click(cui_app *app) { (void)app; }
-float cui__plat_titlebar_buttons_end(cui_app *app) { (void)app; return 0; }
 void cui__plat_zoom_changed(cui_app *app) {
     float z = cui_zoom(app->ui);
     glfwSetWindowSizeLimits(cui__g(app)->win, (int)(app->desc.min_width * z), (int)(app->desc.min_height * z), GLFW_DONT_CARE, GLFW_DONT_CARE);
 }
-unsigned char *cui__plat_clipboard_image_raw(cui_app *app, size_t max_bytes, size_t *len, int *format) { (void)app; (void)max_bytes; *len = 0; *format = 0; return NULL; }
-unsigned char *cui__plat_image_png(int format, const unsigned char *data, size_t n, size_t max_bytes, size_t *len) { (void)format; (void)data; (void)n; (void)max_bytes; *len = 0; return NULL; }
-char *cui__plat_clipboard_files(cui_app *app) { (void)app; return NULL; }
-char *cui__plat_clipboard_html(cui_app *app, size_t max_bytes) { (void)app; (void)max_bytes; return NULL; }
+
+#include "cui_plat_none.h"   /* no title bar of the app's, text only on the clipboard */

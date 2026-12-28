@@ -346,6 +346,43 @@ static void test_meter(void) {
     cui_destroy(ui);
 }
 
+/* a meter over the app's own list of parts, and a popover it can open above the meter */
+typedef struct { const cui_meter_part *parts; int count, shown; bool cover; } meter_list_case;
+static void build_meter_list(cui_ctx *ui, void *u) {
+    meter_list_case *c = u;
+    cui_box(ui, .width = CUI_PX(400)) {
+        c->shown = cui_pattern_meter(ui, "m", c->parts, c->count, .label = "Storage", .unit = "GB");
+        if (c->cover) { cui_popover_open(ui, "note"); c->cover = false; }
+        cui_popover(ui, "note") cui_text(ui, "Updating");
+    }
+}
+
+/* The app's list can get shorter while a part is chosen with the keys: the choice moves to the
+ * last part left, or to none, and no part past the end of the list is read. */
+static void test_meter_shorter_list(void) {
+    printf("pattern meter: a list that gets shorter\n");
+    static const cui_meter_part two[2] = { { "Photos", 50 }, { "Video", 30 } };
+    /* a list of one part on the heap, so that a sanitizer sees a read past it */
+    cui_meter_part *one = malloc(sizeof *one);
+    *one = two[0];
+    /* 0: one part left; 1: one part left under an open popover, which has the keys;
+     * 2: an empty list; 3: no list */
+    for (int v = 0; v < 4; v++) {
+        cui_ctx *ui = new_ctx(480, 200, true);
+        meter_list_case c = { two, 2, -1, false };
+        run(ui, build_meter_list, &c, 3);
+        key(ui, build_meter_list, &c, CUI_KEY_TAB);
+        key(ui, build_meter_list, &c, CUI_KEY_END); run(ui, build_meter_list, &c, 1); CHECK_EQ(c.shown, 1);
+        if (v == 1) { c.cover = true; run(ui, build_meter_list, &c, 2); CHECK_EQ(c.shown, 1); }
+        c.parts = v < 2 ? one : v == 2 ? two : NULL;
+        c.count = v < 2 ? 1 : 0;
+        run(ui, build_meter_list, &c, 2);
+        CHECK_EQ(c.shown, v < 2 ? 0 : -1);
+        cui_destroy(ui);
+    }
+    free(one);
+}
+
 /* ------------------------------------------------------------------------ */
 /* dither area fills                                                        */
 
@@ -845,6 +882,7 @@ int main(void) {
     test_cells();
     test_progress();
     test_meter();
+    test_meter_shorter_list();
     test_area();
     test_veil();
     test_disabled_veil_overlap();

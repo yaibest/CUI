@@ -2,12 +2,14 @@
 """Builds site/catalog.js: every documented component with its docs (as HTML),
 the live scenes that show it, and the C source of each scene with file and
 line references.
-    gen_catalog.py <repo-root> <out.js>"""
+    gen_catalog.py <repo-root> <out.js>
+tools/export_api.py imports it for its header parsing."""
 import html, json, re, sys
 
-ROOT, OUT = sys.argv[1], sys.argv[2]
 import os
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# imported, it reads the checkout it is in
+ROOT = sys.argv[1] if __name__ == "__main__" else os.path.dirname(HERE)
 EXTRA_REL = os.path.relpath(os.path.join(HERE, 'host', 'extra_scenes.inc'), ROOT)
 
 def read(rel):
@@ -138,42 +140,40 @@ def doc_link(label, target, anchors):
         return f'<a href="#/components">{label}</a>'
     if target.startswith("#") and anchor in GUIDE_SECTIONS:   # a section of a guide, linked from inside it
         return f'<a href="#/guide/{GUIDE_SECTIONS[anchor]}">{label}</a>'
-    repo = re.match(r"^\.\./([\w./-]+)(#[\w-]+)?$", target)   # a file or folder of the repository, from docs/
-    if repo:
-        kind = "blob" if "." in repo.group(1).rsplit("/", 1)[-1] else "tree"
-        return f'<a href="{REPO_URL}/{kind}/master/{repo.group(1)}{repo.group(2) or ""}" target="_blank" rel="noreferrer">{label}</a>'
+    repo = re.match(r"^(\.\./)?([\w./-]+)(#[\w-]+)?$", target)   # a file or folder of the repository, from docs/ or from CHANGELOG.md beside it
+    if repo and (repo.group(1) or (not doc and os.path.exists(f"{ROOT}/{repo.group(2)}"))):
+        kind = "blob" if "." in repo.group(2).rsplit("/", 1)[-1] else "tree"
+        return f'<a href="{REPO_URL}/{kind}/master/{repo.group(2)}{repo.group(3) or ""}" target="_blank" rel="noreferrer">{label}</a>'
     if doc:   # a doc that is not a guide on the site, such as CONTRIBUTING.md or architecture.md
         frag = f"#{doc.group(2)}" if doc.group(2) else ""
         return f'<a href="{REPO_URL}/blob/master/docs/{doc.group(1)}.md{frag}" target="_blank" rel="noreferrer">{label}</a>'
     return f'<span class="doc-ref" title="{html.escape(target)}">{label}</span>'
 
 def inline(text, anchors):
-    # a link whose label is code, [`examples/todo.c`](../examples/todo.c): made first, since
-    # the split on backticks below would cut it in two
+    # code spans first, kept aside so the rules below see the text around them whole: bold can
+    # hold code, and code can hold a * or a [. A link whose label is code is kept as a link.
     kept = []
-    def code_link(m):
-        kept.append(doc_link(f"<code>{html.escape(m.group(1))}</code>", m.group(2), anchors))
+    def keep(s):
+        kept.append(s)
         return f"\x00{len(kept) - 1}\x00"
-    text = re.sub(r"\[`([^`]+)`\]\(([^)]+)\)", code_link, text)
-    parts = re.split(r"(`[^`]+`)", text)
-    out = []
-    for p in parts:
-        if p.startswith("`") and p.endswith("`") and len(p) > 1:
-            out.append(f"<code>{html.escape(p[1:-1])}</code>")
-            continue
-        p = html.escape(p, quote=False)
-        # images in running text or table cells (component screenshots are shown live instead)
-        p = re.sub(r"!\[([^\]]*)\]\((images/[\w/\-]+\.png)\)", r'<img class="doc-img" src="\2" alt="\1" loading="lazy">', p)
-        p = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", "", p)
-        p = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", lambda m: doc_link(m.group(1), m.group(2), anchors), p)
-        p = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", p)
-        p = re.sub(r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", r"<em>\1</em>", p)
-        p = re.sub(r"(?<![\w])_([^_\s][^_]*)_(?![\w])", r"<em>\1</em>", p)
-        out.append(p)
-    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], "".join(out))
+    def code(m):
+        body = m.group(2)
+        if body.strip() and body[0] == body[-1] == " ": body = body[1:-1]   # `` ` `` is one backtick
+        return keep(f"<code>{html.escape(body)}</code>")
+    text = re.sub(r"\[`([^`]+)`\]\(([^)]+)\)", lambda m: keep(doc_link(f"<code>{html.escape(m.group(1))}</code>", m.group(2), anchors)), text)
+    text = re.sub(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", code, text)
+    p = html.escape(text, quote=False)
+    # images in running text or table cells (component screenshots are shown live instead)
+    p = re.sub(r"!\[([^\]]*)\]\((images/[\w/\-]+\.png)\)", r'<img class="doc-img" src="\2" alt="\1" loading="lazy">', p)
+    p = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", "", p)
+    p = re.sub(r"\[([^\[\]]+)\]\(([^)]+)\)", lambda m: doc_link(m.group(1), m.group(2), anchors), p)
+    p = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", p)
+    p = re.sub(r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", r"<em>\1</em>", p)
+    p = re.sub(r"(?<![\w])_([^_\s][^_]*)_(?![\w])", r"<em>\1</em>", p)
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], p)
 
 # the guide: docs/*.md in reading order (components have their own pages)
-GUIDES = ["getting-started", "tutorial", "apps", "recipes", "layout", "theming", "icons", "custom-components", "integration", "rendering", "performance", "faq", "design"]
+GUIDES = ["getting-started", "tutorial", "apps", "recipes", "layout", "theming", "icons", "custom-components", "integration", "platform", "rendering", "performance", "faq", "design"]
 GUIDE_IDS = set(GUIDES)
 # each guide's section anchors (as GitHub makes them from the "## " headings), for links within a guide
 def guide_sections():
@@ -361,6 +361,7 @@ APPS = [
     ("assistant", "Assistant", "Muse: an AI assistant with reasoning, tools and attachments.", "examples/assistant.c"),
     ("todo", "To do", "The app the tutorial builds: a list you add to, tick off, filter and clear, in about 130 lines.", "examples/todo.c"),
     ("caffeine", "Caffeine", "How much caffeine is still in you at bedtime: drag the cups, and the dot chart, the peak and the verdict follow.", "examples/caffeine.c"),
+    ("mindmap", "Mind map", "Grove: ideas on a board with notes, lists, pictures and video links, joined by lines you pull from their handles, style and label.", "examples/mindmap.c"),
 ]
 
 # ---------------------------------------------------------------- options (from the header)
@@ -369,10 +370,10 @@ HEADER = "include/cui/cui.h"
 def strip_comments(s):
     return re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", " ", s, flags=re.S))
 
-def header_index():
+def header_index(rel=HEADER):
     """Maps each public name (macro or function) to the options struct it takes,
     and each options struct to its parsed fields."""
-    src = read(HEADER)
+    src = read(rel)
     lines = src.split("\n")
     fn_struct, line_of = {}, {}
     # named-argument macros: #define cui_x(ui, ...) cui_x_ex(..., CUI__OPTS(cui_x_opts, __VA_ARGS__))
@@ -593,6 +594,16 @@ def api_tokens(api):
     s = re.sub(r"_(ex|begin|end)$", "", s)
     return s.split("_")
 
+# functions whose owning page shares no word with their name and whose
+# examples appear on several pages, so api_owners cannot tell who owns them
+API_OWNERS = {
+    "cui_heading": "text", "cui_secondary": "text", "cui_link": "text", "cui_textf": "text",
+    "cui_input": "text-field", "cui_search": "text-field",
+}
+
+# functions an example happens to call that a guide explains, not the page of the example
+GUIDE_APIS = {"cui_app_run", "cui_spacer", "cui_push_id_int", "cui_pop_id"}
+
 def api_owners(items):
     """The items each api belongs to: the ones whose id shares the most words
     with its name (Button owns cui_button; Text only mentions it). Ties share it.
@@ -603,6 +614,10 @@ def api_owners(items):
         for a in it["apis"]: mentions.setdefault(a, []).append(it["id"])
     owners = {}
     for a, ids in mentions.items():
+        if a in GUIDE_APIS: continue
+        if a in API_OWNERS and API_OWNERS[a] in items:
+            owners[a] = {API_OWNERS[a]}
+            continue
         toks = api_tokens(a)
         def score(iid):
             words, joined = set(iid.split("-")), iid.replace("-", "")
@@ -626,7 +641,7 @@ def field_mentions(fields, body_html, item_id):
     return len(names & found)
 
 # pages about a mode of another page's component, which show that component's options too
-SHARED_OPTIONS = {"voice-recorder": {"cui_chat_composer"}}
+SHARED_OPTIONS = {"voice-recorder": {"cui_chat_composer"}, "prefix-and-suffix": {"cui_input"}}
 
 # layout containers an example happens to build with; their options belong to the Layout guide
 LAYOUT_STRUCTS = {"cui_box", "cui_scroll_opts", "cui_split_opts"}
@@ -706,17 +721,23 @@ def keyboard_lines(body_html):
 # ---------------------------------------------------------------- the function reference
 REF_HEADERS = ["include/cui/cui.h", "include/cui/cui_app.h", "include/cui/cui_render.h"]
 
-def reference(fn_struct, owners, items):
-    """Every public function in the headers, in header order under the header's own section
-    titles: its signature, the comment written beside it, and the page that explains it."""
-    declared = set()
-    for rel in REF_HEADERS: declared |= set(re.findall(r"CUI_API\b[^;(]*?\b(cui_\w+)\s*\(", strip_comments(read(rel))))
-    macros = set()
-    for rel in REF_HEADERS: macros |= set(re.findall(r"^\s*#define\s+(cui_\w+)\(", read(rel), re.M))
-    out = []
+HEADER_TITLES = {"cui.h": "Setup", "cui_app.h": "The app window", "cui_render.h": "Renderers"}
+
+def comment_above(lines, start, text=comment_text):
+    """The comment block that ends right above lines[start], as text ("" when there is none)."""
+    k, above = start - 1, []
+    while k >= 0 and lines[k].strip() and (lines[k].strip().startswith(("/*", "*", "//")) or lines[k].strip().endswith("*/")) and not re.match(r"/\* -{3,}", lines[k].strip()):
+        above.insert(0, lines[k]); k -= 1
+        if above[0].strip().startswith("/*"): break
+    return text("\n".join(above)) if above and above[0].strip().startswith(("/*", "//")) else ""
+
+def header_decls(text=comment_text):
+    """Every public function in the headers, in header order: (section, name, declaration, doc, line).
+    The declaration is without comments, attributes and ';', the doc is the comment written beside
+    it or directly above it, and the functions under one section title share its section dict."""
     for rel in REF_HEADERS:
         lines = read(rel).split("\n")
-        sec = {"title": {"cui.h": "Setup", "cui_app.h": "The app window", "cui_render.h": "Renderers"}[rel.split("/")[-1]], "header": rel, "fns": []}
+        sec = {"title": HEADER_TITLES[rel.split("/")[-1]], "header": rel}
         i = 0
         while i < len(lines):
             ln = lines[i]
@@ -728,8 +749,7 @@ def reference(fn_struct, owners, items):
                 sub = re.match(r"/\* -{3,} (.+?) -{3,} \*/$", ln.strip())
                 if sub: title = sub.group(1)
             if title:
-                if sec["fns"]: out.append(sec)
-                sec = {"title": title, "header": rel, "fns": []}
+                sec = {"title": title, "header": rel}
                 i += 1; continue
             if ln.startswith("CUI_API"):
                 start = i; decl = ln
@@ -738,38 +758,70 @@ def reference(fn_struct, owners, items):
                 code = re.sub(r"\s*CUI_\w+\([^)]*\)\s*$", "", code)      # a printf-format attribute after the parameters
                 m = re.search(r"\b(cui_\w+)\s*\(", code)
                 if m:
-                    name = m.group(1)
-                    doc = " ".join(comment_text(c) for c in re.findall(r"/\*.*?\*/", decl[decl.index(";"):], re.S))
-                    if not doc:   # the comment block directly above
-                        k, above = start - 1, []
-                        while k >= 0 and lines[k].strip() and (lines[k].strip().startswith(("/*", "*", "//")) or lines[k].strip().endswith("*/")) and not re.match(r"/\* -{3,}", lines[k].strip()):
-                            above.insert(0, lines[k]); k -= 1
-                            if above[0].strip().startswith("/*"): break
-                        if above and above[0].strip().startswith(("/*", "//")): doc = comment_text("\n".join(above))
-                    call, sig = name, code
-                    # the name people call: the named-argument macro over an _ex function, or the
-                    # block macro over a _begin_ex one (cui_dialog(ui, ...) { children })
-                    block = False
-                    for suffix in ("_begin_ex", "_begin", "_ex"):
-                        short = name[:-len(suffix)] if name.endswith(suffix) else None
-                        if short and short in macros and short not in declared:
-                            call, block = short, suffix != "_ex"
-                            sig = re.sub(rf"\b{name}\b", short, re.sub(r",?\s*const cui_\w+ \*\s*opts\s*\)$", ", ...)", code))
-                            sig = sig.replace("(, ...)", "(...)")
-                            if block: sig = sig[sig.index(short):] + " { ... }"
-                            break
-                    if not block: sig += ";"
-                    users = [it["id"] for it in items.values() if call in it["apis"]]
-                    page = next((i_ for i_ in sorted(owners.get(call, ())) if i_ in items), None) or (users[0] if len(users) == 1 else None)
-                    if fn_struct.get(call) in LAYOUT_STRUCTS: page = None    # the layout guide explains these
-                    sec["fns"].append({"name": call, "sig": sig, "doc": comment_html(doc), "line": start + 1,
-                                       "opts": fn_struct.get(call) if call != name else None, "page": page})
+                    doc = " ".join(text(c) for c in re.findall(r"/\*.*?\*/", decl[decl.index(";"):], re.S))
+                    yield sec, m.group(1), code, doc or comment_above(lines, start, text), start + 1
             i += 1
-        if sec["fns"]: out.append(sec)
+
+def reference(fn_struct, owners, items):
+    """Every public function in the headers, in header order under the header's own section
+    titles: its signature, the comment written beside it, and the page that explains it."""
+    declared = set()
+    for rel in REF_HEADERS: declared |= set(re.findall(r"CUI_API\b[^;(]*?\b(cui_\w+)\s*\(", strip_comments(read(rel))))
+    macros, wrappers = set(), {}
+    for rel in REF_HEADERS:
+        lines = read(rel).split("\n")
+        i = 0
+        while i < len(lines):
+            body = lines[i]
+            while body.rstrip().endswith("\\") and i + 1 < len(lines):
+                i += 1; body = body.rstrip()[:-1] + " " + lines[i]
+            m = re.match(r"^\s*#\s*define\s+(cui_\w+)\([^)]*\)\s*(.*)", body)
+            if m:
+                macros.add(m.group(1))
+                first = re.search(r"\b(cui_\w+)\s*\(", m.group(2))
+                if first and first.group(1) in declared:
+                    wrappers.setdefault(first.group(1), []).append(m.group(1))
+            i += 1
+    # functions named only in prose code spans (e.g. `cui_prop_int`, `cui_code_editor_find`)
+    prose_mentions = {}
+    for it in items.values():
+        prose = re.sub(r"<pre\b.*?</pre>", " ", it["html"], flags=re.S)
+        for a in set(re.findall(r"<code>(cui_[a-z0-9_]+)(?:\([^<]*\))?</code>", prose)):
+            prose_mentions.setdefault(a, []).append(it["id"])
     # the guide that explains a section whose functions have no component page
     guide_of = {"Layout": "layout", "Theme": "theming", "Fonts": "theming", "Custom drawing": "custom-components", "Identity": "getting-started",
                 "Context and frame": "integration", "Input (called by the platform layer)": "integration", "Draw data (consumed by renderers)": "rendering",
-                "software renderer": "integration", "OpenGL renderer": "integration", "The app window": "getting-started"}
+                "software renderer": "integration", "OpenGL renderer": "integration", "Direct3D 12, Vulkan and Metal (built with CUI_D3D12, CUI_VULKAN, CUI_METAL)": "integration",
+                "The app window": "apps"}
+    out = []
+    for sec, name, code, doc, line in header_decls():
+        if not out or out[-1] is not sec:
+            sec["fns"] = []; out.append(sec)
+        call, sig = name, code
+        # the name people call: the named-argument macro over an _ex function, or the
+        # block macro over a _begin_ex one (cui_dialog(ui, ...) { children })
+        block = False
+        for suffix in ("_begin_ex", "_begin", "_ex"):
+            short = name[:-len(suffix)] if name.endswith(suffix) else None
+            if short and short in macros and short not in declared:
+                call, block = short, suffix != "_ex"
+                sig = re.sub(rf"\b{name}\b", short, re.sub(r",?\s*const cui_\w+ \*\s*opts\s*\)$", ", ...)", code))
+                sig = sig.replace("(, ...)", "(...)")
+                if block: sig = sig[sig.index(short):] + " { ... }"
+                break
+        if not block: sig += ";"
+        # look up the owning page by the displayed name, the C symbol, or any macro wrapping it
+        cands = list(dict.fromkeys([call, name] + wrappers.get(name, [])))
+        page = next((i_ for k in cands for i_ in sorted(owners.get(k, ())) if i_ in items), None)
+        if not page:
+            users = sorted({it["id"] for it in items.values() if any(k in it["apis"] for k in cands)})
+            if len(users) == 1: page = users[0]
+        if not page and sec["title"] not in guide_of:
+            pusers = sorted({i_ for k in cands for i_ in prose_mentions.get(k, ())})
+            if len(pusers) == 1: page = pusers[0]
+        if fn_struct.get(call) in LAYOUT_STRUCTS: page = None    # the layout guide explains these
+        sec["fns"].append({"name": call, "sig": sig, "doc": comment_html(doc), "line": line,
+                           "opts": fn_struct.get(call) if call != name else None, "page": page})
     used = set()
     for sct in out:
         sct["guide"] = guide_of.get(sct["title"])
@@ -867,7 +919,9 @@ def related_items(it, items, cats_order, owners):
                 if 0 <= j < len(same): add(same[j])
     return rel
 
-def main():
+def component_pages():
+    """The component pages, from docs/components.md, docs/components-more.md and docs/icons.md:
+    (items by id, item ids by category, scene sources, section anchors)."""
     table = scene_table()
     srcs = scene_sources(table)
     main_secs, _ = sections("docs/components.md", 2)
@@ -899,7 +953,8 @@ def main():
         if lead is not None and s["body"][lead].strip()[0] not in "<|-#`*":
             end = lead
             while end < len(s["body"]) and s["body"][end].strip(): end += 1
-            summary = re.sub(r"[`*]", "", " ".join(l.strip() for l in s["body"][lead:end]))
+            summary = re.sub(r"\[([^\[\]]+)\]\([^)]+\)", r"\1", " ".join(l.strip() for l in s["body"][lead:end]))   # plain text: a link is its label
+            summary = re.sub(r"[`*]", "", summary)
             body_html, found, statics = md_to_html(s["body"][:lead] + s["body"][end:], anchors, srcs)
             scenes_for = found or NO_IMAGE.get(s["title"]) or (group_scenes.get(s["group"]) if s["group"] else None) or []
             scenes_for = [x for x in PREPEND.get(s["title"], []) + scenes_for + EXTRA_FOR.get(s["title"], []) if x in srcs]
@@ -917,6 +972,11 @@ def main():
                       "doc": {"file": "docs/icons.md", "line": 1, "group": None}, "html": body_html,
                       "scenes": ["icons"], "images": statics, "apis": ["cui_icon"]}
     cats["basics"].insert(1, "icons")
+    return items, cats, srcs, anchors
+
+def main():
+    out_path = sys.argv[2]
+    items, cats, srcs, anchors = component_pages()
 
     # options from the header, keys from the prose, and nearby components
     fn_struct, structs = header_index()
@@ -1011,7 +1071,7 @@ def main():
         "shots": sorted(f"{d}/{n[:-4]}" for d in ("components", "showcase")
                         for n in os.listdir(os.path.join(ROOT, "docs", "images", d)) if n.endswith(".png")),
     }
-    with open(OUT, "w", encoding="utf-8") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         f.write("// generated by tools/gen_catalog.py, do not edit\nwindow.CUI_CATALOG = ")
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
         f.write(";\n")
@@ -1028,4 +1088,5 @@ def main():
     missing = [it["title"] for it in items.values() if not it["scenes"]]
     if missing: print("  no live scene:", ", ".join(missing))
 
-main()
+if __name__ == "__main__":
+    main()

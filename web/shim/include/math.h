@@ -58,6 +58,27 @@ static inline long lround(double x) { return (long)round(x); }
 static inline long lroundf(float x) { return (long)roundf(x); }
 static inline long long llround(double x) { return (long long)round(x); }
 static inline long lrint(double x) { return (long)__builtin_rint(x); }
+/* the next representable value after x towards y */
+static inline double nextafter(double x, double y) {
+    unsigned long long u;
+    if (x != x || y != y) return x + y;
+    if (x == y) return y;
+    if (x == 0) { u = 1; __builtin_memcpy(&x, &u, sizeof x); return y > 0 ? x : -x; }
+    __builtin_memcpy(&u, &x, sizeof x);
+    if ((x < y) == (x > 0)) u++; else u--;
+    __builtin_memcpy(&x, &u, sizeof x);
+    return x;
+}
+static inline float nextafterf(float x, float y) {
+    unsigned int u;
+    if (x != x || y != y) return x + y;
+    if (x == y) return y;
+    if (x == 0) { u = 1; __builtin_memcpy(&x, &u, sizeof x); return y > 0 ? x : -x; }
+    __builtin_memcpy(&u, &x, sizeof x);
+    if ((x < y) == (x > 0)) u++; else u--;
+    __builtin_memcpy(&x, &u, sizeof x);
+    return x;
+}
 static inline long lrintf(float x) { return (long)__builtin_rintf(x); }
 
 double sin(double x);

@@ -2,12 +2,22 @@
  * gauge. Charts animate in once, show a crosshair and a tooltip on hover,
  * and use the theme's series palette. */
 #include "cui_internal.h"
+#include <float.h>
 
 
 typedef struct { cui_spring intro; cui_spring hx; float hover_t; int hover; bool init; float plot_x, plot_w; } cui__chart_state;
 
+/* The least span of a range with ends near `a` and `b` that `steps` steps can cross, each step
+   at least 16 float spacings there. At 1e10 the spacing is 1024: adding one changes nothing. */
+float cui__least_span(float a, float b, float steps) {
+    return CUI_MAX(fabsf(a), fabsf(b)) * FLT_EPSILON * 16 * steps;
+}
+
 void cui__nice_range(float lo, float hi, int target_ticks, float *out_lo, float *out_hi, float *out_step) {
-    if (hi <= lo) { hi = lo + 1; }
+    /* a constant widens by one; a range too narrow for its magnitude widens until every step advances */
+    float least = cui__least_span(lo, hi, (float)target_ticks);
+    if (hi <= lo) hi = lo + CUI_MAX(1.0f, least);
+    else if (hi - lo < least) hi = lo + least;
     float range = hi - lo;
     float rough = range / (float)target_ticks;
     float mag = powf(10.0f, floorf(log10f(rough)));
@@ -57,6 +67,21 @@ const char *cui__fmt_value(cui_ctx *ui, const char *fmt, float v) {
     if (a != floorf(a) && a < 10) return cui__frame_printf(ui, "%.2f", (double)v);
     if (a != floorf(a)) return cui__frame_printf(ui, "%.1f", (double)v);
     return cui__frame_printf(ui, "%.0f", (double)v);
+}
+
+/* What the plot's left and right edges stand for in annotation x. A chart that sets x_min and
+ * x_max puts them at its first and last point, else x is the point's index. Bars sit in the
+ * middle of their slots, so their edges are half a step outside the first and last point;
+ * a single bar's slot spans x_min to x_max. */
+static void cui__chart_ann_x(const cui_chart_opts *o, int npts, bool bars, double *x0, double *x1) {
+    if (!(o->x_max > o->x_min)) {
+        *x0 = bars ? -0.5 : 0;
+        *x1 = bars ? npts - 0.5 : npts - 1;
+        return;
+    }
+    double half = bars && npts > 1 ? (o->x_max - o->x_min) / (npts - 1) * 0.5 : 0;
+    *x0 = o->x_min - half;
+    *x1 = o->x_max + half;
 }
 
 static cui_color cui__series_color(cui_ctx *ui, const cui_series *s, int k) {
@@ -312,7 +337,9 @@ static void cui__paint_xy_chart(cui_ctx *ui, cui_node *n, void *data) {
                 if (p->o.stacked) acc += s->values[i] * intro;
             }
         }
-        cui__paint_annotations(ui, p->o.annotations, p->o.annotation_count, plot, -0.5, npts - 0.5, lo, hi, plot.y, false);
+        double ax0, ax1;
+        cui__chart_ann_x(&p->o, npts, true, &ax0, &ax1);
+        cui__paint_annotations(ui, p->o.annotations, p->o.annotation_count, plot, ax0, ax1, lo, hi, plot.y, false);
         if (p->hover >= 0 && p->hover < npts) {
             float cx = plot.x + slot * (p->hover + 0.5f);
             if (!cui__chart_chip(ui, p, r, cx, col_top, p->hover))
@@ -392,7 +419,11 @@ static void cui__paint_xy_chart(cui_ctx *ui, cui_node *n, void *data) {
     for (int k = 0; k < p->count; k++)
         if (line_n[k] > 0) cui_draw_polyline(ui, lines[k], line_n[k], 2.0f, cui__series_color(ui, &p->series[k], k), false);
     cui_pop_clip(ui);
-    if (npts > 1) cui__paint_annotations(ui, p->o.annotations, p->o.annotation_count, plot, 0, npts - 1, lo, hi, plot.y, false);
+    if (npts > 1) {
+        double ax0, ax1;
+        cui__chart_ann_x(&p->o, npts, false, &ax0, &ax1);
+        cui__paint_annotations(ui, p->o.annotations, p->o.annotation_count, plot, ax0, ax1, lo, hi, plot.y, false);
+    }
     if (p->hover >= 0 && p->hover_t > 0.01f) {
         float hx = p->hx;
         cui_rect cl = { hx - 0.5f, plot.y, 1, plot.h };
@@ -649,7 +680,8 @@ void cui_donut_chart_ex(cui_ctx *ui, const char *id_str, const float *values, co
     for (int k = 0; k < count; k++) p->values[k] = values[k] > 0 ? values[k] : 0;
     p->count = count; p->intro = st->intro.x; p->total = total;
     p->format = o->format ? cui__frame_strdup(ui, o->format, -1) : NULL;
-    p->hover = st->hover_t > 0.01f ? st->hover : -1;
+    /* the segment fading out after the pointer left: none when the app's list no longer has it */
+    p->hover = st->hover_t > 0.01f && st->hover < count ? st->hover : -1;
     p->hover_t = st->hover_t;
     p->labels = NULL;
     if (labels) {
@@ -708,7 +740,7 @@ static void cui__paint_spark(cui_ctx *ui, cui_node *n, void *data) {
     if (p->count < 2) return;
     float lo = 1e30f, hi = -1e30f;
     for (int i = 0; i < p->count; i++) { lo = CUI_MIN(lo, p->values[i]); hi = CUI_MAX(hi, p->values[i]); }
-    if (hi <= lo) hi = lo + 1;
+    if (hi <= lo) hi = lo + CUI_MAX(1.0f, cui__least_span(lo, lo, 1));
     cui_vec2 *pts = cui__frame_alloc(ui, sizeof(cui_vec2) * (size_t)p->count);
     for (int i = 0; i < p->count; i++) {
         pts[i].x = r.x + 2 + (r.w - 4) * (float)i / (float)(p->count - 1);
@@ -832,8 +864,9 @@ static void cui__pm_input(cui_ctx *ui, cui__pm_frame *f) {
         if (cui_key_pressed(ui, CUI_KEY_HOME)) st->key = 0;
         if (cui_key_pressed(ui, CUI_KEY_END)) st->key = f->count - 1;
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) st->key = -1;
-        st->key = CUI_MIN(st->key, f->count - 1);
     }
+    /* the app's list can get shorter than the part chosen, also while it is empty or a popup has the keys */
+    st->key = CUI_MIN(st->key, f->count - 1);
     f->shown = hover >= 0 ? hover : st->key;
     cui__tween(ui, &st->dim, f->shown >= 0 ? 1.0f : 0.0f, CUI__T_HOVER);
     if (f->shown >= 0) st->shown = f->shown;

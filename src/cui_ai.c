@@ -10,19 +10,17 @@ static cui_color cui__ai_accent(cui_ctx *ui) {
 
 /* A row that opens a body below it with a height spring (shared by the
  * reasoning block and tool calls). */
-typedef struct { cui_spring t; float hover, content_h; bool init; } cui__fold_state;
+typedef struct { cui_spring t; float hover; bool init; } cui__fold_state;
 
 static bool cui__fold_body_begin(cui_ctx *ui, cui_id id, cui__fold_state *st, bool open, float indent) {
     float t = cui__clampf(st->t.x, 0, 1);
     if (t <= 0.001f && !open) return false;
     cui_id cid = id ^ 0xF01Du;
-    cui_rect cr = cui__prev_rect(ui, cid);
-    if (cr.h > 0) st->content_h = cr.h;
     int clip = cui__node_new(ui, 0);
     cui_node *cn = &ui->nodes[clip];
     cn->flags |= CUI_NF_CLIP;
     cn->w = CUI_FILL;
-    if (t < 0.999f && st->content_h > 0) cn->h = CUI_PX(st->content_h * t);
+    if (t < 0.999f) cn->folded = 1 - t;
     cn->opacity = CUI_MAX(0.001f, t);
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);
@@ -267,14 +265,18 @@ void cui_tool_call_ex(cui_ctx *ui, const char *id_str, const char *name, const c
 /* Agent plan                                                               */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { float y0, y1; float x0, x1; cui_color done, rest; float split; } cui__plan_rail;   /* x0, x1: the rail under the icons, left to right and right to left */
+/* x0, x1: the rail under the icons, left to right and right to left. The places come from last
+ * frame's rectangles; first is where the first step was then, so the paint can move them by as
+ * much as the steps moved since (in a dialog being dragged). */
+typedef struct { float y0, y1; float x0, x1; cui_color done, rest; float split; cui_vec2 first; } cui__plan_rail;
 static void cui__paint_plan_rail(cui_ctx *ui, cui_node *n, void *data) {
     cui__plan_rail *p = data;
-    if (p->y1 <= p->y0) return;
-    float x = n->rtl ? p->x1 : p->x0;
-    float split = cui__clampf(p->split, p->y0, p->y1);
-    if (split > p->y0) cui_draw_rect(ui, (cui_rect){ x - 0.75f, p->y0, 1.5f, split - p->y0 }, CUI_CORNERS(0.75f), p->done);
-    if (p->y1 > split) cui_draw_rect(ui, (cui_rect){ x - 0.75f, split, 1.5f, p->y1 - split }, CUI_CORNERS(0.75f), p->rest);
+    if (p->y1 <= p->y0 || n->first < 0) return;
+    float dx = ui->nodes[n->first].rect.x - p->first.x, dy = ui->nodes[n->first].rect.y - p->first.y;
+    float x = (n->rtl ? p->x1 : p->x0) + dx, y0 = p->y0 + dy, y1 = p->y1 + dy;
+    float split = cui__clampf(p->split + dy, y0, y1);
+    if (split > y0) cui_draw_rect(ui, (cui_rect){ x - 0.75f, y0, 1.5f, split - y0 }, CUI_CORNERS(0.75f), p->done);
+    if (y1 > split) cui_draw_rect(ui, (cui_rect){ x - 0.75f, split, 1.5f, y1 - split }, CUI_CORNERS(0.75f), p->rest);
 }
 
 int cui_agent_plan_ex(cui_ctx *ui, const char *id_str, const cui_plan_step *steps, int count, const cui_agent_plan_opts *o) {
@@ -324,7 +326,7 @@ int cui_agent_plan_ex(cui_ctx *ui, const char *id_str, const cui_plan_step *step
         if (r.clicked) clicked = k;
         cui_rect pr = cui__prev_rect(ui, sid);
         float cy = pr.y + 9 + 10;
-        if (k == 0) first_y = cy;
+        if (k == 0) { first_y = cy; rail->first.x = pr.x; rail->first.y = pr.y; }
         if (k == count - 1) last_y = cy;
         if (s->status == CUI_TASK_DONE || s->status == CUI_TASK_SKIPPED || s->status == CUI_TASK_RUNNING) split = cy;
         rail->x0 = pr.x + 10; rail->x1 = pr.x + pr.w - 10;
@@ -753,6 +755,7 @@ static bool cui__model_item(cui_ctx *ui, const cui_model *m, bool checked) {
     cui_id id = cui_make_id(ui, m->name ? m->name : "model");
     cui_interact r = cui__interact(ui, id, 0);
     bool hl = cui__menu_nav_lit(ui, nav, index, id, r.hovered);
+    cui__menu_reveal(ui, nav, index, id);
     float hv_v = cui__hover_fade(ui, id, hl, CUI__T_HIGHLIGHT), *hv = &hv_v;
     int n = cui__node_new(ui, id);
     cui_node *nd = &ui->nodes[n];
@@ -787,7 +790,9 @@ static bool cui__model_item(cui_ctx *ui, const cui_model *m, bool checked) {
     cui__close(ui);
     if (checked) cui__icon_node(ui, CUI_ICON_CHECK, 16, CUI_C(ui, FOREGROUND));
     cui__close(ui);
-    bool chosen = r.clicked || (hl && cui_key_pressed(ui, CUI_KEY_ENTER));
+    /* A full disabled stack cannot represent the extra scope of a fading popup. */
+    bool chosen = b && !b->disabled_pushed && !cui_is_disabled(ui) &&
+                  (r.clicked || (hl && cui_key_pressed(ui, CUI_KEY_ENTER)));
     if (chosen) { cui__close_all_popups(ui); ui->kpressed[CUI_KEY_ENTER] = 0; }
     return chosen;
 }
@@ -1006,6 +1011,7 @@ static void cui__composer_recorder(cui_ctx *ui, const cui__cmp_ids *ids, cui__cm
     cui__close(ui);
 }
 
+/** Draw the chat composer, its field as tall as the wrapped draft up to max_lines. */
 int cui_chat_composer_ex(cui_ctx *ui, const char *id_str, char *buf, size_t cap, const cui_composer_opts *o) {
     cui_composer_opts d;
     memset(&d, 0, sizeof d);

@@ -1179,6 +1179,11 @@ cui_gradient_result cui_gradient_editor_ex(cui_ctx *ui, const char *id_str, cui_
     f.remove = f.pending = -1;
 
     /* input */
+    if (f.sel >= 0) {   /* a hex draft is for the stop it was typed for: finish it before the input selects another */
+        cui_push_id(ui, id_str);
+        if (cui__color_picker_commit(ui, cui_make_id(ui, "##color"), &stops[f.sel].color)) res.changed = true;
+        cui_pop_id(ui);
+    }
     if (f.have) cui__grf_drag(&f);
     f.hot = f.focus = -1;
     cui__grf_stops(&f);

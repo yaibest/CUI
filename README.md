@@ -40,7 +40,7 @@ CUI is an immediate-mode UI library written in C99. You describe the screen with
 
 - **About 210 components**, from buttons and text fields to a data grid, charts, a code editor and docking panels.
 - **No dependencies.** One CMake target, or two files (`cui.h` and `cui.c`) dropped into your project.
-- **Small.** A complete app, window, fonts and all, is about 250 KB. There is no browser or runtime inside.
+- **Small.** A complete app, window, fonts and all, is about 270 KB. There is no browser or runtime inside.
 - **MIT licensed.**
 
 ## Try it first
@@ -104,7 +104,7 @@ How it sits beside the libraries you may know:
 
 - **Dear ImGui and Nuklear** are also immediate-mode. They are aimed mostly at tools and debug panels inside a program that already has a renderer. CUI uses the same model for the app itself: it opens the window, and its components come with the things end users expect, such as full text editing, animation, light and dark themes and right-to-left layouts.
 - **Qt, GTK and wxWidgets** keep a tree of widgets for you and are far more mature. They have screen reader support, complete input-method support and years of use behind them. If you need those today, use one of them.
-- **Electron and web views** ship a browser with your app. CUI ships about 250 KB.
+- **Electron and web views** ship a browser with your app. CUI ships about 270 KB.
 
 CUI is a good fit for a desktop tool, an editor, a dashboard or a game's interface written in C or C++, where you want it small and want it to look finished without designing every control. Read [Limitations](#limitations) before you decide.
 
@@ -116,7 +116,7 @@ With CMake (GCC, Clang, MSVC and MinGW are tested):
 include(FetchContent)
 FetchContent_Declare(cui
     GIT_REPOSITORY https://github.com/yappologistic/CUI.git
-    GIT_TAG v1.4.0)
+    GIT_TAG v1.6.0)
 FetchContent_MakeAvailable(cui)
 target_link_libraries(my_app PRIVATE cui::cui)
 cui_app_target(my_app)   # no console window on Windows, and only the code your app uses
@@ -142,12 +142,12 @@ Linux needs the X11 development headers (`libx11-dev`). Windows and macOS need n
 | **Basics and actions** | text, buttons, icon buttons, split and toggle buttons, menus, command palette |
 | **Inputs** | text field, text area, number, money, tags, one time code, select, combobox, multi-select, shortcut recorder, dropzone |
 | **Selection and pickers** | checkbox, switch, radio, slider, chips, date and date range, time, color, emoji, knob and fader |
-| **Navigation and windows** | tabs, sidebar, breadcrumb, menu bar, toolbar, status bar, document tabs, docking panels |
+| **Navigation and windows** | tabs, sidebar, breadcrumb, title bar, menu bar, toolbar, status bar, document tabs, docking panels |
 | **Overlays and feedback** | dialog, sheet, popover, tooltip, toast, alert, progress, skeleton, empty state, guided tour |
 | **Data** | table, data grid for very large data, tree, tree table, list, file browser with open and save dialogs |
 | **Code and text** | code block, code editor, diff viewer, markdown view, JSON viewer, terminal, log console, hex viewer |
 | **Charts** | line, bar, donut, sparkline, gauge, candlestick, heatmap, treemap, radar, funnel, sankey, scatter |
-| **Planning** | kanban board, week and month calendars, gantt chart, node editor |
+| **Planning** | kanban board, week and month calendars, gantt chart, node editor, board for mind maps and whiteboards |
 | **Developer tools** | trace viewer, network waterfall, flame graph, dependency and commit graphs, CI pipeline, test explorer, regex tester, query builder |
 | **Instruments** | dot-matrix chart, chart annotations, event track on a time axis, readout, dot-matrix display |
 | **Creative controls** | status tag, ratio slider, gradient and step sliders, palette strip, aspect ratio picker, seed field |
@@ -225,7 +225,7 @@ Every component has a page with a live example, its options, its data structures
 
 ## Example apps
 
-Complete apps in [`examples/`](examples), each a single C file. They run in the browser on the [site](https://yappologistic.github.io/CUI/#/apps).
+Complete apps in [`examples/`](examples), each a single C file. They run in the browser on the [site](https://yappologistic.github.io/CUI/#/apps), except the two about the window itself, `titlebar` and `backdrop`.
 
 <table>
 <tr>
@@ -253,6 +253,7 @@ Complete apps in [`examples/`](examples), each a single C file. They run in the 
 | [`hello`](examples/hello.c) | The smallest app |
 | [`todo`](examples/todo.c) | The app the [tutorial](docs/tutorial.md) builds: a list, a filter, a dialog, saving to a file |
 | [`caffeine`](examples/caffeine.c) | The instruments together: a dot-matrix chart with annotations, cups you drag on a time axis, readouts and a dot-matrix verdict |
+| [`mindmap`](examples/mindmap.c) | Mind map on a board: ideas holding notes, lists, pictures and video links, lines pulled from handles, styled and labelled, a context menu and a panel for what is selected |
 | [`assistant`](examples/assistant.c) | AI assistant: reasoning, tool calls, sources, plan, composer with a model picker |
 | [`tracker`](examples/tracker.c) | Issue tracker: grouped list, custom status glyphs, detail pane, activity |
 | [`music`](examples/music.c) | Music player: cover art drawn on a canvas, track list, transport bar |
@@ -261,6 +262,8 @@ Complete apps in [`examples/`](examples), each a single C file. They run in the 
 | [`mail`](examples/mail.c) | Three pane inbox, folders, reading pane, compose dialog |
 | [`notes`](examples/notes.c) | Split view, search, context menus, dialogs, shortcuts, file export |
 | [`settings`](examples/settings.c) | Forms, validation, preferences and a danger zone |
+| [`titlebar`](examples/titlebar.c) | A window that draws its own title bar: a sidebar that reaches into it, search and actions beside the window buttons |
+| [`backdrop`](examples/backdrop.c) | Window backgrounds: the system's window materials, blur and translucency, on Windows and macOS |
 | [`gallery`](examples/gallery_ui.c) | Every component, light and dark, all accents |
 
 <table>
@@ -294,15 +297,15 @@ Colors are named tokens (`CUI_COLOR_SURFACE`, `CUI_COLOR_ACCENT` and so on), so 
 
 | Measure | Result |
 |---|---|
-| `hello` on Linux, the whole executable, stripped | about 250 KB |
-| `assistant` (the AI app above), the whole executable | about 360 KB |
-| The whole library: every component, both renderers, the X11 backend, fonts and icons | about 1,130 KB |
+| `hello` on Linux, the whole executable, stripped | about 270 KB |
+| `assistant` (the AI app above), the whole executable | about 400 KB |
+| The whole library: every component, both renderers, the X11 backend, fonts and icons | about 1,300 KB |
 | Build, lay out and paint one frame (gallery pages, 1240 × 820 points at 2×) | 0.09 to 0.75 ms, most under 0.25 |
 | A real app in use (Notes, Mail, an IDE; software renderer, 1280 × 800) | 2 to 3% of one core, 11 to 13 MB of memory |
 | Library memory over an hour of use | 2 to 9 MB, flat, with nothing left after `cui_destroy` |
 | CPU while nothing happens | 0%: the app waits for events |
 
-An app carries only the components it calls, which is why `hello` is a quarter of the library. The times are wall clock on a 4 core cloud VM. `cui_bench` in [`tests/`](tests) reproduces them, and [Performance](docs/performance.md) describes the hour-long runs behind the memory and CPU rows.
+An app carries only the components it calls, which is why `hello` is about a fifth of the library. The times are wall clock on a 4 core cloud VM. `cui_bench` in [`tests/`](tests) reproduces them, and [Performance](docs/performance.md) describes the hour-long runs behind the memory and CPU rows.
 
 ## Platforms
 
@@ -311,27 +314,44 @@ An app carries only the components it calls, which is why `hello` is a quarter o
 | Windows 7+ | Win32 (per monitor DPI, dark title bar) | OpenGL 3.3, GDI software fallback | MSVC, MinGW |
 | macOS 10.13+ | Cocoa (Retina, native menus, text input) | OpenGL 3.3+, layer software fallback | Apple clang |
 | Linux, BSD | X11 (XIM text input, HiDPI) | OpenGL 3.3 (GLX), XPutImage fallback | GCC, Clang |
-| Wayland and others | SDL2 or GLFW | OpenGL 3.3 | GCC |
+| Linux, Wayland | Wayland (`-DCUI_PLATFORM=wayland`) | OpenGL 3.3 or ES 3.0, software fallback | GCC, compiled only |
+| Others | SDL2, SDL3 or GLFW | OpenGL 3.3, software fallback (SDL2, SDL3) | GCC (SDL2, GLFW) |
 | Browser | WebAssembly, plain clang ([how](docs/getting-started.md#run-in-the-browser)) | WebGL2, or software | Docs site, every push |
 | Anything | Your own | Your own (one shader) | |
 
 To use CUI inside an engine with your own window and renderer, see [Integration](docs/integration.md) and [Rendering](docs/rendering.md). The core only emits triangles.
 
+## Other languages
+
+People have written bindings for other languages. Each lives in its own repository and is maintained by its authors, not by this project:
+
+- **Python:** [cui-py](https://github.com/shakfu/cui-py), written with Cython, with CUI compiled into the extension.
+- **C# and .NET:** [CuiSharp](https://github.com/slaveOftime/CuiSharp).
+
+To write one, [The API as JSON](docs/api-json.md) describes every function, struct and enum in a form a generator can read. Open an issue to have yours listed.
+
+## Community tools
+
+Tools built for CUI live in their own repositories and are maintained by their authors, not by this project:
+
+- **VS Code:** [CUI Visual Designer](https://marketplace.visualstudio.com/items?itemName=Urquelle.cui-visual-designer) ([source](https://github.com/Urquelle/cui-visual-designer)), a visual UI designer with drag and drop, a live WebAssembly preview and C99 code generation.
+
+Open an issue to have yours listed.
+
 ## Limitations
 
 - **No screen reader support.** There is no accessibility tree yet. This rules CUI out for apps that must be accessible to blind users.
 - **The keyboard does not reach everything.** Most components work from the keyboard and each one's page lists its keys. Some parts still need a pointer: the rating, the histogram slider's handles, swipe actions, the reorderable list, the JSON viewer, the agent plan's steps, blame, the time histogram, and the choices inside the open time picker and color picker.
-- **Complex scripts are partial.** Text is UTF-8 with kerning and font fallback, and layouts mirror for right-to-left languages. Arabic-script shaping and bidirectional text are an optional, experimental build option for static text ([details](docs/integration.md#optional-arabic-script-text-shaping)). CJK works once you add a fallback font.
+- **Complex scripts are partial.** Text is UTF-8 with kerning and font fallback, and layouts mirror for right-to-left languages. Arabic-script shaping and bidirectional text are an optional, experimental build option for static text and single-line text fields ([details](docs/integration.md#optional-arabic-script-text-shaping)). CJK text draws once the app loads a system face with `cui_font_add_system_fallback` or `cui_ctx_desc.load_system_cjk` (Microsoft YaHei on Windows, PingFang on macOS, Noto Sans CJK on Linux); it is off by default because the face takes 17 to 20 MB of memory.
 - **Input methods compose inline on macOS, Windows, SDL2 and X11.** The text being composed is drawn at the caret, underlined. On X11 this needs an input method with on-the-spot composition; otherwise, and with GLFW, it shows in the input method's own window (opened at the caret on X11).
-- **Native Wayland via SDL2.** Configure with `-DCUI_PLATFORM=wayland` to require SDL2 (2.0.22 or newer) with its Wayland video driver. Window creation fails if native Wayland is unavailable; it never falls back to X11. `sdl2` leaves driver selection to SDL, and `auto` still selects X11 on Linux.
-- **No Android or iOS.** Layouts adapt to phone widths and touch, and apps run in mobile browsers, but there is no platform layer for phones.
+- **Android and iOS are experimental.** The backends build with the NDK and Xcode (see [Getting started](docs/getting-started.md)) and map touch to the mouse, with a raw multi-touch API beside it, but they have had little testing on devices and CI does not build them. Layouts adapt to phone widths, and apps also run in mobile browsers.
 - **It is new.** Version 1.0 was released in November 2026, so it has little real-world use behind it yet. The [changelog](CHANGELOG.md) lists what each release changed.
 
 ## How it is built and tested
 
 Most of CUI's code is written by AI models under the maintainer's direction. Every commit names the model that wrote it in a `Co-Authored-By` trailer, and the [contribution rules](docs/CONTRIBUTING.md) ask the same of everyone who sends a change.
 
-Because of that, the tests are what the project stands on. Every push runs 19 CI jobs:
+Because of that, the tests are what the project stands on. Every push runs 23 CI jobs:
 
 - unit, interaction and render tests on Windows (MSVC and MinGW), macOS and Linux (GCC and Clang, with the X11, SDL2 and GLFW backends);
 - a fuzzer that drives the gallery and the example apps with random input under AddressSanitizer and UndefinedBehaviorSanitizer;
@@ -361,6 +381,7 @@ ctest --test-dir build --output-on-failure
 | [Icons](docs/icons.md) | The built-in Lucide icons, and how to use another icon font |
 | [Custom components](docs/custom-components.md) | The canvas, the drawing API, state and animation |
 | [Integration](docs/integration.md) | Your own window, input and renderer; C++; binary size |
+| [Platforms](docs/platform.md) | Window backends, fullscreen, window backgrounds, and what differs between systems |
 | [Rendering](docs/rendering.md) | The vertex format and the reference shader |
 | [Performance](docs/performance.md) | How memory and speed are tested, and the results |
 | [Function reference](https://yappologistic.github.io/CUI/#/reference) | Every public function with its signature, on the site |

@@ -352,6 +352,22 @@ static void keep_ltr(cui_sw_renderer *sw) {
     CHECK(left < 40, "Markdown paragraph is not at the left");
     free(px);
     cui_destroy(ui);
+    /* the month calendar paints its days left to right: the names above them keep that order */
+    ui = context(sw, CUI_DIRECTION_RTL, NULL);
+    cui_date month = { 2026, 11, 1 };
+    for (int f = 0; f < 2; f++) {
+        cui_begin_frame(ui, 1.0f/60);
+        cui_month_calendar(ui, "month", &month, NULL, 0);
+        cui_end_frame(ui);
+    }
+    float mon = -1, sun = -1;
+    for (int i = 0; i < ui->node_count; i++) {
+        const char *s = ui->nodes[i].text;
+        if (s && !strcmp(s, "M")) mon = ui->nodes[i].rect.x;
+        if (s && !strcmp(s, "S")) sun = ui->nodes[i].rect.x;
+    }
+    CHECK(mon >= 0 && sun > mon, "month calendar: the names are over the wrong days");
+    cui_destroy(ui);
     printf("LTR kept: keycaps, counter, code input, code block; Markdown paragraph at x=%d\n", left);
 }
 /* Sliders and radio cards read and answer the pointer and arrow keys the way they are drawn. */
@@ -394,11 +410,61 @@ static void rtl_controls(cui_sw_renderer *sw) {
     }
     printf("RTL controls: slider pointer and arrows, radio card arrows\n");
 }
+/* Two text nodes, one line and wrapped, with or without padding. */
+static void build_text_pad(cui_ctx *ui, bool pad) {
+    cui_column(ui, .width = CUI_PX(150), .gap = 10, .align = CUI_ALIGN_START) {
+        for (int k = 0; k < 2; k++) {
+            int t = cui__text_node(ui, k ? "several words that take a few lines here" : "one line", -1, CUI_FONT_BODY, 14, CUI_C(ui, FOREGROUND), k == 1);
+            cui_node *n = &ui->nodes[t];
+            if (pad) { n->pad[0] = 3; n->pad[1] = 20; n->pad[2] = 5; n->pad[3] = 40; }
+            n->id = 0x7E170u + (cui_id)k;
+        }
+    }
+}
+/** Text keeps the padding of its node, around one line and around wrapped ones; it mirrors with the direction. */
+static void text_padding(cui_sw_renderer *sw) {
+    for (int rtl = 0; rtl < 2; rtl++) {
+        cui_rect one[2], many[2];
+        float ink_l[2] = { 1e9f, 1e9f }, ink_r[2] = { 0, 0 };
+        for (int k = 0; k < 2; k++) {
+            cui_ctx *ui = context(sw, rtl ? CUI_DIRECTION_RTL : CUI_DIRECTION_LTR, NULL);
+            for (int f = 0; f < 2; f++) { cui_begin_frame(ui, 1.0f / 60); build_text_pad(ui, k == 1); cui_end_frame(ui); }
+            one[k] = cui_get_rect(ui, 0x7E170u); many[k] = cui_get_rect(ui, 0x7E171u);
+            const cui_draw_data *dd = cui_get_draw_data(ui);
+            for (int v = 0; v < dd->vertex_count; v++)
+                if (dd->vertices[v].mode == CUI_SHADE_TEXT && dd->vertices[v].y < one[k].y + one[k].h) {
+                    ink_l[k] = CUI_MIN(ink_l[k], dd->vertices[v].x); ink_r[k] = CUI_MAX(ink_r[k], dd->vertices[v].x);
+                }
+            cui_destroy(ui);
+        }
+        CHECK(fabsf(one[1].w - one[0].w - 60) < 0.6f && fabsf(one[1].h - one[0].h - 8) < 0.6f, "a text node loses its padding");
+        CHECK(many[1].w <= 150 && many[1].h - 8 > many[0].h + 10, "a text node loses its padding");   /* 60 points less for the words: more lines */
+        /* the start side of the box gives 40, the end side 20 */
+        CHECK(fabsf((ink_l[1] - one[1].x) - (ink_l[0] - one[0].x) - (rtl ? 20 : 40)) < 0.6f, "a text node loses its padding");
+        CHECK(fabsf((one[1].x + one[1].w - ink_r[1]) - (one[0].x + one[0].w - ink_r[0]) - (rtl ? 40 : 20)) < 0.6f, "a text node loses its padding");
+    }
+    /* on a baseline the padding above the text counts */
+    cui_ctx *ui = context(sw, CUI_DIRECTION_LTR, NULL);
+    cui_begin_frame(ui, 1.0f / 60);
+    cui_row(ui, .align = CUI_ALIGN_BASELINE) {
+        for (int k = 0; k < 2; k++) {
+            int t = cui__text_node(ui, "one line", -1, CUI_FONT_BODY, 14, CUI_C(ui, FOREGROUND), false);
+            ui->nodes[t].pad[0] = 10.0f * (float)k;
+            ui->nodes[t].id = 0x7E170u + (cui_id)k;
+        }
+    }
+    cui_end_frame(ui);
+    CHECK(fabsf(cui_get_rect(ui, 0x7E170u).y - cui_get_rect(ui, 0x7E171u).y - 10) < 0.01f, "a baseline misses the padding of a text node");
+    cui_destroy(ui);
+    printf("text padding passed: one line and wrapped, both directions\n");
+}
+
 int main(int argc,char **argv) {
     dark=argc>3;
     cui_sw_renderer *sw=cui_sw_create();
     column_alignment(sw);
     split_direction(sw);
+    text_padding(sw);
     intrinsic_direction(sw, argc>1?argv[1]:NULL);
     left_alignment(sw); scroll_overflow(sw); popover_direction(sw); keep_ltr(sw); rtl_controls(sw);
     placeholder_direction(sw, argc>1?argv[1]:NULL);

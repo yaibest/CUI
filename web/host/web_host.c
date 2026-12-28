@@ -167,8 +167,12 @@ EXPORT(inst_frame) int inst_frame(web_inst *in, float dt, int paint) {
 /* Paints the last built frame. */
 EXPORT(inst_paint) int inst_paint(web_inst *in) {
     if (!in->sw) return 0;
-    double t1 = js_perf_now();
     const cui_draw_data *dd = cui_get_draw_data(in->ui);
+    if (dd->width_px <= 0 || dd->height_px <= 0) {
+        in->pw = 0; in->ph = 0; in->vertex_count = 0; in->index_count = 0; in->paint_ms = 0;
+        return 0;
+    }
+    double t1 = js_perf_now();
     size_t need = (size_t)dd->width_px * (size_t)dd->height_px * 4;
     if (need > in->px_cap) { free(in->px); in->px = malloc(need); in->px_cap = need; }
     in->pw = dd->width_px; in->ph = dd->height_px;

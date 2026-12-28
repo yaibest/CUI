@@ -8,7 +8,8 @@ import { GLRenderer } from './gl.js';
 const MODKEYS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 const KEYS = { Tab: 1, Enter: 2, NumpadEnter: 2, Escape: 3, Backspace: 4, Delete: 5, Space: 6,
   ArrowLeft: 7, ArrowRight: 8, ArrowUp: 9, ArrowDown: 10, Home: 11, End: 12, PageUp: 13, PageDown: 14,
-  Minus: 51, Equal: 52, Comma: 53, Period: 54, Slash: 55 };
+  Minus: 51, Equal: 52, Comma: 53, Period: 54, Slash: 55,
+  BracketLeft: 68, BracketRight: 69, Semicolon: 70, Quote: 71, Backslash: 72, Backquote: 73 };
 for (let i = 0; i < 26; i++) KEYS['Key' + String.fromCharCode(65 + i)] = 15 + i;
 for (let i = 0; i < 10; i++) { KEYS['Digit' + i] = 41 + i; KEYS['Numpad' + i] = 41 + i; }
 for (let i = 1; i <= 12; i++) KEYS['F' + i] = 55 + i;
@@ -109,8 +110,14 @@ export class Preview {
     this.sizeCanvas();
     this.bind();
     this.watchContainer();
-    // paint the warm-up frame right away, then go live
-    this.paint();
+    // paint the warm-up frame right away (or build one when warmup is 0), then go live
+    const dd = x.inst_draw_data ? x.inst_draw_data(this.inst) : 0;
+    if (!dd || !x.dd_width(dd) || !x.dd_height(dd)) {
+      x.inst_frame(this.inst, 0, this.gl ? 0 : 1);
+      this.paint(true);
+    } else {
+      this.paint();
+    }
     live.add(this);
     this.observe();
     schedule();
@@ -279,8 +286,10 @@ export class Preview {
     } else {
       if (!built) x.inst_paint(this.inst);
       const px = this.mod.pixels(this.inst);
-      if (this.canvas.width !== px.w || this.canvas.height !== px.h) { this.canvas.width = px.w; this.canvas.height = px.h; }
-      this.ctx2d.putImageData(new ImageData(px.data, px.w, px.h), 0, 0);
+      if (this.ctx2d && px.w > 0 && px.h > 0) {
+        if (this.canvas.width !== px.w || this.canvas.height !== px.h) { this.canvas.width = px.w; this.canvas.height = px.h; }
+        this.ctx2d.putImageData(new ImageData(px.data, px.w, px.h), 0, 0);
+      }
       this.stats.paint = x.inst_paint_ms(this.inst);
     }
     this.stats.tris = x.inst_triangles ? (this.gl ? Math.round(x.dd_index_count(x.inst_draw_data(this.inst)) / 3) : x.inst_triangles(this.inst)) : 0;

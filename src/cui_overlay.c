@@ -36,6 +36,8 @@ void cui__popup_set(cui_ctx *ui, cui_id id, bool open) {
         cui__menu_nav *nav = cui_state(ui, id ^ 0x4E4156u, sizeof *nav);
         nav->highlight = -1;
         nav->keyboard = false;
+        nav->reveal = false;
+        nav->reveal_frame = 0;
     }
     p->open = open;
 }
@@ -80,15 +82,30 @@ static bool cui__layer_is_inside_popup(cui_ctx *ui, cui_id layer, cui_id id) {
     return layer && layer == id;
 }
 
+/** The popup that a popover name refers to. A name that no popup has in the current ID scope
+ * can name the popover whose block is being built, or one around it, by the name it began with. */
+static cui_id cui__popover_name_id(cui_ctx *ui, const char *name) {
+    cui_id id = cui_make_id(ui, name);
+    if (cui__popup_get(ui, id, false)) return id;
+    for (int i = ui->pb_depth - 1; i >= 0; i--) {
+        const cui__popup_build *b = &ui->pb_stack[i];
+        if (cui__make_id_at(ui, name, b->id_depth) == b->id) return b->id;
+    }
+    return id;
+}
+
+/** Opens the popover named id in the current scope, so a block can open a child of the same name. */
 void cui_popover_open(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui_make_id(ui, id), true); }
-void cui_popover_close(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui_make_id(ui, id), false); }
+void cui_popover_close(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui__popover_name_id(ui, id), false); }
+/** Opens the popover named id if it is closed and closes it if it is open. */
 void cui_popover_toggle(cui_ctx *ui, const char *id) {
-    cui_id pid = cui_make_id(ui, id);
+    cui_id pid = cui__popover_name_id(ui, id);
     cui_popup *p = cui__popup_get(ui, pid, true);
     if (p) cui__popup_set(ui, pid, !p->open);
 }
+/** Whether the popover named id is open. */
 bool cui_popover_is_open(cui_ctx *ui, const char *id) {
-    cui_popup *p = cui__popup_get(ui, cui_make_id(ui, id), false);
+    cui_popup *p = cui__popup_get(ui, cui__popover_name_id(ui, id), false);
     return p && p->open;
 }
 
@@ -103,7 +120,10 @@ static void cui__panel_style(cui_ctx *ui, cui_node *n, float pad, bool menu) {
     n->pad[0] = n->pad[1] = n->pad[2] = n->pad[3] = pad;
 }
 
-bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu) {
+/** Begins the panel of popup id beside anchor, handles Escape and presses outside, and opens the
+ * block's id scope. Returns false when the popup is closed and has finished its exit. menu_scroll
+ * puts the rows of a menu in a scroll area; a menu with a list of its own that scrolls goes without. */
+bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu, bool menu_scroll) {
     cui_popup *p = cui__popup_get(ui, id, false);
     if (!p) return false;
     p->last_frame = ui->frame;
@@ -121,7 +141,7 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
             bool inside = ui->hot_layer == id || cui__layer_is_open_popup_after(ui, ui->hot_layer, p);
             /* a press on a dropdown's own button toggles it there; a context menu's anchor is the whole part
              * right-clicked (an editor, a list), and a press anywhere on it is outside the menu */
-            bool on_anchor = anchor && ui->hot == anchor && !p->at_mouse;
+            bool on_anchor = ui->hot && ((ui->hot == anchor && !p->at_mouse) || ui->hot == p->trigger);
             if (!inside && !on_anchor && ui->frame > p->opened_frame) p->open = false;
         }
     }
@@ -149,9 +169,9 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     n->gap = gap;
     n->flags |= CUI_NF_HIT_OPAQUE | CUI_NF_CLIP;   /* what does not fit stays inside the card */
     if (width > 0) n->w = CUI_PX(width);
-    else if (anchor && !p->at_mouse && cui__has_prev_rect(ui, anchor)) n->min_w = cui__prev_rect(ui, anchor).w;   /* at the pointer (a context menu): as wide as its items */
+    else if (!p->at_mouse && anchor && cui__has_prev_rect(ui, anchor)) n->min_w = cui__prev_rect(ui, anchor).w;   /* at the pointer (a context menu): as wide as its items */
     n->min_w = CUI_MAX(n->min_w, menu ? (ui->theme.menu.min_w > 0 ? ui->theme.menu.min_w : 180.0f) : 0.0f);
-    n->max_h = 420;
+    n->max_h = menu ? CUI_MAX(1.0f, ui->vh - 2.0f * CUI__FLOAT_MARGIN) : 420;
     n->opacity = t;
     n->scale = CUI__ENTER_SCALE + (1.0f - CUI__ENTER_SCALE) * t;
     bool up = placement >= CUI_PLACE_TOP_START && placement <= CUI_PLACE_TOP_END;
@@ -159,24 +179,14 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     cui__popup_build *b = &ui->pb_stack[ui->pb_depth < 16 ? ui->pb_depth : 15];
     if (ui->pb_depth < 16) ui->pb_depth++;
     b->id = id;
+    b->scroll_id = 0;
+    b->reveal_id = 0;
     b->menu = menu;
     b->item_index = 0;
     b->disabled_pushed = !p->open;
+    b->id_depth = ui->id_depth;
     if (!p->open) cui_push_disabled(ui, true);
     cui_push_id_int(ui, (int)id);
-    /* a menu's items in a scroll filling the panel: a menu capped (max_h, the room beside its anchor) scrolls what does
-     * not fit instead of cutting it off; one that fits lays out as before. A popover of other content keeps its height
-     * for its own layout (a list in it that fills the room and scrolls itself, a field above it staying in view) */
-    if (menu) {
-        cui_box sb;
-        memset(&sb, 0, sizeof sb);
-        sb.width = CUI_FILL;
-        sb.height = CUI_FILL;
-        sb.gap = gap;
-        cui__scroll_begin_ex(ui, id ^ 0x5C011E5u, &sb, false);
-        ui->nodes[root].gap = 0;
-    }
-    b->scroll = menu;
     if (menu) {
         cui__menu_nav *nav = cui_state(ui, id ^ 0x4E4156u, sizeof *nav);
         if (p->open && p->opened_frame == ui->frame && !p->at_mouse && !nav->keyboard) nav->highlight = -1;   /* opened: nothing highlighted yet */
@@ -185,20 +195,55 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
         nav->prev_checks = nav->checks;   /* a check column only in a menu that has a tick (last frame's items) */
         nav->checks = false;
         if (p->open && cui__popup_is_topmost(ui, p) && nav->prev_item_count > 0) {
-            if (cui_key_pressed(ui, CUI_KEY_DOWN)) { nav->highlight = (nav->highlight + 1) % nav->prev_item_count; nav->keyboard = true; }
-            if (cui_key_pressed(ui, CUI_KEY_UP)) { nav->highlight = nav->highlight <= 0 ? nav->prev_item_count - 1 : nav->highlight - 1; nav->keyboard = true; }
+            bool down = cui_key_pressed(ui, CUI_KEY_DOWN), up_key = cui_key_pressed(ui, CUI_KEY_UP);
+            if (down) nav->highlight = (nav->highlight + 1) % nav->prev_item_count;
+            if (up_key) nav->highlight = nav->highlight <= 0 ? nav->prev_item_count - 1 : nav->highlight - 1;
+            if (down || up_key) { nav->keyboard = nav->reveal = true; nav->reveal_frame = ui->frame; }
+        }
+        if (ui->scroll_dy != 0 || ui->scroll_dx != 0) nav->reveal = false;   /* the wheel wins */
+        if (menu_scroll) {
+            cui_id sid = id ^ CUI__MENU_SCROLL_SALT;
+            if (p->open && p->opened_frame == ui->frame) {
+                cui_scroll_state *ss = cui_state(ui, sid, sizeof *ss);
+                memset(ss, 0, sizeof *ss);
+            }
+            cui_box sb;
+            memset(&sb, 0, sizeof sb);
+            sb.width = CUI_FILL;
+            sb.height = CUI_FIT;
+            sb.gap = gap;
+            cui__scroll_begin_ex(ui, sid, &sb, false);
+            b->scroll_id = sid;
+            b->reveal_id = sid;
         }
     }
     return true;
 }
 
+bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu) {
+    return cui__popup_begin_ex(ui, id, anchor, placement, width, pad, gap, menu, menu);
+}
+
 void cui__popup_end(cui_ctx *ui) {
     if (ui->pb_depth <= 0) return;
     cui__popup_build *b = &ui->pb_stack[--ui->pb_depth];
-    if (b->scroll) cui__scroll_end_ex(ui);
+    if (b->scroll_id) cui__scroll_end_ex(ui);
     cui_pop_id(ui);
     if (b->disabled_pushed) cui_pop_disabled(ui);
     cui__float_end(ui);
+    if (b->menu) {
+        cui__menu_nav *nav = cui_state(ui, b->id ^ 0x4E4156u, sizeof *nav);
+        if (nav->reveal && ui->frame > nav->reveal_frame) nav->reveal = false;
+    }
+}
+
+/* Keeps the row that the keys highlighted inside the scroll area of the menu being built. */
+void cui__menu_reveal(cui_ctx *ui, const cui__menu_nav *nav, int index, cui_id row) {
+    if (!nav || !nav->reveal || nav->highlight != index || ui->pb_depth <= 0) return;
+    cui_id list = ui->pb_stack[ui->pb_depth - 1].reveal_id;
+    if (!list) return;
+    cui_scroll_state *ss = cui_state(ui, list, sizeof *ss);
+    if (ss->content_h > ss->view_h + 0.5f) cui__scroll_reveal(ui, list, row);
 }
 
 /* The rectangle a popover is placed by, kept as the last-frame rectangle of an id of its own. */
@@ -345,6 +390,7 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     cui_pop_disabled(ui);
     bool hl = cui__menu_nav_lit(ui, nav, index, id, r.hovered) && !disabled;
     const cui_menu_look *ml = &ui->theme.menu;
+    cui__menu_reveal(ui, nav, index, id);
     cui__item_state *st = cui_state(ui, id, sizeof *st);
     if (ml->instant) st->hover = hl ? 1.0f : 0.0f;
     else cui__tween(ui, &st->hover, hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
@@ -447,6 +493,7 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
         if (!open) {
             cui__menu_nav *nav = cui_state(ui, pid ^ 0x4E4156u, sizeof *nav);
             nav->highlight = *index;
+            nav->keyboard = r.keyboard_activate;   /* (a click highlights nothing yet) */
             if (r.keyboard_activate) ui->kpressed[CUI_KEY_ENTER] = 0;   /* the Enter that opens the list does not also pick */
         }
     }
@@ -454,6 +501,7 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
         cui__popup_set(ui, pid, true);
         cui__menu_nav *nav = cui_state(ui, pid ^ 0x4E4156u, sizeof *nav);
         nav->highlight = *index;
+        nav->keyboard = true;
         ui->kpressed[CUI_KEY_DOWN] = ui->kpressed[CUI_KEY_UP] = 0;   /* the key opened the list; it does not also move the highlight */
     }
     open = p && p->open;
@@ -505,7 +553,7 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
     cui_push_id_int(ui, (int)pid);
     cui_id sid = cui_make_id(ui, "#q");
     cui_pop_id(ui);
-    bool building = cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true);
+    bool building = cui__popup_begin_ex(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true, false);
     /* Esc or a click outside closed it just now: refocus before the field is built,
      * because while the list animates out the field is disabled and drops the focus */
     cui__select_refocus(ui, id, sid, p && p->open && o->searchable, disabled);
@@ -516,7 +564,8 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
             io.placeholder = "Search";
             io.size = CUI_SIZE_SM;
             io.autofocus = p->open;
-            if (p->open && p->opened_frame == ui->frame - 1) ui->focus = sid;
+            /* as in the multi-select: a focus change made while the list opened wins */
+            if (p->open && p->opened_frame == ui->frame - 1 && ui->focus == id && !ui->focus_next_request) ui->focus = sid;
             int box = cui__node_new(ui, 0);
             ui->nodes[box].pad[0] = 2; ui->nodes[box].pad[2] = 4;
             cui__open(ui, box);
@@ -530,6 +579,7 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
         sb.height = CUI_FIT;
         sb.max_height = 300;
         cui_id scid = cui_make_id(ui, "#list");
+        ui->pb_stack[ui->pb_depth - 1].reveal_id = scid;
         cui__scroll_begin_ex(ui, scid, &sb, false);
         ui->nodes[cui__current(ui)].h = CUI_FIT;
         ui->nodes[cui__current(ui)].min_h = 0;
@@ -566,6 +616,15 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
 typedef struct { char text[256]; cui_id anchor, shown; cui_spring t, ox, oy; double last_shown; bool visible, passive; } cui__tooltip_state;
 static cui__tooltip_state *cui__tooltip_get(cui_ctx *ui) { return cui_state(ui, 0x7001717u, sizeof(cui__tooltip_state)); }
 
+/** Copies a tooltip's text, up to 255 bytes, ending before a character that does not fit whole. */
+static void cui__tooltip_set_text(cui__tooltip_state *tt, const char *text) {
+    const int cap = (int)sizeof tt->text - 1;
+    size_t n = strlen(text);
+    int len = n > (size_t)cap ? cui__utf8_cut(text, cap + 1, cap) : (int)n;
+    memcpy(tt->text, text, (size_t)len);
+    tt->text[len] = 0;
+}
+
 /** Hover starts cold until a tooltip has actually appeared. */
 void cui_tooltip(cui_ctx *ui, const char *text) {
     cui_id anchor = ui->last_id;
@@ -580,7 +639,7 @@ void cui_tooltip(cui_ctx *ui, const char *text) {
         bool warm = tt->last_shown > 0 && ui->time - tt->last_shown < 0.4;
         float delay = warm ? 0.0f : 0.55f;
         if (ui->time - ui->hover_start >= delay) {
-            snprintf(tt->text, sizeof tt->text, "%s", text);
+            cui__tooltip_set_text(tt, text);
             tt->anchor = anchor;
             tt->visible = true;
             tt->passive = false;
@@ -605,7 +664,7 @@ void cui__tooltip_passive(cui_ctx *ui, cui_id anchor, const char *text) {
     bool warm = tt->last_shown > 0 && ui->time - tt->last_shown < 0.4;
     float delay = warm ? 0.0f : 0.7f;
     if (ui->time - ui->hover_start >= delay) {
-        snprintf(tt->text, sizeof tt->text, "%s", text);
+        cui__tooltip_set_text(tt, text);
         tt->anchor = anchor;
         tt->visible = true;
         tt->passive = true;
@@ -703,15 +762,16 @@ static void cui__tooltip_render(cui_ctx *ui) {
 
 /* A dialog the user may move and resize keeps its offset from the centre and
  * its size here; grab is what the pointer is holding (CUI__GRAB_*) and the
- * rest is where the grab began. */
+ * rest is where the grab began. opener is the control that had the focus
+ * when the modal opened, which gets it back when the modal closes. */
 typedef struct {
     cui_spring t; uint64_t opened; bool was_open; int z;
+    cui_id opener;
     float dx, dy, w, h;
     int grab;
     float gx, gy, x0, y0, w0, h0;
 } cui__modal_state;
 
-enum { CUI__GRAB_LEFT = 1, CUI__GRAB_RIGHT = 2, CUI__GRAB_TOP = 4, CUI__GRAB_BOTTOM = 8, CUI__GRAB_MOVE = 16 };
 enum { CUI__GRIP_DRAG = 1, CUI__GRIP_RESIZE = 2 };
 
 #define CUI__DIALOG_MIN_W 240.0f
@@ -719,16 +779,19 @@ enum { CUI__GRIP_DRAG = 1, CUI__GRIP_RESIZE = 2 };
 #define CUI__DIALOG_EDGE_IN 6.0f     /* grab zone inside the border */
 #define CUI__DIALOG_EDGE_OUT 3.0f    /* and outside it */
 
-/* Which edges of r the point is on (CUI__GRAB_* bits), 0 when it is not near the border. */
+int cui__grab_edges(cui_rect r, float x, float y, float in, float out) {
+    if (x < r.x - out || x > r.x + r.w + out || y < r.y - out || y > r.y + r.h + out) return 0;
+    /* a box narrower than two zones (a small item, far zoomed out) is in both of an axis' zones:
+     * the nearer edge is the one meant */
+    bool l = x < r.x + in, rt = x > r.x + r.w - in, t = y < r.y + in, b = y > r.y + r.h - in;
+    if (l && rt) { if (x - r.x <= r.x + r.w - x) rt = false; else l = false; }
+    if (t && b) { if (y - r.y <= r.y + r.h - y) b = false; else t = false; }
+    return (l ? CUI__GRAB_LEFT : 0) | (rt ? CUI__GRAB_RIGHT : 0) | (t ? CUI__GRAB_TOP : 0) | (b ? CUI__GRAB_BOTTOM : 0);
+}
+
+/* Which edges of the dialog's panel the point is on (CUI__GRAB_* bits), 0 when it is not near the border. */
 static int cui__dialog_edges(cui_rect r, float x, float y) {
-    if (x < r.x - CUI__DIALOG_EDGE_OUT || x > r.x + r.w + CUI__DIALOG_EDGE_OUT ||
-        y < r.y - CUI__DIALOG_EDGE_OUT || y > r.y + r.h + CUI__DIALOG_EDGE_OUT) return 0;
-    int e = 0;
-    if (x < r.x + CUI__DIALOG_EDGE_IN) e |= CUI__GRAB_LEFT;
-    else if (x > r.x + r.w - CUI__DIALOG_EDGE_IN) e |= CUI__GRAB_RIGHT;
-    if (y < r.y + CUI__DIALOG_EDGE_IN) e |= CUI__GRAB_TOP;
-    else if (y > r.y + r.h - CUI__DIALOG_EDGE_IN) e |= CUI__GRAB_BOTTOM;
-    return e;
+    return cui__grab_edges(r, x, y, CUI__DIALOG_EDGE_IN, CUI__DIALOG_EDGE_OUT);
 }
 
 /* While a grab is held, turn the pointer's travel into a new offset and size. */
@@ -758,8 +821,7 @@ static void cui__dialog_grip(cui_ctx *ui, cui__modal_state *st, cui_id id, cui_i
     bool settled = st->t.x > 0.99f && pr.w > 0;
     int zone = 0;
     if ((grip & CUI__GRIP_RESIZE) && settled && (ui->active == 0 || ui->active == edge)) {
-        cui_rect r = { pr.x + st->dx, pr.y + st->dy, pr.w, pr.h };
-        zone = cui__dialog_edges(r, ui->mx, ui->my);
+        zone = cui__dialog_edges(pr, ui->mx, ui->my);
         /* a control on the border (the close button) wins */
         if (zone && ui->hot && ui->hot != scrim && ui->hot != head) zone = 0;
     }
@@ -799,6 +861,39 @@ static void cui__dialog_grip(cui_ctx *ui, cui__modal_state *st, cui_id id, cui_i
     st->dy = cui__clampf(st->dy, -my, my);
 }
 
+/* Where `id` is in a focus order (the last frame's or this one's so far), or -1. */
+static int cui__focus_index(const cui__focus_entry *order, int count, cui_id id) {
+    for (int i = 0; i < count; i++) if (order[i].id == id) return i;
+    return -1;
+}
+
+/* On the frame a modal closes, give the focus back to the control that had it
+ * when the modal opened, as platform dialogs do. The focus stays where it is
+ * when the app or the user moved it out of the modal, and when the opener is
+ * no longer built. A popover the app closes on the same frame as the modal is
+ * still inside it: its button that closed both has the focus. So is a control
+ * that is no longer built, last frame or this one: the app removed it while the
+ * modal was open (a Save button replaced by a spinner). The focus also
+ * stays when another modal is open and the opener is behind it, as when a
+ * dialog's button closes it and opens the next one: Enter would press that
+ * control through the scrim. That modal is the one built before this one in
+ * this frame, or the one on top in the last frame. */
+static void cui__modal_return_focus(cui_ctx *ui, cui_id modal, cui_id opener) {
+    if (ui->focus) {
+        int i = cui__focus_index(ui->prev_focus_order, ui->prev_focus_count, ui->focus);
+        if (i < 0 && cui__focus_index(ui->focus_order, ui->focus_count, ui->focus) >= 0) return;   /* new, built before the modal */
+        if (i >= 0 && !cui__layer_in_modal(ui, ui->prev_focus_order[i].layer, modal, true)) return;
+    }
+    int at = opener ? cui__focus_index(ui->prev_focus_order, ui->prev_focus_count, opener) : -1;
+    if (at < 0) return;
+    cui_id above = ui->modal.id ? ui->modal.id : (ui->prev_modal.id != modal ? ui->prev_modal.id : 0);
+    if (above && !cui__layer_in_modal(ui, ui->prev_focus_order[at].layer, above, false)) return;
+    /* the opener was most likely built before this, without its ring: draw once more, since
+     * with reduced motion no exit animation asks for that frame */
+    if (ui->focus != opener) cui_request_redraw(ui);
+    ui->focus = opener;
+}
+
 
 static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *open, const char *description, float width,
                              bool persistent, bool close_button, int kind, cui_side side, int grip, const cui_modal_opts *bare) {
@@ -807,7 +902,9 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
     if (is_open && !st->was_open) {
         st->opened = ui->frame; st->z = 1000 + ++ui->layer_seq;
         st->dx = st->dy = st->w = st->h = 0; st->grab = 0;   /* a dialog opens centred at its own size */
+        st->opener = ui->focus;
     }
+    if (!is_open && st->was_open) cui__modal_return_focus(ui, id, st->opener);
     st->was_open = is_open;
     float target = is_open ? 1.0f : 0.0f;
     if (is_open) {
@@ -825,7 +922,6 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
     if (is_open && !persistent && topmost) {
         /* while a text field has focus, the first Esc leaves the field */
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE) && !ui->edit_prev) { *open = false; ui->kpressed[CUI_KEY_ESCAPE] = 0; }
-        if (ui->mreleased[0] && ui->hot == scrim_id && ui->active == scrim_id) *open = false;
     }
     if (is_open && (!ui->modal.id || z > ui->modal.z)) {
         ui->modal = (cui_modal_layer){ id, z };
@@ -833,7 +929,8 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
         if (st->opened == ui->frame && ui->focus_visible) ui->focus = 0;
     }
     if (is_open && kind == 0 && grip) cui__dialog_grip(ui, st, id, scrim_id, grip);
-    cui__interact(ui, scrim_id, 0);
+    cui_interact scrim_r = cui__interact(ui, scrim_id, 0);
+    if (is_open && !persistent && topmost && scrim_r.clicked && !scrim_r.keyboard_activate) *open = false;
     int root = cui__float_begin(ui, id, z, 0, CUI__PLACE_FULL, 0);
     cui_node *rn = &ui->nodes[root];
     rn->id = scrim_id;
@@ -879,8 +976,10 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
         if (st->h > 0) { pn->h = CUI_PX(st->h); pn->flags |= CUI_NF_CLIP; }
         pn->opacity = t;
         pn->scale = CUI__ENTER_SCALE + (1.0f - CUI__ENTER_SCALE) * t;
-        pn->tx = st->dx;
-        pn->ty = (1 - t) * 10 + st->dy;
+        /* a moved dialog is laid out where it is drawn, so what is in it reads
+           the pointer against its own rectangle */
+        pn->move_x = st->dx; pn->move_y = st->dy;
+        pn->ty = (1 - t) * 10;
     } else {
         bool horiz = side == CUI_SIDE_LEFT || side == CUI_SIDE_RIGHT;
         if (horiz) { pn->w = CUI_PX(CUI_MIN(width, ui->vw - 16)); pn->h = CUI_PX(ui->vh - 16); }
@@ -1093,6 +1192,8 @@ static void cui__toasts_render(cui_ctx *ui) {
     float collapsed_h = front_h + peek * (float)CUI_MIN(visible - 1, 2);
     float H = expanded ? total : collapsed_h;
     if (H < 1) H = front_h;
+    /* a stack taller than the window keeps its bottom edge: the oldest toasts go out at the top */
+    H = CUI_MIN(H, CUI_MAX(front_h, ui->vh - 16 - 8));
     int root = cui__float_begin(ui, root_id, 0x7FFFFF00, 0, CUI__PLACE_POINT, 0);
     cui_node *rn = &ui->nodes[root];
     rn->fx = ui->vw - W - 16;
@@ -1100,22 +1201,23 @@ static void cui__toasts_render(cui_ctx *ui) {
     rn->w = CUI_PX(W);
     rn->h = CUI_PX(H);
     rn->flags |= CUI_NF_HIT_OPAQUE;
-    /* pass 1: positions, newest first */
+    /* pass 1: positions, newest first. They count from the bottom edge, which stays in place: H
+     * changes at once when the stack opens, closes, gains or loses a toast, and only the springs
+     * may move the toasts then */
     float ty[CUI_MAX_TOASTS], tsc[CUI_MAX_TOASTS], talpha[CUI_MAX_TOASTS];
     int tlevel[CUI_MAX_TOASTS];
     {
-        float y_expanded = H;
+        float y_expanded = 0;
         int depth = 0;
         for (int i = ui->toast_count - 1; i >= 0; i--) {
             cui_toast_item *t = &ui->toasts[i];
             int level = depth;
             float target_y_exp = y_expanded - t->height;
-            float target_y_col = H - front_h - peek * (float)CUI_MIN(level, 3) + (front_h - t->height);
-            if (level == 0) target_y_col = H - t->height;
+            float target_y_col = -t->height - peek * (float)CUI_MIN(level, 3);
             float target = cui__lerp(target_y_col, target_y_exp, ts->hover);
             if (t->y.x == 0 && t->y.v == 0) t->y.x = target;
             cui__spring(ui, &t->y, target, CUI_SPRING_SMOOTH);
-            ty[i] = t->y.x;
+            ty[i] = H + t->y.x;
             tsc[i] = cui__lerp(1.0f - 0.05f * (float)CUI_MIN(level, 3), 1.0f, ts->hover);
             talpha[i] = level >= 3 && !expanded ? 0.0f : 1.0f;
             tlevel[i] = level;
@@ -1157,7 +1259,7 @@ static void cui__toasts_render(cui_ctx *ui) {
         cui__mark_interactive(ui, tn, 0);
         cui_node *n = &ui->nodes[tn];
         n->h = CUI_FIT;
-        n->dir = CUI_ROW; n->gap = 12; n->align = CUI_ALIGN_START;
+        n->dir = CUI_ROW; n->gap = 12; n->align = CUI_ALIGN_CENTER;
         n->pad[0] = n->pad[2] = 14; n->pad[1] = 12; n->pad[3] = 16;
         n->bg = CUI_C(ui, SURFACE_RAISED);
         n->border = 1;
@@ -1188,9 +1290,14 @@ static void cui__toasts_render(cui_ctx *ui) {
         case CUI_TONE_INFO: icon = CUI_ICON_INFO; ic = ui->theme.tone_sky; break;
         default: break;
         }
+        /* the buttons are in the middle of the toast, the icon in the middle of the title's first line */
+        float title_size = cui__fs(ui, ui->theme.text_body), title_lh = 1.4f;
+        int msg = cui__node_new(ui, 0);
+        ui->nodes[msg].dir = CUI_ROW; ui->nodes[msg].gap = 12; ui->nodes[msg].align = CUI_ALIGN_START; ui->nodes[msg].w = CUI_FILL;
+        cui__open(ui, msg);
         if (icon) {
             int ib = cui__node_new(ui, 0);
-            ui->nodes[ib].pad[0] = 1;
+            ui->nodes[ib].dir = CUI_ROW; ui->nodes[ib].align = CUI_ALIGN_CENTER; ui->nodes[ib].h = CUI_PX(title_size * title_lh);
             cui__open(ui, ib);
             cui__icon_node(ui, icon, 16, ic);
             cui__close(ui);
@@ -1198,9 +1305,10 @@ static void cui__toasts_render(cui_ctx *ui) {
         int col = cui__node_new(ui, 0);
         ui->nodes[col].gap = 2; ui->nodes[col].w = CUI_FILL;
         cui__open(ui, col);
-        int tt = cui__text_node(ui, t->title, -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_body), CUI_C(ui, FOREGROUND), true);
-        ui->nodes[tt].line_height = 1.4f;
+        int tt = cui__text_node(ui, t->title, -1, CUI_FONT_MEDIUM, title_size, CUI_C(ui, FOREGROUND), true);
+        ui->nodes[tt].line_height = title_lh;
         if (t->desc[0]) cui__text_node(ui, t->desc, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_body - 0.5f), CUI_C(ui, TEXT_SECONDARY), true);
+        cui__close(ui);
         cui__close(ui);
         if (t->action[0]) {
             cui_button_opts bo;
@@ -1541,7 +1649,7 @@ bool cui_date_picker_ex(cui_ctx *ui, const char *id_str, cui_date *value, const 
     cui__open(ui, i);
     cui__icon_node(ui, CUI_ICON_CALENDAR, 16, CUI_C(ui, TEXT_MUTED));
     bool has = value && value->year > 0;
-    const char *txt = has ? cui__frame_printf(ui, "%s %d, %d", cui__month_short(ui, value->month - 1), value->day, value->year)
+    const char *txt = has ? cui__date_mdy(ui, value->month - 1, value->day, value->year)
                           : (o->placeholder ? o->placeholder : "Pick a date");
     int t = cui__text_node(ui, txt, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_body), has ? CUI_C(ui, FOREGROUND) : CUI_C(ui, TEXT_MUTED), false);
     ui->nodes[t].line_height = 1.3f;
@@ -1551,7 +1659,9 @@ bool cui_date_picker_ex(cui_ctx *ui, const char *id_str, cui_date *value, const 
     cui__focus_ring(ui, i, r.focus_visible ? 1.0f : 0.0f);
     ui->last_id = id;
     bool changed = false;
-    if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 12, 0, false)) {
+    int place = cui__prev_rtl(ui, id) ? CUI_PLACE_BOTTOM_END : CUI_PLACE_BOTTOM_START;   /* at the start of the field */
+    if (cui__popup_begin(ui, pid, id, place, 0, 12, 0, false)) {
+        ui->nodes[cui__current(ui)].min_w = 0;   /* as wide as the calendar, not the field: the days keep their size */
         if (cui_calendar(ui, "#cal", value)) { changed = true; cui__popup_set(ui, pid, false); }
         cui__popup_end(ui);
     }
@@ -1562,7 +1672,32 @@ bool cui_date_picker_ex(cui_ctx *ui, const char *id_str, cui_date *value, const 
 /* Color picker                                                             */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { float h, s, v; bool init; cui_color last; char hex[16]; } cui__color_state;
+typedef struct {
+    float h, s, v;
+    bool init;
+    cui_color last;
+    char hex[16];              /* the text in the hex field: the color, or a draft while it has focus */
+    bool editing, pending;     /* the field has focus; its draft is not the color yet */
+    bool entered;              /* the field got focus and the mouse button is still down */
+} cui__color_state;
+
+/** Read RRGGBB, or RGB when shorthand is allowed, after an optional #. Keeps the opacity of c. */
+static bool cui__color_read_hex(const char *s, bool shorthand, cui_color *c) {
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '#') s++;
+    int d[6], n = 0;
+    for (; n < 6; n++, s++) {
+        if (*s >= '0' && *s <= '9') d[n] = *s - '0';
+        else if (*s >= 'a' && *s <= 'f') d[n] = *s - 'a' + 10;
+        else if (*s >= 'A' && *s <= 'F') d[n] = *s - 'A' + 10;
+        else break;
+    }
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s || !(n == 6 || (n == 3 && shorthand))) return false;
+    if (n == 3) *c = cui__rgba(d[0] * 17, d[1] * 17, d[2] * 17, c->a);
+    else *c = cui__rgba(d[0] * 16 + d[1], d[2] * 16 + d[3], d[4] * 16 + d[5], c->a);
+    return true;
+}
 
 static void cui__rgb_to_hsv(cui_color c, float *h, float *s, float *v) {
     float r = c.r / 255.0f, g = c.g / 255.0f, b = c.b / 255.0f;
@@ -1640,13 +1775,29 @@ void cui__color_picker_open(cui_ctx *ui, cui_id id, cui_color value) {
     if (p) p->at_mouse = false;
 }
 
+/** Finish a hex draft of picker id on value before the caller lets the picker edit another one: when
+ * the field lost the focus, or a press outside the popup is about to take it. True when value changed. */
+bool cui__color_picker_commit(cui_ctx *ui, cui_id id, cui_color *value) {
+    cui__color_state *st = cui_state(ui, id, sizeof *st);
+    if (!st->editing || !st->pending || cui_key_pressed(ui, CUI_KEY_ESCAPE)) return false;
+    bool outside = (ui->mpressed[0] || ui->mpressed[1]) && ui->hot_layer != (id ^ 0xC010Eu);
+    if (ui->focus == (id ^ 0x4E8F1u) && !outside) return false;
+    st->pending = false;
+    if (!cui__color_read_hex(st->hex, true, value)) return false;
+    cui__rgb_to_hsv(*value, &st->h, &st->s, &st->v);
+    st->last = *value;
+    return true;
+}
+
 /** Draw the color trigger and reconcile its HSV controls with the caller's RGB. */
 bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
     cui_id id = cui_make_id(ui, id_str);
-    cui_id pid = id ^ 0xC010Eu;
+    cui_id pid = id ^ 0xC010Eu, fid = id ^ 0x4E8F1u;
     cui__color_state *st = cui_state(ui, id, sizeof *st);
     cui_color old = *value;
-    if (!st->init || old.r != st->last.r || old.g != st->last.g || old.b != st->last.b) {
+    bool escape = cui_key_pressed(ui, CUI_KEY_ESCAPE), focused = false, picked = false;   /* the popup takes the key */
+    bool replaced = !st->init || old.r != st->last.r || old.g != st->last.g || old.b != st->last.b;   /* by the app */
+    if (replaced) {
         cui__rgb_to_hsv(old, &st->h, &st->s, &st->v);
         st->init = true;
     }
@@ -1662,8 +1813,9 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
     int i = cui__node_new(ui, id);
     cui_node *n = &ui->nodes[i];
     n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 8;
-    n->h = CUI_PX(36); n->pad[1] = CUI__FIELD_PAD; n->pad[3] = 6;
-    n->radius = CUI_CORNERS(CUI__R_CONTROL(ui, 36));
+    float h = cui__control_height(ui, CUI_SIZE_MD);
+    n->h = CUI_PX(h); n->pad[1] = CUI__FIELD_PAD; n->pad[3] = 6;
+    n->radius = CUI_CORNERS(CUI__R_CONTROL(ui, h));
     n->bg = CUI_C(ui, SURFACE);
     n->border = 1;
     n->border_color = cui__control_edge(ui, *hv);
@@ -1682,7 +1834,13 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
     cui__close(ui);
     cui__focus_ring(ui, i, r.focus_visible ? 1.0f : 0.0f);
     ui->last_id = id;
-    if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 240, 12, 12, false)) {
+    bool disabled = cui_is_disabled(ui);   /* asked here: a closing popup disables its own content */
+    bool built = cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 240, 12, 12, false);
+    if (ui->focus == fid && !(p && p->open)) {   /* closed with Escape: hand the focus back, as the field may not be built again */
+        ui->focus = disabled ? 0 : id;
+        ui->edit = NULL;
+    }
+    if (built) {
         cui_id svid = cui_make_id(ui, "#sv"), hid = cui_make_id(ui, "#hue");
         cui_interact sr = cui__interact(ui, svid, CUI_IF_DRAG);
         cui_interact hr = cui__interact(ui, hid, CUI_IF_DRAG);
@@ -1695,6 +1853,7 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
         if ((sr.active || hr.active) && ui->mdown[0]) {
             *value = cui__hsv(st->h, st->s, st->v);
             value->a = old.a;
+            picked = true;
         }
         int svn = cui__leaf(ui, svid, CUI_FILL, CUI_PX(150));
         cui__mark_interactive(ui, svn, 0);
@@ -1724,11 +1883,50 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
             if (same) { ui->nodes[c].border = 2; ui->nodes[c].border_color = CUI_C(ui, SURFACE_RAISED); ui->nodes[c].elevation = CUI_ELEVATION_RESTING; }
             cui__mark_interactive(ui, c, 0);
             if (cr.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
-            if (cr.clicked) { pc.a = old.a; *value = pc; cui__rgb_to_hsv(pc, &st->h, &st->s, &st->v); }
+            if (cr.clicked) { pc.a = old.a; *value = pc; cui__rgb_to_hsv(pc, &st->h, &st->s, &st->v); picked = true; }
         }
         cui__close(ui);
+        /* the color as text. Six digits apply while they are typed; three do on Enter or when the
+         * field loses focus, as they may be the first half of six */
+        if (!st->editing) snprintf(st->hex, sizeof st->hex, "#%02X%02X%02X", value->r, value->g, value->b);
+        cui_input_opts io;
+        memset(&io, 0, sizeof io);
+        io.size = CUI_SIZE_SM;
+        io.placeholder = "#RRGGBB";
+        ui->tf_override = true; ui->tf_font = CUI_FONT_MONO; ui->tf_size = cui__fs(ui, ui->theme.text_sm);
+        /* entering the field selects the color, so that typing or pasting replaces it: at once with the
+         * keyboard, as text can come in the same frame, and after the click with the mouse */
+        bool by_key = ui->focus == fid && !st->editing && !ui->mpressed[0] && !ui->mdown[0];
+        if (by_key) ui->tf_select_all = fid;
+        int fl = cui__text_field(ui, fid, st->hex, sizeof st->hex, &io, false, 0, NULL);
+        int fn = ui->nodes[cui__current(ui)].last;
+        if (fn >= 0) ui->nodes[fn].direction = CUI_DIRECTION_LTR;
+        focused = ui->focus == fid;
+        if ((fl & CUI_FOCUSED) && !by_key) st->entered = true;   /* a drag selects its own part */
+        if (st->entered && !ui->mdown[0]) {
+            cui_edit_state *edit = cui_state(ui, fid, sizeof *edit);
+            if (focused && edit->cursor == edit->anchor) { ui->tf_select_all = fid; cui_request_redraw(ui); }
+            st->entered = false;
+        }
+        if (fl & CUI_CHANGED) {
+            st->pending = !cui__color_read_hex(st->hex, false, value);
+            if (!st->pending) cui__rgb_to_hsv(*value, &st->h, &st->s, &st->v);
+        }
+        if (fl & CUI_SUBMITTED) { ui->tf_select_all = fid; focused = false; }   /* ends the draft, though the focus stays */
         cui__popup_end(ui);
+        ui->last_id = id;
     }
+    if (st->editing && !focused) {
+        /* a draft typed for a color that the app has just replaced is not for the new one */
+        if (st->pending && !escape && !picked && !replaced && cui__color_read_hex(st->hex, true, value)) cui__rgb_to_hsv(*value, &st->h, &st->s, &st->v);
+        snprintf(st->hex, sizeof st->hex, "#%02X%02X%02X", value->r, value->g, value->b);
+        cui_edit_state *edit = cui_state(ui, fid, sizeof *edit);
+        edit->cursor = edit->anchor = (int)strlen(st->hex);
+        edit->scroll_x = 0;
+        st->pending = false;
+        cui_request_redraw(ui);   /* the field was built with the draft: show the color next frame, even when idle */
+    }
+    st->editing = ui->focus == fid;
     st->last = *value;
     return memcmp(&old, value, sizeof old) != 0;
 }
@@ -1737,7 +1935,7 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
 /* Command palette                                                          */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { char query[128]; int highlight; bool was_open; cui_spring t; } cui__palette_state;
+typedef struct { char query[1024]; int highlight; bool was_open; cui_spring t; } cui__palette_state;   /* query: room for a pasted URL */
 
 static int cui__fuzzy(const char *text, const char *q) {
     /* subsequence match; higher is better, -1 = no match */
@@ -1760,6 +1958,12 @@ static int cui__fuzzy(const char *text, const char *q) {
     return score;
 }
 
+/** The search text while the palette is open; reset when it opens again. */
+const char *cui_command_palette_query(cui_ctx *ui) {
+    cui__palette_state *st = cui_state(ui, cui_make_id(ui, "#command-palette"), sizeof *st);
+    return st->was_open ? st->query : "";
+}
+
 /** Keep the exit transition visible without accepting commands from it. */
 int cui_command_palette(cui_ctx *ui, bool *open, const cui_command *cmds, int count) {
     cui_id id = cui_make_id(ui, "#command-palette");
@@ -1775,10 +1979,10 @@ int cui_command_palette(cui_ctx *ui, bool *open, const cui_command *cmds, int co
     cui_id scrim_id = id ^ 0x5C819u;
     if (is_open) {
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) { *open = false; ui->kpressed[CUI_KEY_ESCAPE] = 0; }
-        if (ui->mreleased[0] && ui->hot == scrim_id && ui->active == scrim_id) *open = false;
     }
+    cui_interact scrim_r = cui__interact(ui, scrim_id, 0);
+    if (is_open && scrim_r.clicked && !scrim_r.keyboard_activate) *open = false;
     is_open = open && *open && !cui_is_disabled(ui);
-    cui__interact(ui, scrim_id, 0);
     if (is_open) ui->modal = (cui_modal_layer){ id, 0x7FFF0000 };
     int root = cui__float_begin(ui, id, 0x7FFF0000, 0, CUI__PLACE_FULL, 0);
     cui_node *rn = &ui->nodes[root];
@@ -1922,6 +2126,7 @@ int cui_command_palette(cui_ctx *ui, bool *open, const cui_command *cmds, int co
     if (!is_open) cui_pop_disabled(ui);
     cui__float_end(ui);
     if (chosen >= 0 && open) { *open = false; ui->kpressed[CUI_KEY_ENTER] = 0; }
+    if (!open || !*open) st->was_open = false;   /* closed by this call: the query reads "", and reopening starts empty */
     return chosen;
 }
 

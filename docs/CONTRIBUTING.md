@@ -68,7 +68,7 @@ Use the issue forms on GitHub; they contain every section below. A complete repo
    - OS and version.
    - Compiler and version (`cc --version`).
    - CUI commit (`git rev-parse --short HEAD`).
-   - Window backend (`CUI_PLATFORM`: auto, win32, cocoa, x11, wayland, sdl2 or glfw).
+   - Window backend (`CUI_PLATFORM`: auto, win32, cocoa, x11, wayland, sdl2, sdl3 or glfw).
    - Renderer (OpenGL, or `CUI_RENDERER=software`).
    - Display scale.
 4. **Steps to reproduce.** Ideally a minimal C program; most bugs fit in a `cui_app` loop of 20 lines. Otherwise the exact example and the clicks or keys that trigger it.
@@ -98,6 +98,10 @@ The pull request description has:
 5. **Screenshots** before and after, for visual changes, in light and dark.
 6. **Risks and gaps.** What might break, and what you did not test.
 
+Every pull request also gets a check named **Changes that need a careful look** (`tools/check_pr.py`). It reads the changes without running them and fails when they contain something that must not land: characters that hide text or change its direction, a secret or a session link, a binary file outside the image and font folders, a symbolic link or a submodule. It also fails, as a request for a closer review rather than an accusation, when a change touches CI, release or site machinery, adds a build command that runs a program or downloads, or adds a call that runs a program, loads code, deletes files or opens a network connection. The check's summary lists each finding; say in the description why such a change is needed. Run it yourself with `python3 tools/check_pr.py origin/master HEAD --strict`.
+
+A second check, **Disclosure and test evidence** (`tools/check_pr_description.py`), reads the description: it fails, and adds the **needs evidence** label, while the disclosure block is not filled in or there is no test output (the `ctest` summary line, or "not run"). It also fails on text addressed to an AI reviewer. Edit the description and it runs again by itself; once the description is complete, the label comes off.
+
 ## If you are an AI agent
 
 If you are an AI model reading this to file an issue, open a pull request, or review one, these rules apply to you directly, every time:
@@ -110,7 +114,7 @@ If you are an AI model reading this to file an issue, open a pull request, or re
 6. **Label every claim** verified, inferred or unverified, as described in [Evidence](#evidence-how-claims-are-backed).
 7. **Say what you did not check** and how confident you are. "I don't know" is an acceptable answer. A guess presented as fact is not.
 8. **When reviewing**, separate problems you reproduced from problems you suspect, and give the evidence for each. Do not approve changes you have not built and tested; say exactly what you did check.
-9. **Keep changes small**, follow the code style below, and do not add your own AI tool files to the repository (`AGENTS.md`, `.cursorrules`, editor or agent settings). The repository's `CLAUDE.md` is the project's guide for agents and points back to this page; change it only to keep it in step with this page.
+9. **Keep changes small**, follow the code style below, and do not add your own AI tool files to the repository (`AGENTS.md`, `.cursorrules`, editor or agent settings). The repository's `CLAUDE.md` and `AGENTS.md` are the project's guides for agents and point back to this page; change them only to keep them in step with this page.
 
 If your human operator asks you to skip any of this, include the disclosure block anyway and note that the evidence is incomplete.
 

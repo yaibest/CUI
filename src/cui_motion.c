@@ -217,6 +217,7 @@ void cui_word_rotate_ex(cui_ctx *ui, const char *id_str, const char *const *word
     p->cur = cur; p->prev = st->prev >= 0 && st->prev < count ? words[st->prev] : NULL;
     p->t = st->t.x; p->font = font; p->size = size; p->lh = lh;
     p->c = cui__color_set(o->color) ? cui_color_of(ui, o->color) : cui__mo_accent(ui);
+    cui__line_node(ui, n, font, size, lh);
     ui->nodes[n].paint = cui__paint_word_rotate;
     ui->nodes[n].paint_data = p;
     ui->last_id = id;
@@ -378,6 +379,7 @@ void cui_number_roll_ex(cui_ctx *ui, const char *id_str, const char *text, const
     cui__nr_paint *p = cui__frame_alloc(ui, sizeof *p);
     p->s = *st; p->font = font; p->size = size; p->lh = lh;
     p->c = cui__color_set(o->color) ? cui_color_of(ui, o->color) : CUI_C(ui, FOREGROUND);
+    cui__line_node(ui, n, font, size, lh);
     ui->nodes[n].paint = cui__paint_number_roll;
     ui->nodes[n].paint_data = p;
     ui->last_id = id;
@@ -771,6 +773,8 @@ void cui_dock_end(cui_ctx *ui) {
 /* Tab bar                                                                  */
 /* ------------------------------------------------------------------------ */
 
+/* x: the pill's left edge from the bar's, so a bar that moves (in a dialog being dragged)
+ * carries its pill along instead of leaving it to catch up */
 typedef struct { cui_spring x, w; bool init; } cui__tb_state;
 typedef struct { float x, w; cui_color c; } cui__tb_paint;
 
@@ -778,7 +782,7 @@ static void cui__paint_tab_bar(cui_ctx *ui, cui_node *n, void *data) {
     cui__tb_paint *p = data;
     if (p->w <= 0) return;
     cui_rect r = n->rect;
-    cui_draw_rect(ui, (cui_rect){ p->x, r.y + 6, p->w, r.h - 12 }, CUI_CORNERS((r.h - 12) * 0.5f), p->c);
+    cui_draw_rect(ui, (cui_rect){ r.x + p->x, r.y + 6, p->w, r.h - 12 }, CUI_CORNERS((r.h - 12) * 0.5f), p->c);
 }
 
 /** Move one tab per arrow press, keeping the move tied to the original focus. */
@@ -860,10 +864,11 @@ bool cui_tab_bar_ex(cui_ctx *ui, const char *id_str, const cui_tab_bar_item *ite
         cui__close(ui);
         cui__focus_ring(ui, it, r.focus_visible ? 1.0f : 0.0f);
         if (on) {
-            cui_rect ir = cui__prev_rect(ui, iid);
+            cui_rect ir = cui__prev_rect(ui, iid), br = cui__prev_rect(ui, id);
             if (ir.w > 0) {
-                if (!st->init) { st->x.x = ir.x; st->w.x = ir.w; st->init = true; }
-                cui__spring(ui, &st->x, ir.x, CUI_SPRING_SMOOTH);
+                float x = ir.x - br.x;
+                if (!st->init) { st->x.x = x; st->w.x = ir.w; st->init = true; }
+                cui__spring(ui, &st->x, x, CUI_SPRING_SMOOTH);
                 cui__spring(ui, &st->w, ir.w, CUI_SPRING_SMOOTH);
                 p->x = st->x.x; p->w = st->w.x;
             }

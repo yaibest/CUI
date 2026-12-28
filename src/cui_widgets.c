@@ -255,7 +255,7 @@ cui__btn_colors cui__button_colors(cui_ctx *ui, cui_button_variant v, bool selec
         c.bg = d;
         c.bg_hover = cui_mix(d, CUI_C(ui, BACKGROUND), 0.12f);
         c.bg_press = cui_mix(d, CUI_C(ui, BACKGROUND), 0.05f);
-        c.fg = ui->mode == CUI_THEME_DARK ? cui__rgba(26, 10, 12, 255) : cui__rgba(255, 255, 255, 255);
+        c.fg = cui__on_danger(ui);
         break;
     }
     case CUI_BUTTON_OUTLINE:
@@ -376,11 +376,11 @@ static bool cui__button_impl(cui_ctx *ui, cui_id id, const char *label, const ch
     n->dir = CUI_ROW;
     n->align = CUI_ALIGN_CENTER;
     n->justify = CUI_JUSTIFY_CENTER;
-    n->gap = 6;
+    n->gap = cui__space(ui, 6);
     n->h = CUI_PX(h);
     if (icon_only) n->w = CUI_PX(h);
     else {
-        n->pad[1] = n->pad[3] = pad;
+        n->pad[1] = n->pad[3] = cui__space(ui, pad);
     }
     if (o->full_width) { n->w = CUI_FILL; n->self_align = CUI_ALIGN_STRETCH; }
     else if (o->width.kind != CUI_SIZE_FIT) n->w = o->width;
@@ -1050,7 +1050,8 @@ void cui_metric_ex(cui_ctx *ui, const char *label, const char *value, const cui_
     ui->nodes[vr].flags |= CUI_NF_ROW_WRAP;   /* on a narrow card the change goes under the value instead of both being cut */
     ui->nodes[vr].w = CUI_FILL;
     cui__open(ui, vr);
-    int vt = cui__text_node(ui, value, -1, CUI_FONT_DISPLAY, cui__fs(ui, 28), CUI_C(ui, FOREGROUND), false);
+    cui_color vc = cui__color_set(o->color) ? cui_color_of(ui, o->color) : CUI_C(ui, FOREGROUND);
+    int vt = cui__text_node(ui, value, -1, CUI_FONT_DISPLAY, cui__fs(ui, 28), vc, false);
     ui->nodes[vt].line_height = 1.1f;
     ui->nodes[vt].flags |= CUI_NF_TABULAR;
     if (o->delta != 0 || o->delta_label) {
@@ -1232,8 +1233,6 @@ cui_canvas_result cui_canvas_ex(cui_ctx *ui, const char *id_str, cui_size w, cui
 /* Scroll areas                                                             */
 /* ------------------------------------------------------------------------ */
 
-#define CUI__BAR_ZONE 12.0f
-
 /** Open a scroll area and consume only the wheel axes the area can use. */
 int cui__scroll_begin_ex(cui_ctx *ui, cui_id id, const cui_box *box, bool horizontal) {
     cui_scroll_state *st = cui_state(ui, id, sizeof *st);
@@ -1359,7 +1358,7 @@ void cui__paint_scrollbars(cui_ctx *ui, cui_node *n, cui_rect clip) {
         }
     }
     if (max_y > 0.5f) {
-        cui_rect zone = { r.x + r.w - CUI__BAR_ZONE, r.y, CUI__BAR_ZONE, r.h };
+        cui_rect zone = { r.x + r.w - CUI__SCROLLBAR_ZONE, r.y, CUI__SCROLLBAR_ZONE, r.h };
         cui__paint_add_hit(ui, n->id ^ 0x5C5C5C5Cu, cui__rect_intersect(zone, clip), CUI_NF_INTERACTIVE);
         if (st->bar_t > 0.01f) {
             float thumb_h = CUI_MAX(28.0f, r.h * r.h / st->content_h);
@@ -1454,6 +1453,27 @@ cui_scroll_info cui_scroll_get(cui_ctx *ui, const char *scroll_id) {
     cui_scroll_state *st = cui_state(ui, cui_make_id(ui, scroll_id), sizeof *st);
     cui_scroll_info r = { st->x, st->y, st->content_w, st->content_h, st->view_w, st->view_h, st->user_dy, st->ty };
     return r;
+}
+
+/* Scrolls a scroll area the least that shows a row laid out last frame: not at all when
+ * it is wholly in view, else to its clipped edge; a row taller than the view gets its
+ * top at the top. The row is placed where it will be once the area reaches its target,
+ * so a reveal while the area is still moving does not overshoot. */
+void cui__scroll_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id) {
+    if (!cui__has_prev_rect(ui, row_id) || !cui__has_prev_rect(ui, scroll_id)) return;
+    cui_rect r = cui__prev_rect(ui, row_id), c = cui__prev_rect(ui, scroll_id);
+    cui_scroll_state *ss = cui_state(ui, scroll_id, sizeof *ss);
+    float target = ss->ty;
+    float top = r.y - c.y + ss->laid_y - ss->ty;   /* below the top of the view, at the target */
+    if (top < 0 || r.h > c.h) ss->ty += top;
+    else if (top + r.h > c.h) ss->ty += top + r.h - c.h;
+    if (ss->ty < 0) ss->ty = 0;
+    float s = ui->scale;
+    if (roundf(ss->ty * s) != roundf(target * s)) cui_request_redraw(ui);   /* a deferred reveal applies next frame */
+}
+
+void cui_scroll_reveal(cui_ctx *ui, const char *scroll_id, cui_id row) {
+    cui__scroll_reveal(ui, cui_make_id(ui, scroll_id), row);
 }
 
 /* ------------------------------------------------------------------------ */

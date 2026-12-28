@@ -1,5 +1,6 @@
 import { loadModule } from '../site/js/runtime.js';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+globalThis.OffscreenCanvas ??= class { getContext() { return null; } };   // no canvas here, so no emoji pictures
 const bytes = readFileSync('site/wasm/scenes.wasm');
 const outDir = process.argv[3] || 'build/shots'; mkdirSync(outDir, { recursive: true });
 const only = process.argv[2];

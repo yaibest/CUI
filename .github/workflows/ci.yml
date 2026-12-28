@@ -28,7 +28,7 @@ jobs:
           - { cc: gcc, platform: glfw, shaping: OFF }
           - { cc: gcc, platform: glfw, shaping: ON }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         timeout-minutes: 15
         run: sh .github/apt-install.sh ninja-build libx11-dev libgl-dev xvfb mesa-utils libgl1-mesa-dri libsdl2-dev libglfw3-dev
@@ -44,7 +44,7 @@ jobs:
         env:
           CUI_RENDERER: software
         run: xvfb-run -a -s "-screen 0 1400x1000x24" ./build/tests/cui_app_smoke build/smoke-sw.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: linux-${{ matrix.cc }}-${{ matrix.platform }}-${{ matrix.shaping }}-screenshots
@@ -59,7 +59,7 @@ jobs:
         shaping: [OFF, ON]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         timeout-minutes: 15
         run: sh .github/apt-install.sh ninja-build libx11-dev
@@ -83,9 +83,10 @@ jobs:
       matrix:
         include:
           - { name: Vulkan renderer, packages: libvulkan-dev, flags: -DCUI_VULKAN=ON, targets: cui cui_gpu_bench }
-          - { name: Wayland via SDL2, packages: libsdl2-dev, flags: -DCUI_PLATFORM=wayland, targets: cui }
+          - { name: Wayland platform, packages: libwayland-dev libxkbcommon-dev wayland-protocols, flags: -DCUI_PLATFORM=wayland, targets: cui }
+          - { name: Wayland platform with Vulkan, packages: libwayland-dev libxkbcommon-dev wayland-protocols libvulkan-dev, flags: -DCUI_PLATFORM=wayland -DCUI_VULKAN=ON, targets: cui }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         timeout-minutes: 15
         run: sh .github/apt-install.sh ninja-build libx11-dev libgl-dev ${{ matrix.packages }}
@@ -102,12 +103,17 @@ jobs:
         cc: [gcc, clang]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         timeout-minutes: 15
         run: sh .github/apt-install.sh libx11-dev
       - name: Generate cui.h, cui.c and cui_single.h
         run: python3 tools/amalgamate.py dist
+      - name: Compile the optimized amalgamation with GCC 15
+        if: matrix.cc == 'gcc'
+        run: >
+          docker run --rm -v "$PWD/dist:/src:ro" gcc:15 gcc -O3 -D_FORTIFY_SOURCE=2 -std=c99 -Wall
+          -Werror=array-bounds -Werror=stringop-overflow -DCUI_NO_APP -c /src/cui.c -o /tmp/cui.o
       - name: Build an app from each form, and the optional parts on and off
         run: |
           W="-std=c99 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers"
@@ -124,12 +130,23 @@ jobs:
           ${{ matrix.cc }} $W -Idist -c dist/impl.c -o dist/impl-win.o
           ${{ matrix.cc }} $W -Idist -DCUI_TEXT_SHAPING -c dist/cui.c -o dist/shaping-win.o
 
+  pr-guard-test:
+    name: PR guard self-test
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that tools/check_pr.py finds what it should
+        run: python3 tools/test_check_pr.py
+      - name: Check the API export (tools/export_api.py)
+        run: python3 tools/test_export_api.py
+
   first-steps:
     name: First steps, as the guide gives them
     timeout-minutes: 45
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         timeout-minutes: 15
         run: sh .github/apt-install.sh libx11-dev
@@ -151,7 +168,7 @@ jobs:
           - { name: MinGW, generator: "MinGW Makefiles", extra: "-DCMAKE_C_COMPILER=gcc", shaping: OFF }
           - { name: MinGW, generator: "MinGW Makefiles", extra: "-DCMAKE_C_COMPILER=gcc", shaping: ON }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure
         run: cmake -S . -B build -G "${{ matrix.generator }}" ${{ matrix.extra }} -DCMAKE_BUILD_TYPE=Release -DCUI_TEXT_SHAPING=${{ matrix.shaping }}
       - name: Build
@@ -163,7 +180,7 @@ jobs:
         run: |
           exe=$(find build -name cui_app_smoke.exe | head -1)
           "$exe" build/smoke.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: windows-${{ matrix.name }}-${{ matrix.shaping }}-screenshots
@@ -178,7 +195,7 @@ jobs:
         shaping: [OFF, ON]
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCUI_TEXT_SHAPING=${{ matrix.shaping }}
       - name: Build
@@ -187,7 +204,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure
       - name: App smoke test
         run: ./build/tests/cui_app_smoke build/smoke.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: macos-${{ matrix.shaping }}-screenshots

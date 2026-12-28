@@ -265,7 +265,11 @@ void cui_presence(cui_ctx *ui, const char *id_str, const cui_presence_user *user
     cui_id id = cui_make_id(ui, id_str);
     cui__pres_state *st = cui_state(ui, id, sizeof *st);
     cui_interact r = cui__interact(ui, id, 0);
-    cui__spring(ui, &st->spread, r.hovered ? 1.0f : 0.0f, CUI_SPRING_SNAPPY);
+    int shown = CUI_MIN(count, max_visible);
+    /* an avatar under the pointer takes the hover from the row, so it counts too: spreading moves one there */
+    bool over = r.hovered;
+    for (int k = 0; k < shown && !over; k++) over = ui->hot == cui__hash(&k, sizeof k, id) && !cui_is_disabled(ui);
+    cui__spring(ui, &st->spread, over ? 1.0f : 0.0f, CUI_SPRING_SNAPPY);
     float t = cui__clampf(st->spread.x, 0, 1.2f);
     float ring = 2, outer = size + ring * 2 + 2;
     int row = cui__node_new(ui, id);
@@ -275,7 +279,6 @@ void cui_presence(cui_ctx *ui, const char *id_str, const cui_presence_user *user
     rn->self_align = CUI__ALIGN_NOSTRETCH;
     cui__mark_interactive(ui, row, 0);
     cui__open(ui, row);
-    int shown = CUI_MIN(count, max_visible);
     for (int k = 0; k < shown; k++) {
         const cui_presence_user *u = &users[k];
         cui_id uid = cui__hash(&k, sizeof k, id);

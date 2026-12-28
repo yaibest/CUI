@@ -35,11 +35,19 @@ static void frame(cui_ctx *ui, void *) {
     cui_box_end(ui);
 }
 
+#ifdef CUI_TEST_WITH_APP
+/** Compile the app API from C++ without opening a window during the test. */
 int cpp_app() {   // not called here: it opens a window
+    cui_app_set_intercept_close(nullptr, false);
+    (void)cui_app_close_requested(nullptr);
     cui_app_desc desc{};
+    cui_app_wake(nullptr);
+    cui_app_set_sw_threads(nullptr, 1);
     desc.title = "My app";
+    cui_app_set_live_frame(nullptr, frame, nullptr);
     return cui_app_run(&desc, frame, nullptr);
 }
+#endif
 
 int main() {
     cui_sw_renderer *sw = cui_sw_create();

@@ -7,7 +7,7 @@
 /* Hover card                                                               */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { double enter_t, leave_t; cui_id anchor; bool dismissed; } cui__hc_state;
+typedef struct { double since; bool hovering, dismissed; } cui__hc_state;
 
 /** Keep a dismissed card closed until the pointer leaves its anchor. */
 /* the card's opening and closing, for an anchor the pointer is on or not (a component's id, or a rectangle's) */
@@ -22,20 +22,20 @@ static bool cui__hover_card_run(cui_ctx *ui, const char *id_str, cui_id anchor, 
     if (!p) return false;
     bool on_card = p->open && (ui->hot_layer == pid);
     if (!on_anchor) st->dismissed = false;
-    if (on_anchor || on_card) {
-        if (st->enter_t == 0) st->enter_t = ui->time;
-        st->leave_t = 0;
-    } else {
-        st->enter_t = 0;
-        if (st->leave_t == 0) st->leave_t = ui->time;
+    /* Time zero is a valid start, even if the next frame arrives only on release. */
+    bool hovering = on_anchor || on_card;
+    if (hovering != st->hovering) {
+        st->hovering = hovering;
+        st->since = ui->time;
     }
-    if (!p->open && on_anchor && !st->dismissed) {
-        double waited = ui->time - st->enter_t;
-        if (waited >= delay && !ui->mdown[0]) { cui__popup_set(ui, pid, true); p->at_mouse = false; }
+    /* Release provides the next input frame while the button is down. */
+    if (!p->open && on_anchor && !st->dismissed && !ui->mdown[0]) {
+        double waited = ui->time - st->since;
+        if (waited >= delay) { cui__popup_set(ui, pid, true); p->at_mouse = false; }
         else cui__wakeup_after(ui, (float)(delay - waited) + 0.01f);
     }
     if (p->open && !on_anchor && !on_card) {
-        double gone = ui->time - st->leave_t;
+        double gone = ui->time - st->since;
         if (gone > 0.2) p->open = false;   /* a short grace period lets the pointer cross the gap */
         else cui__wakeup_after(ui, (float)(0.2 - gone) + 0.01f);
     }
@@ -186,7 +186,7 @@ bool cui_expandable_text_ex(cui_ctx *ui, const char *id_str, const char *text, c
 /* Expandable card                                                          */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { cui_spring t; float hover, content_h; bool init; } cui__ec_state;
+typedef struct { cui_spring t; float hover; bool init; } cui__ec_state;
 
 bool cui_expandable_card_begin(cui_ctx *ui, const char *title, bool *open, const cui_expandable_card_opts *o) {
     cui_expandable_card_opts d;
@@ -252,13 +252,11 @@ bool cui_expandable_card_begin(cui_ctx *ui, const char *title, bool *open, const
     int line = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
     ui->nodes[line].bg = cui_alpha(CUI_C(ui, BORDER), t);
     cui_id cid = id ^ 0xC0u;
-    cui_rect cr = cui__prev_rect(ui, cid);
-    if (cr.h > 0) st->content_h = cr.h;
     int clip = cui__node_new(ui, 0);
     cui_node *cn = &ui->nodes[clip];
     cn->flags |= CUI_NF_CLIP;
     cn->w = CUI_FILL;
-    if (t < 0.999f && st->content_h > 0) cn->h = CUI_PX(st->content_h * t);
+    if (t < 0.999f) cn->folded = 1 - t;
     cn->opacity = CUI_MAX(0.001f, t);
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);
@@ -394,7 +392,7 @@ int cui_toc(cui_ctx *ui, const char *scroll_id, const cui_toc_item *items, int c
 /* Banner                                                                   */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { cui_spring t; float h; bool init; } cui__banner_state;
+typedef struct { cui_spring t; bool init; } cui__banner_state;
 typedef struct { cui_color c; } cui__line_paint;
 static void cui__paint_bottom_line(cui_ctx *ui, cui_node *n, void *data) {
     cui__line_paint *p = data;
@@ -415,14 +413,13 @@ bool cui_banner_ex(cui_ctx *ui, const char *text, bool *open, const cui_banner_o
     if (t <= 0.002f && !shown) return false;
     cui_id inner_id = id ^ 0x1u;
     cui_rect ir = cui__prev_rect(ui, inner_id);
-    if (ir.h > 0) st->h = ir.h;
     cui_tone tone = o->tone ? o->tone : CUI_TONE_ACCENT;
     cui_color tc = cui__tone_color(ui, tone);
     int clip = cui__node_new(ui, id);
     cui_node *cn = &ui->nodes[clip];
     cn->w = CUI_FILL; cn->self_align = CUI_ALIGN_STRETCH;
     cn->flags |= CUI_NF_CLIP;
-    if (t < 0.999f && st->h > 0) cn->h = CUI_PX(st->h * t);
+    if (t < 0.999f) cn->folded = 1 - t;
     cui__open(ui, clip);
     int row = cui__node_new(ui, inner_id);
     cui_node *rn = &ui->nodes[row];
@@ -664,11 +661,10 @@ int cui_checklist_ex(cui_ctx *ui, const char *id_str, cui_check_step *steps, int
         ui->nodes[tt].line_height = 1.45f;
         if (ot > 0.001f && (s->description || s->action)) {
             cui_id bid = sid ^ 0xB0u;
-            cui_rect br = cui__prev_rect(ui, bid);
             int clip = cui__node_new(ui, 0);
             ui->nodes[clip].flags |= CUI_NF_CLIP;
             ui->nodes[clip].w = CUI_FILL;
-            if (ot < 0.999f && br.h > 0) ui->nodes[clip].h = CUI_PX(br.h * ot);
+            if (ot < 0.999f) ui->nodes[clip].folded = 1 - ot;
             ui->nodes[clip].opacity = CUI_MAX(0.001f, ot);
             cui__open(ui, clip);
             int body = cui__node_new(ui, bid);

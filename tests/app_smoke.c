@@ -17,6 +17,8 @@
 #if defined(CUI_SMOKE_SDL2)
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
+#elif defined(CUI_SMOKE_SDL3)
+#include <SDL3/SDL.h>
 #elif defined(CUI_SMOKE_GLFW)
 #include <GLFW/glfw3.h>
 #endif
@@ -26,9 +28,9 @@ static int smoke_ignore_x_error(Display *dpy, XErrorEvent *e) { (void)dpy; (void
 /* Walks the window tree as a window manager sees it (a manager may have
  * reparented the window into a frame) for a window whose WM_CLASS class is
  * the app ID. The X11 and GLFW backends set the instance part to the ID as
- * well, so it is compared too; with SDL2 it is not, because SDL3 under
- * sdl2-compat puts the program's name there. */
-#if defined(CUI_SMOKE_SDL2)
+ * well, so it is compared too; with SDL2 and SDL3 it is not, because SDL3
+ * (also under sdl2-compat) puts the program's name there. */
+#if defined(CUI_SMOKE_SDL2) || defined(CUI_SMOKE_SDL3)
 #define SMOKE_INSTANCE_IS_ID 0
 #else
 #define SMOKE_INSTANCE_IS_ID 1
@@ -57,7 +59,7 @@ static bool smoke_find_wm_class(Display *dpy, Window w, int depth) {
 
 /* The window system the backend picked; only X11 has a WM_CLASS to read. */
 static const char *smoke_window_system(void) {
-#if defined(CUI_SMOKE_SDL2)
+#if defined(CUI_SMOKE_SDL2) || defined(CUI_SMOKE_SDL3)
     const char *driver = SDL_GetCurrentVideoDriver();
     return driver ? driver : "no video driver";
 #elif defined(CUI_SMOKE_GLFW) && defined(GLFW_PLATFORM_X11)   /* GLFW 3.4 */
@@ -80,7 +82,7 @@ static bool smoke_app_id_ok(cui_app *app) {
         return false;
     }
 #endif
-    const char *system = smoke_window_system();
+    const char *system = strcmp(cui_app_backend(app), "wayland") == 0 ? "wayland" : smoke_window_system();   /* the Wayland backend has no WM_CLASS */
     if (strcmp(system, "x11") != 0) {
         printf("WM_CLASS not checked: %s runs on %s\n", cui_app_backend(app), system);
         return true;
@@ -207,10 +209,14 @@ int main(int argc, char **argv) {
     app_id_ok = smoke_app_id_ok(app);
 #endif
     bool text_input_ok = true;
-#if defined(CUI_SMOKE_X11) && defined(CUI_SMOKE_SDL2)
+#if defined(CUI_SMOKE_X11) && (defined(CUI_SMOKE_SDL2) || defined(CUI_SMOKE_SDL3))
     /* typed characters reach type-ahead, the one-time code input and the hex editor
      * without a text field focused, so SDL text input must stay on between fields */
+#if defined(CUI_SMOKE_SDL3)
+    text_input_ok = SDL_TextInputActive((SDL_Window *)cui_app_native_window(app));
+#else
     text_input_ok = SDL_IsTextInputActive();
+#endif
     printf("SDL text input outside text fields: %s\n", text_input_ok ? "on" : "OFF");
 #endif
 #ifdef CUI_SMOKE_X11

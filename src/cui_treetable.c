@@ -5,6 +5,17 @@
 #define CUI__TT_LOAD_MAX 64       /* load requests per frame */
 #define CUI__TT_PAD 12.0f         /* the grid cell's side padding */
 #define CUI__TT_CHEV 20.0f        /* the chevron's box */
+#define CUI__TT_DRAG_START 4.0f   /* points a pressed row moves before it drags */
+#define CUI__TT_EDGE 28.0f        /* the band at the top and bottom that scrolls while dragging */
+#define CUI__TT_EDGE_SPEED 900.0f /* points a second with the pointer at the very edge */
+#define CUI__TT_HOLD_OPEN 0.6     /* seconds a drag rests on a closed folder before it opens */
+#define CUI__TT_DRAGGED_DIM 0.45f /* opacity of the rows being dragged */
+#define CUI__TT_GHOST 0x6057u     /* salt of the drag's id: the ghost, and the pointer capture */
+#define CUI__TT_STATE 0x7EE5u     /* salt of the table's state id */
+#define CUI__TT_MENU 0x3E7Eu      /* salt of the context menu's popup id */
+
+/* where the drop line or outline shows on its row */
+enum { CUI__TT_MARK_NONE, CUI__TT_MARK_TOP, CUI__TT_MARK_BOTTOM, CUI__TT_MARK_ROW };
 
 /* One visible row. node < 0 is the loading row of node -node - 2. */
 typedef struct { int node, depth; } cui__tt_row;
@@ -15,6 +26,20 @@ typedef struct {
     cui__tt_row *rows; int row_cap;
     bool *sel; int sel_cap;
     bool init;
+    /* dragging rows (.draggable) */
+    bool pending, dragging;
+    float press_x, press_y;
+    int press_node;
+    int *drag; int drag_n, drag_cap;   /* the dragged nodes, in tree order */
+    int target, where;                 /* the drop, target -1 for none */
+    int mark, mark_row, mark_depth;    /* CUI__TT_MARK_* on visible row mark_row */
+    int hold_node; double hold_time;   /* the closed folder under the drag, and since when */
+    char icon[16];                     /* the first dragged node's icon, for the ghost */
+    cui_spring lift;
+    uint64_t drag_frame;               /* the frame the drag input last ran */
+    /* the context menu (cui_tree_table_menu_begin) */
+    int menu_node;                     /* the node it is for */
+    uint64_t menu_frame;               /* one past the frame the caller last asked for it, 0 never */
 } cui__tt_state;
 
 typedef struct cui__tt_build {
@@ -33,6 +58,8 @@ typedef struct cui__tt_build {
     cui_table_sort sort_before;
     cui_tree_table_events ev;
     int loads[CUI__TT_LOAD_MAX];
+    bool *drag_mark;              /* per node: one of the dragged nodes, while dragging */
+    float view_w;                 /* the rows' visible width, while dragging */
 } cui__tt_build;
 
 typedef struct { cui__tt_build *b; uint64_t frame; } cui__tt_slot;
@@ -47,7 +74,8 @@ static void cui__tt_free(cui_ctx *ui, void *data) {
     cui__tt_state *st = data;
     cui__free(ui, st->rows);
     cui__free(ui, st->sel);
-    st->rows = NULL; st->sel = NULL; st->row_cap = st->sel_cap = 0;
+    cui__free(ui, st->drag);
+    st->rows = NULL; st->sel = NULL; st->drag = NULL; st->row_cap = st->sel_cap = st->drag_cap = 0;
 }
 
 static bool cui__tt_ok(const cui__tt_build *b, int n) { return n >= 0 && n < b->count; }
@@ -156,6 +184,69 @@ static bool cui__tt_prefix(const char *s, const char *p, int n) {
     return true;
 }
 
+/* ---- the context menu ---- */
+
+static float cui__tt_indent(const cui__tt_build *b, int depth, float keep);
+
+/* The caller builds the menu: it called cui_tree_table_menu_begin this frame or the last. */
+static bool cui__tt_has_menu(cui_ctx *ui, const cui__tt_state *st) { return st->menu_frame && ui->frame <= st->menu_frame; }
+
+/* Opens the menu for node at a point, over any other popup. */
+static void cui__tt_open_menu(cui_ctx *ui, cui__tt_build *b, int node, float x, float y) {
+    cui_id pid = b->id ^ CUI__TT_MENU;
+    cui__close_all_popups(ui);
+    cui__popup_set(ui, pid, true);
+    cui_popup *p = cui__popup_get(ui, pid, false);
+    if (!p) return;
+    p->at_mouse = true;
+    p->mouse.x = x; p->mouse.y = y;
+    b->st->menu_node = node;
+    ui->focus = b->id;   /* the keys come back to the tree when the menu closes */
+}
+
+/* The menu may open: the caller builds it, and no row is held to drag. */
+static bool cui__tt_menu_may_open(cui_ctx *ui, const cui__tt_state *st) { return cui__tt_has_menu(ui, st) && !st->pending && !st->dragging; }
+
+/* A right press on visible row i, before the grid's selection goes back to
+ * the nodes: a row outside the selection becomes the selection, as in a file
+ * manager, and the cursor moves to it. */
+static void cui__tt_menu_press(cui_ctx *ui, cui__tt_build *b, int i) {
+    int node = b->rows[i].node;
+    if (node < 0 || !cui__tt_menu_may_open(ui, b->st)) return;
+    if (!b->sel[i]) {
+        for (int k = 0; k < b->nrows; k++) b->sel[k] = k == i;
+        b->plain_click = true;   /* nodes out of view drop their selection too */
+        b->vanchor = i;
+    }
+    b->vcursor = i;
+    b->st->cursor = node;
+    cui__tt_open_menu(ui, b, node, ui->mx, ui->my);
+}
+
+/* Shift+F10 on the cursor node, before the nodes' selection goes to the
+ * grid: the menu opens below the row, at its name. */
+static void cui__tt_menu_key(cui_ctx *ui, cui__tt_build *b, int cur) {
+    int i = cui__tt_visible(b, cur);
+    int n = cui__tt_node_of(b, i);
+    if (!cui__tt_ok(b, n) || b->rows[i].node < 0) return;
+    if (!(b->nodes[n].flags & CUI_TREE_SELECTED)) {
+        for (int k = 0; k < b->count; k++) b->nodes[k].flags &= ~(uint32_t)CUI_TREE_SELECTED;
+        b->nodes[n].flags |= CUI_TREE_SELECTED;
+        b->ev.selection_changed = true;
+        b->st->anchor = n;
+    }
+    b->st->cursor = n;
+    cui_rect view;
+    float row0, x = ui->mx, y = ui->my;
+    if (cui__grid_rows_at(ui, b->id, &view, &row0)) {
+        x = view.x + CUI__TT_PAD + cui__tt_indent(b, b->rows[i].depth, 0) + CUI__TT_CHEV;
+        y = CUI_CLAMP(row0 + (i + 1) * b->o.row_height, view.y, view.y + view.h);
+    }
+    cui__tt_open_menu(ui, b, n, x, y);
+}
+
+/* ---- keys ---- */
+
 static void cui__tt_keys(cui_ctx *ui, cui__tt_build *b) {
     cui__tt_state *st = b->st;
     int cur = cui__tt_ok(b, st->cursor) ? st->cursor : cui__tt_node_of(b, 0);
@@ -177,6 +268,11 @@ static void cui__tt_keys(cui_ctx *ui, cui__tt_build *b) {
         b->ev.activated = cur;
     }
     if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) b->clear_all = true;   /* the grid clears the rows in view */
+    if (cui_shortcut(ui, CUI_MOD_SHIFT, CUI_KEY_F10) && cui__tt_menu_may_open(ui, st)) {
+        ui->kpressed[CUI_KEY_F10] = 0;
+        cui__tt_menu_key(ui, b, cur);
+        return;
+    }
     if (ui->mods & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER)) return;
     /* typing: * opens every sibling, letters jump to a name */
     bool typed = false;
@@ -208,6 +304,262 @@ static void cui__tt_keys(cui_ctx *ui, cui__tt_build *b) {
     }
 }
 
+/* ---- dragging rows ---- */
+
+
+/* The selected nodes in tree order, leaving out those inside another selected
+ * node: they move with it. */
+static void cui__tt_collect_drag(cui_ctx *ui, cui__tt_build *b) {
+    cui__tt_state *st = b->st;
+    st->drag_n = 0;
+    int n = cui__tt_ok(b, b->o.root) ? b->o.root : -1;
+    for (int guard = 0; n >= 0 && guard <= b->count; guard++) {   /* bounded: bad links cannot loop */
+        bool sel = (b->nodes[n].flags & CUI_TREE_SELECTED) != 0;
+        if (sel) {
+            CUI__GROW(ui, st->drag, st->drag_n, st->drag_cap, 1);
+            st->drag[st->drag_n++] = n;
+        } else if (cui__tt_ok(b, b->nodes[n].first_child)) {
+            n = b->nodes[n].first_child;
+            continue;
+        }
+        int up = 0;
+        while (cui__tt_ok(b, n) && !cui__tt_ok(b, b->nodes[n].next_sibling) && up++ <= b->count) n = b->nodes[n].parent;
+        n = cui__tt_ok(b, n) && up <= b->count ? b->nodes[n].next_sibling : -1;
+    }
+}
+
+/* Whether node n is one of the dragged nodes or inside one. */
+static bool cui__tt_in_drag(const cui__tt_build *b, int n) {
+    for (int guard = 0; cui__tt_ok(b, n) && guard <= b->count; guard++) {
+        if (b->drag_mark[n]) return true;
+        n = b->nodes[n].parent;
+    }
+    return false;
+}
+
+/* A press that moved far enough: the drag carries the selection, or the
+ * pressed row alone when it is not selected (it becomes the selection). */
+static void cui__tt_start_drag(cui_ctx *ui, cui__tt_build *b) {
+    cui__tt_state *st = b->st;
+    int n = st->press_node;
+    if (!(b->nodes[n].flags & CUI_TREE_SELECTED)) {
+        for (int k = 0; k < b->count; k++) b->nodes[k].flags &= ~(uint32_t)CUI_TREE_SELECTED;
+        b->nodes[n].flags |= CUI_TREE_SELECTED;
+        st->anchor = n;
+        b->ev.selection_changed = true;
+    }
+    st->cursor = n;
+    cui__tt_collect_drag(ui, b);
+    st->dragging = st->drag_n > 0;
+    st->target = st->hold_node = -1;
+    st->mark = CUI__TT_MARK_NONE;
+    st->icon[0] = 0;
+    ui->focus = b->id;   /* Esc cancels, and the keys carry on from the tree after the drop */
+}
+
+/* The drop under the pointer: before or after a row, or inside a folder
+ * (its middle half). Below the last row is after the last top level node. */
+static void cui__tt_find_target(cui__tt_build *b, cui_rect view, float row0, float px, float py) {
+    cui__tt_state *st = b->st;
+    st->target = -1;
+    st->mark = CUI__TT_MARK_NONE;
+    if (!cui__rect_contains(view, px, py) || b->nrows == 0) return;
+    float rh = b->o.row_height;
+    int i = (int)floorf((py - row0) / rh);
+    if (i < 0) return;
+    int t, where, mark, mrow, mdepth;
+    if (i >= b->nrows) {
+        t = b->o.root;
+        for (int guard = 0; cui__tt_ok(b, t) && cui__tt_ok(b, b->nodes[t].next_sibling) && guard < b->count; guard++) t = b->nodes[t].next_sibling;
+        where = CUI_TREE_DROP_AFTER; mark = CUI__TT_MARK_BOTTOM; mrow = b->nrows - 1; mdepth = 0;
+    } else {
+        int n = b->rows[i].node;
+        if (n < 0) return;   /* a loading row */
+        float f = (py - (row0 + i * rh)) / rh;
+        if (cui__tt_has_kids(b, n)) where = f < 0.25f ? CUI_TREE_DROP_BEFORE : f > 0.75f ? CUI_TREE_DROP_AFTER : CUI_TREE_DROP_INSIDE;
+        else where = f < 0.5f ? CUI_TREE_DROP_BEFORE : CUI_TREE_DROP_AFTER;
+        t = n; mrow = i; mdepth = b->rows[i].depth;
+        mark = where == CUI_TREE_DROP_BEFORE ? CUI__TT_MARK_TOP : where == CUI_TREE_DROP_AFTER ? CUI__TT_MARK_BOTTOM : CUI__TT_MARK_ROW;
+        /* the line under an open folder is where its first child is */
+        const cui_tree_node *N = &b->nodes[n];
+        if (where == CUI_TREE_DROP_AFTER && (N->flags & CUI_TREE_OPEN) && !(N->flags & CUI_TREE_LOADING) && cui__tt_ok(b, N->first_child)) {
+            t = N->first_child; where = CUI_TREE_DROP_BEFORE; mdepth++;
+        }
+    }
+    if (!cui__tt_ok(b, t) || cui__tt_in_drag(b, t)) return;
+    if (b->o.can_drop && !b->o.can_drop(b->o.user, t, where)) return;
+    st->target = t; st->where = where;
+    st->mark = mark; st->mark_row = mrow; st->mark_depth = mdepth;
+}
+
+/* Near the top or bottom edge the rows scroll, faster closer to it. */
+static void cui__tt_edge_scroll(cui_ctx *ui, cui__tt_build *b, cui_rect view) {
+    if (ui->mx < view.x || ui->mx >= view.x + view.w) return;
+    float top = ui->my - view.y, bottom = view.y + view.h - ui->my;
+    float k = 0;
+    if (top < CUI__TT_EDGE && top <= bottom) k = -cui__clampf((CUI__TT_EDGE - top) / CUI__TT_EDGE, 0, 1);
+    else if (bottom < CUI__TT_EDGE) k = cui__clampf((CUI__TT_EDGE - bottom) / CUI__TT_EDGE, 0, 1);
+    if (k != 0) cui__grid_scroll_by(ui, b->id, k * CUI__TT_EDGE_SPEED * ui->dt);
+}
+
+/* Rows dragged to move nodes (.draggable): the drag starts once a pressed row
+ * moves a few points; then the drop target follows the pointer, the rows
+ * scroll near the edges, a closed folder held under the drag opens, Esc
+ * cancels, and the release reports the drop. Returns true when a folder
+ * opened (the rows need flattening again). */
+static bool cui__tt_drag_input(cui_ctx *ui, cui__tt_build *b) {
+    cui__tt_state *st = b->st;
+    cui_id did = b->id ^ CUI__TT_GHOST;
+    /* a table left out of a frame lost its press or drag: the button may have gone
+     * up meanwhile, and a release seen on its return would drop at a stale place */
+    bool gone = ui->frame - st->drag_frame > 1;
+    st->drag_frame = ui->frame;
+    if (gone || cui_is_disabled(ui)) {   /* a disabled table drops nothing: the drag ends */
+        st->pending = st->dragging = false;
+        st->mark = CUI__TT_MARK_NONE;
+        return false;
+    }
+    /* a release counts where it happened: the pointer may have moved on, or pressed
+     * again, before this frame (the second press then belongs to the drop) */
+    bool released = ui->mreleased[0] || !ui->mdown[0];
+    float px = ui->mreleased[0] ? ui->release_x : ui->mx, py = ui->mreleased[0] ? ui->release_y : ui->my;
+    cui_rect view;
+    float row0;
+    bool geo = cui__grid_rows_at(ui, b->id, &view, &row0);
+    if (st->pending) {
+        float dx = px - st->press_x, dy = py - st->press_y;
+        if (!cui__tt_ok(b, st->press_node)) st->pending = false;
+        else if (geo && dx * dx + dy * dy > CUI__TT_DRAG_START * CUI__TT_DRAG_START) {
+            st->pending = false;
+            cui__tt_start_drag(ui, b);   /* also when it moved and let go between two frames: that drops */
+        } else if (released) st->pending = false;   /* a click */
+    }
+    cui__spring(ui, &st->lift, st->dragging ? 1.0f : 0.0f, CUI__SPRING_ENTER);
+    if (!st->dragging) return false;
+    /* the drag carries the selection, also when the keys change it mid-drag (or the nodes change) */
+    int first = st->drag_n > 0 ? st->drag[0] : -1;
+    cui__tt_collect_drag(ui, b);
+    if (st->drag_n == 0) { st->dragging = false; return false; }
+    if (st->drag[0] != first) st->icon[0] = 0;   /* the ghost shows the new first node's icon once its row is built */
+    ui->active = did;   /* the pointer is the drag's: no row takes the release as a click */
+    if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) {
+        ui->kpressed[CUI_KEY_ESCAPE] = 0;
+        st->dragging = false;
+        return false;
+    }
+    b->drag_mark = cui__frame_alloc(ui, (size_t)b->count + 1);
+    memset(b->drag_mark, 0, (size_t)b->count + 1);
+    for (int k = 0; k < st->drag_n; k++) b->drag_mark[st->drag[k]] = true;
+    if (!geo) return false;
+    b->view_w = view.w;
+    cui__tt_find_target(b, view, row0, px, py);
+    if (released) {
+        if (st->target >= 0 && !ui->release_away) {
+            int *d = cui__frame_alloc(ui, sizeof(int) * (size_t)st->drag_n);
+            memcpy(d, st->drag, sizeof(int) * (size_t)st->drag_n);
+            b->ev.dropped = d;
+            b->ev.drop_count = st->drag_n;
+            b->ev.drop_target = st->target;
+            b->ev.drop_where = st->where;
+        }
+        st->dragging = false;
+        st->mark = CUI__TT_MARK_NONE;
+        return false;
+    }
+    ui->animating = true;
+    cui__set_cursor(ui, st->target >= 0 ? CUI_CURSOR_MOVE : CUI_CURSOR_NOT_ALLOWED);
+    cui__tt_edge_scroll(ui, b, view);
+    int hold = st->target >= 0 && st->where == CUI_TREE_DROP_INSIDE && !(b->nodes[st->target].flags & CUI_TREE_OPEN) ? st->target : -1;
+    if (hold != st->hold_node) {
+        st->hold_node = hold;
+        st->hold_time = ui->time;
+    } else if (hold >= 0 && ui->time - st->hold_time >= CUI__TT_HOLD_OPEN) {
+        cui__tt_expand(ui, b, hold);
+        return true;
+    }
+    return false;
+}
+
+/* The drop line (before or after a row, from its indentation on) or the
+ * outline of a folder the nodes would go into, on the row being built. */
+static void cui__tt_drop_mark(cui_ctx *ui, const cui__tt_build *b) {
+    const cui__tt_state *st = b->st;
+    float rh = b->o.row_height, w = b->view_w;
+    cui_color accent = CUI_C(ui, ACCENT);
+    if (st->mark == CUI__TT_MARK_ROW) {
+        int m = cui__absolute(ui, 0, 2, 1, CUI_MAX(0.0f, w - 4), rh - 2);
+        cui_node *mn = &ui->nodes[m];
+        mn->radius = CUI_CORNERS(CUI__R_SMALL);
+        mn->bg = cui_alpha(accent, 0.12f);
+        mn->border = 1;
+        mn->border_color = cui_alpha(accent, 0.55f);
+        return;
+    }
+    float x = CUI__TT_PAD + cui__tt_indent(b, st->mark_depth, CUI__TT_CHEV) + CUI__TT_CHEV * 0.5f;
+    float y = st->mark == CUI__TT_MARK_TOP ? 0 : rh - 2;
+    int m = cui__absolute(ui, 0, x, y, CUI_MAX(0.0f, w - x - CUI__TT_PAD), 2);
+    ui->nodes[m].radius = CUI_CORNERS(1);
+    ui->nodes[m].bg = accent;
+}
+
+/* The pressed row may start a drag; while dragging, the dragged rows dim and
+ * the drop mark goes on its row. */
+static void cui__tt_row_drag(cui_ctx *ui, cui__tt_build *b, int i, int node) {
+    cui__tt_state *st = b->st;
+    if (node >= 0 && !st->dragging && cui__grid_row_pressed(ui, CUI_MOUSE_LEFT)) {
+        st->pending = true;
+        st->press_node = node;
+        st->press_x = ui->press_x; st->press_y = ui->press_y;   /* where the button went down */
+    }
+    if (!st->dragging || !b->drag_mark) return;
+    int row = cui__current(ui);
+    if (row < 0) return;
+    if (node >= 0 && cui__tt_in_drag(b, node)) ui->nodes[row].opacity = CUI__TT_DRAGGED_DIM;
+    if (st->mark != CUI__TT_MARK_NONE && st->mark_row == i) cui__tt_drop_mark(ui, b);
+}
+
+/* The dragged nodes under the pointer: the first one's icon and name, and
+ * how many there are when more than one. */
+static void cui__tt_ghost(cui_ctx *ui, cui__tt_build *b) {
+    cui__tt_state *st = b->st;
+    if (!st->dragging || st->drag_n == 0) return;
+    const char *name = b->o.label ? b->o.label(b->o.user, st->drag[0]) : NULL;
+    int g = cui__float_begin(ui, b->id ^ CUI__TT_GHOST, 1900, 0, CUI__PLACE_POINT, 0);
+    cui_node *n = &ui->nodes[g];
+    n->fx = ui->mx + 14;   /* beside the pointer, clear of the drop line */
+    n->fy = ui->my + 6;
+    n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 8;
+    n->h = CUI_PX(30);
+    n->pad[1] = n->pad[3] = 10;
+    n->radius = CUI_CORNERS(CUI__R_ITEM(ui));
+    n->bg = CUI_C(ui, SURFACE_RAISED);
+    n->border = 1;
+    n->border_color = CUI_C(ui, BORDER);
+    n->elevation = CUI_ELEVATION_FLOATING;
+    n->elevation_alpha = st->lift.x;
+    n->opacity = CUI_MAX(0.001f, CUI_MIN(1.0f, st->lift.x)) * 0.96f;
+    if (st->icon[0]) cui__icon_node(ui, st->icon, 16, CUI_C(ui, TEXT_SECONDARY));
+    if (name) {
+        int t = cui__text_node(ui, name, cui__display_len(name), CUI_FONT_BODY, cui__fs(ui, ui->theme.text_body), CUI_C(ui, FOREGROUND), false);
+        ui->nodes[t].line_height = 1.3f;
+        ui->nodes[t].max_w = 220;
+    }
+    if (st->drag_n > 1 || !name) {
+        char num[16];
+        snprintf(num, sizeof num, "%d", st->drag_n);
+        int pill = cui__node_new(ui, 0);
+        cui_node *pn = &ui->nodes[pill];
+        pn->h = CUI_PX(20); pn->pad[1] = pn->pad[3] = 7;
+        pn->dir = CUI_ROW; pn->align = CUI_ALIGN_CENTER;
+        pn->radius = CUI_CORNERS(10);
+        pn->bg = CUI_C(ui, SURFACE_MUTED);
+        cui__open(ui, pill);
+        cui__text_node(ui, cui__frame_strdup(ui, num, -1), -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_SECONDARY), false);
+        cui__close(ui);
+    }
+    cui__float_end(ui);
+}
+
 void cui_tree_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_column *cols, int ncols, cui_tree_node *nodes, int count,
                              const cui_tree_table_opts *o) {
     cui_tree_table_opts d;
@@ -216,7 +568,7 @@ void cui_tree_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_col
     cui__tt_build *b = cui__frame_alloc(ui, sizeof *b);
     memset(b, 0, sizeof *b);
     b->id = cui_make_id(ui, id_str);
-    cui_id sid = b->id ^ 0x7EE5u;
+    cui_id sid = b->id ^ CUI__TT_STATE;
     b->st = cui_state(ui, sid, sizeof *b->st);
     cui__state_set_dtor(ui, sid, cui__tt_free);
     cui__tt_state *st = b->st;
@@ -226,6 +578,7 @@ void cui_tree_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_col
     b->o = *o;
     if (b->o.row_height <= 0) b->o.row_height = 32;
     b->ev.activated = b->ev.expanded = b->ev.collapsed = -1;
+    b->ev.drop_target = b->ev.drop_where = -1;
     b->ev.load = b->loads;
     b->cur = -1;
     if (o->cursor && cui__tt_ok(b, *o->cursor)) st->cursor = *o->cursor;
@@ -233,10 +586,14 @@ void cui_tree_table_begin_ex(cui_ctx *ui, const char *id_str, const cui_grid_col
     if (!cui__tt_ok(b, st->anchor)) st->anchor = -1;
     if (cui__has_prev_rect(ui, b->id ^ 0x4A3E5u)) b->name_w = cui__prev_rect(ui, b->id ^ 0x4A3E5u).w;
     cui__tt_flatten(ui, b);
-    if (ui->focus == b->id && b->nrows > 0) {
+    bool reflatten = false;
+    if (b->o.draggable) reflatten = cui__tt_drag_input(ui, b);
+    else st->dragging = st->pending = false;
+    if (ui->focus == b->id && b->nrows > 0 && !cui__keys_covered(ui)) {   /* an open menu takes the keys */
         cui__tt_keys(ui, b);
-        cui__tt_flatten(ui, b);   /* the keys may have opened or closed nodes */
+        reflatten = true;   /* the keys may have opened or closed nodes */
     }
+    if (reflatten) cui__tt_flatten(ui, b);
     /* a cursor inside a closed node moves up to it */
     b->vcursor = cui__tt_visible(b, st->cursor);
     if (b->vcursor >= 0) st->cursor = cui__tt_node_of(b, b->vcursor);
@@ -335,6 +692,8 @@ int cui_tree_table_row(cui_ctx *ui) {
         int i = b->next++;
         bool clicked = cui_data_grid_row(ui, i);
         cui__tt_row r = b->rows[i];
+        if (b->o.draggable) cui__tt_row_drag(ui, b, i, r.node);
+        if (cui__grid_row_pressed(ui, CUI_MOUSE_RIGHT)) cui__tt_menu_press(ui, b, i);
         if (r.node < 0) { b->cur = -1; cui__tt_loading_cell(ui, b, r.depth); continue; }
         b->cur = i;
         if (clicked) {
@@ -362,6 +721,8 @@ void cui_tree_table_name(cui_ctx *ui, const char *label, const char *icon) {
     if (!b || b->cur < 0) { cui_data_grid_cell_text(ui, label); return; }
     int n = b->rows[b->cur].node, depth = b->rows[b->cur].depth;
     cui_tree_node *N = &b->nodes[n];
+    cui__tt_state *st = b->st;
+    if (st->dragging && st->drag_n > 0 && n == st->drag[0] && icon && strlen(icon) < sizeof st->icon) memcpy(st->icon, icon, strlen(icon) + 1);
     cui_data_grid_cell(ui);
     int cell = cui__current(ui);
     if (cell < 0) return;
@@ -375,6 +736,7 @@ void cui_tree_table_name(cui_ctx *ui, const char *label, const char *icon) {
         cui_id cid = cui__hash(&n, sizeof n, b->id ^ 0xC4E7u);
         cui__tt_chev *cs = cui_state(ui, cid, sizeof *cs);
         cui_interact r = cui__interact(ui, cid, 0);
+        if (r.right_clicked) cui__tt_menu_press(ui, b, b->cur);   /* the chevron is part of its row */
         if (r.clicked) {
             if (open) cui__tt_collapse(ui, b, n); else cui__tt_expand(ui, b, n);
             open = (N->flags & CUI_TREE_OPEN) != 0;
@@ -414,11 +776,12 @@ cui_tree_table_events cui_tree_table_end(cui_ctx *ui) {
     if (!b) {
         cui_tree_table_events e;
         memset(&e, 0, sizeof e);
-        e.activated = e.expanded = e.collapsed = -1;
+        e.activated = e.expanded = e.collapsed = e.drop_target = e.drop_where = -1;
         return e;
     }
     cui_data_grid_end(ui);
     cui__tt_state *st = b->st;
+    if (b->o.draggable) cui__tt_ghost(ui, b);
     /* write the grid's selection back to the nodes */
     bool changed = b->ev.selection_changed;
     bool *was = cui__frame_alloc(ui, (size_t)b->nrows + 1);
@@ -448,10 +811,26 @@ cui_tree_table_events cui_tree_table_end(cui_ctx *ui) {
     if (cui__tt_ok(b, a)) st->anchor = a;
     if (b->o.cursor) *b->o.cursor = st->cursor;
     if (b->o.sort) b->ev.sort_changed = b->o.sort->column != b->sort_before.column || b->o.sort->descending != b->sort_before.descending;
+    /* the menu closes when its node goes out of the tree or out of an open folder, the caller stops asking
+     * for it, or the table is disabled */
+    cui_popup *menu = cui__popup_get(ui, b->id ^ CUI__TT_MENU, false);
+    if (menu && menu->open && (!cui__tt_has_menu(ui, st) || cui__tt_find(b, st->menu_node) < 0 || cui_is_disabled(ui))) menu->open = false;
     cui__tt_slot *slot = cui__tt_slot_get(ui);
     slot->b = NULL;
     return b->ev;
 }
+
+bool cui_tree_table_menu_begin(cui_ctx *ui, const char *id_str, int *node) {
+    cui_id id = cui_make_id(ui, id_str);
+    cui__tt_state *st = cui_state(ui, id ^ CUI__TT_STATE, sizeof *st);
+    if (!st->init) return false;
+    st->menu_frame = ui->frame + 1;
+    if (!cui__popup_begin(ui, id ^ CUI__TT_MENU, 0, CUI_PLACE_BOTTOM_START, 0, 6, 0, true)) return false;
+    if (node) *node = st->menu_node;
+    return true;
+}
+
+void cui_tree_table_menu_end(cui_ctx *ui) { cui__popup_end(ui); }
 
 /* ---- sorting: a stable merge sort of each sibling list ---- */
 
@@ -494,6 +873,85 @@ int cui_tree_sort(cui_tree_node *nodes, int count, int root, int (*cmp)(void *us
     for (int k = 0; k < count; k++)
         if (nodes[k].first_child >= 0 && nodes[k].first_child < count) nodes[k].first_child = cui__tt_sort_list(&s, count, nodes[k].first_child);
     return root >= 0 && root < count ? cui__tt_sort_list(&s, count, root) : root;
+}
+
+/* ---- moving nodes: unlink from one sibling list, link into another ---- */
+
+/* The first node of the sibling list that holds n. */
+static int cui__tt_list_head(const cui_tree_node *nodes, int count, int root, int n) {
+    int p = nodes[n].parent;
+    return p >= 0 && p < count ? nodes[p].first_child : root;
+}
+
+/* Sets the head of parent p's child list (the top level when p is -1). */
+static void cui__tt_set_head(cui_tree_node *nodes, int count, int *root, int p, int head) {
+    if (p >= 0 && p < count) nodes[p].first_child = head;
+    else *root = head;
+}
+
+/* The node before n in its sibling list, -1 when n is first. */
+static int cui__tt_prev_sibling(const cui_tree_node *nodes, int count, int head, int n) {
+    for (int s = head, guard = 0; s >= 0 && s < count && guard < count; guard++) {   /* bounded: bad links cannot loop */
+        if (nodes[s].next_sibling == n) return s;
+        s = nodes[s].next_sibling;
+    }
+    return -1;
+}
+
+static void cui__tt_unlink(cui_tree_node *nodes, int count, int *root, int n) {
+    int head = cui__tt_list_head(nodes, count, *root, n);
+    if (head == n) cui__tt_set_head(nodes, count, root, nodes[n].parent, nodes[n].next_sibling);
+    else {
+        int prev = cui__tt_prev_sibling(nodes, count, head, n);
+        if (prev >= 0) nodes[prev].next_sibling = nodes[n].next_sibling;
+    }
+    nodes[n].parent = -1;
+    nodes[n].next_sibling = -1;
+}
+
+/* Links the unlinked node n next to t: before it, as its last child, or after it. */
+static void cui__tt_link(cui_tree_node *nodes, int count, int *root, int n, int t, int where) {
+    if (where == CUI_TREE_DROP_INSIDE) {
+        nodes[n].parent = t;
+        int last = nodes[t].first_child;
+        for (int guard = 0; last >= 0 && last < count && nodes[last].next_sibling >= 0 && nodes[last].next_sibling < count && guard < count; guard++)
+            last = nodes[last].next_sibling;
+        if (last >= 0 && last < count) nodes[last].next_sibling = n;
+        else nodes[t].first_child = n;
+        return;
+    }
+    nodes[n].parent = nodes[t].parent;
+    if (where == CUI_TREE_DROP_AFTER) {
+        nodes[n].next_sibling = nodes[t].next_sibling;
+        nodes[t].next_sibling = n;
+        return;
+    }
+    int head = cui__tt_list_head(nodes, count, *root, t);
+    nodes[n].next_sibling = t;
+    if (head == t) cui__tt_set_head(nodes, count, root, nodes[t].parent, n);
+    else {
+        int prev = cui__tt_prev_sibling(nodes, count, head, t);
+        if (prev >= 0) nodes[prev].next_sibling = n;
+    }
+}
+
+int cui_tree_move(cui_tree_node *nodes, int count, int root, const int *move, int move_count, int target, int where) {
+    if (!nodes || count <= 0 || !move || move_count <= 0 || target < 0 || target >= count) return root;
+    if (where != CUI_TREE_DROP_BEFORE && where != CUI_TREE_DROP_INSIDE && where != CUI_TREE_DROP_AFTER) return root;
+    for (int k = 0; k < move_count; k++) {
+        if (move[k] < 0 || move[k] >= count) return root;
+        for (int j = 0; j < k; j++) if (move[j] == move[k]) return root;   /* twice: it would link after itself */
+    }
+    /* the target may not be one of the nodes or inside one: that would make a loop */
+    for (int a = target, guard = 0; a >= 0 && a < count && guard <= count; guard++, a = nodes[a].parent)
+        for (int k = 0; k < move_count; k++) if (move[k] == a) return root;
+    int at = target, at_where = where;
+    for (int k = 0; k < move_count; k++) {
+        cui__tt_unlink(nodes, count, &root, move[k]);
+        cui__tt_link(nodes, count, &root, move[k], at, at_where);
+        if (at_where == CUI_TREE_DROP_AFTER) at = move[k];   /* the next one follows it, keeping the order */
+    }
+    return root;
 }
 
 /* ------------------------------------------------------------------------ */

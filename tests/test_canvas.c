@@ -70,6 +70,29 @@ static void build_fmt(cui_ctx *ui, void *u) {
 /* Tab order: color, bold, underline, link, style, alignment, list, delete, more */
 enum { FT_COLOR = 1, FT_BOLD, FT_UNDER, FT_LINK, FT_STYLE, FT_ALIGN, FT_LIST, FT_DELETE, FT_MORE };
 
+/* the keycaps under the styles are those of the platform: Command on macOS, Ctrl elsewhere */
+static void test_format_bar_keys(void) {
+    printf("format bar: the shortcut hint names the keys of the platform\n");
+    enum { W = 800, H = 500, N = W * H * 4 };
+    unsigned char *px = malloc(3 * N);
+    static const char *const given[] = { NULL, CUI_MOD_PRIMARY == CUI_MOD_SUPER ? "Opt Cmd 0" : "Ctrl Alt 0", "X" };
+    for (int k = 0; k < 3; k++) {
+        cui_ctx *ui = new_ctx(W, H, true);
+        fmt_case c;
+        memset(&c, 0, sizeof c);
+        c.o.footer_keys = given[k];
+        run(ui, build_fmt, &c, 3);
+        tabs(ui, build_fmt, &c, FT_STYLE);
+        key(ui, build_fmt, &c, CUI_KEY_ENTER, 0);
+        run(ui, build_fmt, &c, 3);
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px + k * N, W, H, W * 4, CUI_SW_RGBA);
+        cui_destroy(ui);
+    }
+    CHECK(memcmp(px, px + N, N) == 0);
+    CHECK(memcmp(px, px + 2 * N, N) != 0);   /* the menu is open and shows them */
+    free(px);
+}
+
 static void test_format_bar(void) {
     printf("format bar\n");
     cui_ctx *ui = new_ctx(800, 500, true);
@@ -715,6 +738,7 @@ static void test_result_card(void) {
 int main(void) {
     g_sw = cui_sw_create();
     test_format_bar();
+    test_format_bar_keys();
     test_format_keys();
     test_format_overflow();
     test_canvas_controls();
