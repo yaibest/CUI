@@ -24,9 +24,17 @@ static void replace(SEL a, SEL b) {
     method_exchangeImplementations(class_getInstanceMethod([NSWindow class], a), class_getInstanceMethod([NSWindow class], b));
 }
 
-static struct { bool sidebar, rtl; int tools; cui_id tool, side_title, main_first; } g;
+static struct { bool sidebar, rtl, own; int tools; cui_id tool, side_title, main_first; } g;
 
 static void frame(cui_ctx *ui) {
+    if (g.own) {   /* a bar the app paints: a control and the rest a drag area */
+        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(52)) {
+            cui_box(ui, .width = CUI_PX(200)) {}
+            if (cui_canvas(ui, "tool", CUI_PX(40), CUI_FILL, NULL, NULL, 0).clicked) g.tools++;
+            cui_window_drag_area(ui, "drag", CUI_FILL, CUI_FILL);
+        }
+        return;
+    }
     cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .direction = g.rtl ? CUI_DIRECTION_RTL : CUI_DIRECTION_INHERIT) {
         if (g.sidebar) cui_column(ui, .width = CUI_PX(200), .height = CUI_FILL) {
             cui_title_bar(ui, "side", .no_window_buttons = true) {
@@ -232,6 +240,37 @@ static void test_placement(void) {
     cui_app_destroy(app);
 }
 
+static void test_own_bar(void) {
+    printf("cocoa title bar: the app's own, its drag area and the window buttons\n");
+    memset(&g, 0, sizeof g);
+    g.own = true;
+    NSWindow *plain = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+        backing:NSBackingStoreBuffered defer:YES];
+    CGFloat step = [plain standardWindowButton:NSWindowMiniaturizeButton].frame.origin.x - [plain standardWindowButton:NSWindowCloseButton].frame.origin.x;
+    cui_app *app = cui_app_create(&(cui_app_desc){ .title = "Own bar", .width = 640, .height = 400, .hidden = true, .custom_titlebar = true,
+                                                   .titlebar_height = 52, .titlebar_buttons_left = 20 });
+    CHECK(app != NULL);
+    if (!app) return;
+    NSWindow *w = (__bridge NSWindow *)cui_app_native_window(app);
+    frames(app, 3);
+    for (int k = 0; k < 3; k++) {
+        NSRect r = button_rect(w, (NSWindowButton)k);
+        CHECK(r.origin.x == 20 + k * step && fabs(NSMidY(r) - 26) <= 1);
+    }
+    CHECK(cui_app_titlebar_buttons_end(app) == (float)NSMaxX(button_rect(w, NSWindowZoomButton)));
+    [[NSUserDefaults standardUserDefaults] setVolatileDomain:@{ @"AppleActionOnDoubleClick" : @"Maximize" } forName:NSArgumentDomain];
+    g_drags = g_zooms = 0;
+    click(app, 400, 45, 1);
+    CHECK(g_drags == 1 && g_zooms == 0 && !cui_mouse_down(cui_app_ui(app), CUI_MOUSE_LEFT));
+    click(app, 400, 45, 2);
+    CHECK(g_drags == 1 && g_zooms == 1);
+    click(app, 220, 26, 1);   /* the control */
+    click(app, 400, 100, 1);   /* under the bar */
+    CHECK(g_drags == 1 && g.tools == 1);
+    cui_app_destroy(app);
+}
+
 int main(void) {
     @autoreleasepool {
         replace(@selector(performWindowDragWithEvent:), @selector(cui_drag:));
@@ -239,6 +278,7 @@ int main(void) {
         replace(@selector(miniaturize:), @selector(cui_minimize:));
         test_custom();
         test_placement();
+        test_own_bar();
     }
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
