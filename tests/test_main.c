@@ -8324,6 +8324,12 @@ static void test_menu_scroll(void) {
     CHECK(panel.h <= 600 - 16 + 0.5f);
     CHECK(panel.h > 500);
     CHECK(panel.y >= 8 - 0.5f && panel.y + panel.h <= 600 - 8 + 0.5f);
+    theme->menu.max_h = 300;   /* the theme's greatest height */
+    run(ui, build_menu_scroll, &m, 2);
+    CHECK_NEAR(rect_of(ui, pid).h, 300, 0.6f);
+    theme->menu.max_h = 0;
+    run(ui, build_menu_scroll, &m, 2);
+    CHECK_NEAR(rect_of(ui, pid).h, panel.h, 0.6f);
     cui_rect row20 = rect_of(ui, menu_scroll_item(ui, 20));
     cui_rect last = rect_of(ui, menu_scroll_item(ui, 39));
     CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 0)).y, panel.y + 6, 0.6f);

@@ -500,6 +500,7 @@ typedef struct cui_menu_look {
     float row_h;            /* an item's height (32) */
     float pad;              /* between the card's edge and the items (6) */
     float min_w;            /* the card's least width (180) */
+    float max_h;            /* the card's greatest height; more items scroll (the window's height) */
     float text_size;        /* the items' text (text_body); shortcuts stay text_sm */
     float item_pad;         /* the text's inset from an item's ends (10) */
     float item_radius;      /* the highlight's corners (radius_panel - 6, at least 6) */

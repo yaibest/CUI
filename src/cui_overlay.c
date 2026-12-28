@@ -172,6 +172,7 @@ bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, f
     else if (!p->at_mouse && anchor && cui__has_prev_rect(ui, anchor)) n->min_w = cui__prev_rect(ui, anchor).w;   /* at the pointer (a context menu): as wide as its items */
     n->min_w = CUI_MAX(n->min_w, menu ? (ui->theme.menu.min_w > 0 ? ui->theme.menu.min_w : 180.0f) : 0.0f);
     n->max_h = menu ? CUI_MAX(1.0f, ui->vh - 2.0f * CUI__FLOAT_MARGIN) : 420;
+    if (menu && ui->theme.menu.max_h > 0) n->max_h = CUI_MIN(n->max_h, ui->theme.menu.max_h);
     n->opacity = t;
     n->scale = CUI__ENTER_SCALE + (1.0f - CUI__ENTER_SCALE) * t;
     bool up = placement >= CUI_PLACE_TOP_START && placement <= CUI_PLACE_TOP_END;
