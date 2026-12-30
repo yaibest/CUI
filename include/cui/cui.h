@@ -2398,7 +2398,7 @@ CUI_API int cui_markdown_stop(cui_ctx *ui, const char *id, int offset, int dir);
  * `col` are the ones at the point, or the nearest: their rectangles, and where in the text the words of their cell begin,
  * of the last row's cell in that column (`last_row`) and of the row's last cell (`last_col`). A row written shorter than
  * the table gives its last cell. `shown_open` is a code block whose fences are shown (`reveal` is in it). */
-typedef enum { CUI_MD_TABLE, CUI_MD_CODE } cui_md_block_kind;
+typedef enum cui_md_block_kind { CUI_MD_TABLE, CUI_MD_CODE } cui_md_block_kind;
 typedef struct cui_md_block_info {
     cui_md_block_kind kind;
     int from, to;              /* its bytes in the text: from its first line's words to its last line's end */

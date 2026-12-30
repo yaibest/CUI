@@ -208,7 +208,7 @@ def main():
     named = set(api["opts_structs"]) | set(api["data_structs"]) | set(api["enums"]) | set(tds)
     unknown = sorted({n for t in types for n in re.findall(r"\bcui_\w+", t)} - named)
     check("every cui_ type in a signature or field is a struct, enum or typedef", not unknown, unknown)
-    defines = dict(re.findall(r"^#define\s+(CUI_[A-Z0-9_]+)\s+([0-9]+)\s*$", read("include/cui/cui.h"), re.M))
+    defines = dict(re.findall(r"^#define\s+(CUI_[A-Z0-9_]+)\s+\(?(-?[0-9]+)\)?[ \t]*(?:/\*.*)?$", read("include/cui/cui.h"), re.M))
     consts = api["constants"]
     check("constants: CUI_REGEX_GROUPS and CUI_FLAG_ENVS with their values",
           consts.get("CUI_REGEX_GROUPS", {}).get("value") == int(defines["CUI_REGEX_GROUPS"])

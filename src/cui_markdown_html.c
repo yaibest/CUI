@@ -413,7 +413,6 @@ static float md_html_list(md_ctx *c, const md_box *b, const md_tag *t, const md_
         cui__open(ui, row);
         int mk = cui__leaf(ui, 0, CUI_PX(colw), CUI_PX(f.lh));
         md_mark_paint *mp = cui__frame_alloc(ui, sizeof *mp);
-        memset(mp, 0, sizeof *mp);
         mp->kind = ordered;
         mp->depth = b->depth;
         mp->c = c->marker_c;
@@ -579,7 +578,6 @@ static float md_html_element(md_ctx *c, const md_box *b, const md_tag *t, const 
         nn->align = CUI_ALIGN_START;
         int mk = cui__leaf(ui, 0, CUI_PX(18 * u), CUI_PX(f.lh));
         md_mark_paint *mp = cui__frame_alloc(ui, sizeof *mp);
-        memset(mp, 0, sizeof *mp);
         mp->depth = b->depth;
         mp->c = c->marker_c;
         mp->f = f;

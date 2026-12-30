@@ -1579,7 +1579,6 @@ static int md_footnote(md_ctx *c, const md_box *b, const md_def *d, const md_lin
     }
     float u = c->u;
     md_mark_paint *mp = cui__frame_alloc(ui, sizeof *mp);
-    memset(mp, 0, sizeof *mp);
     mp->kind = 1;
     mp->c = c->marker_c;
     mp->f = cui__md_body(c);
