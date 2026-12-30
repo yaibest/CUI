@@ -350,6 +350,14 @@ void cui__theme_update(cui_ctx *ui) {
     if (mf->bg.a && mt->bg.a) next.menu.bg = cui_mix(mf->bg, mt->bg, t);
     if (mf->highlight.a && mt->highlight.a) next.menu.highlight = cui_mix(mf->highlight, mt->highlight, t);
     if (mf->highlight_fg.a && mt->highlight_fg.a) next.menu.highlight_fg = cui_mix(mf->highlight_fg, mt->highlight_fg, t);
+    if (mf->check.a && mt->check.a) next.menu.check = cui_mix(mf->check, mt->check, t);
+    if (mf->quiet.a && mt->quiet.a) next.menu.quiet = cui_mix(mf->quiet, mt->quiet, t);
+    if (from->over.edge.a && to->over.edge.a) next.over.edge = cui_mix(from->over.edge, to->over.edge, t);
+    if (from->over.rule.a && to->over.rule.a) next.over.rule = cui_mix(from->over.rule, to->over.rule, t);
+    const cui_field_look *ff = &from->field, *ft = &to->field;
+    if (ff->bg.a && ft->bg.a) next.field.bg = cui_mix(ff->bg, ft->bg, t);
+    if (ff->edge.a && ft->edge.a) next.field.edge = cui_mix(ff->edge, ft->edge, t);
+    if (ff->ring.a && ft->ring.a) next.field.ring = cui_mix(ff->ring, ft->ring, t);
     const cui_color *cf = &from->code.editor_bg, *ct = &to->code.editor_bg;
     cui_color *cn = &next.code.editor_bg;   /* (cui_code_look: colors only) */
     for (int i = 0; i < (int)(sizeof to->code / sizeof(cui_color)); i++)

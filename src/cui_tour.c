@@ -117,7 +117,7 @@ int cui_tour_ex(cui_ctx *ui, const char *id_str, const cui_tour_step *steps, int
     cui_node *cn = &ui->nodes[card];
     cn->bg = CUI_C(ui, SURFACE_RAISED);
     cn->border = 1;
-    cn->border_color = ui->mode == CUI_THEME_DARK ? CUI_C(ui, BORDER) : cui_alpha(cui__rgba(0, 0, 0, 255), 0.06f);
+    cn->border_color = cui__float_edge(ui, 0.06f);
     cn->radius = CUI_CORNERS(ui->theme.radius_panel);
     cn->elevation = CUI_ELEVATION_FLOATING; cn->elevation_alpha = 1;
     cn->pad[0] = cn->pad[2] = 16; cn->pad[1] = cn->pad[3] = 18;

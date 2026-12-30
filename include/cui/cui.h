@@ -475,6 +475,9 @@ CUI_API const char *cui_get_clipboard_text(cui_ctx *ui);
 
 /* Queries, useful for app level shortcuts. */
 CUI_API bool cui_key_pressed(cui_ctx *ui, cui_key key);          /* pressed this frame (with repeat) */
+/* as cui_key_pressed, and what is built after it this frame does not see the press: Escape that clears a search before
+ * the dialog it is in would close on it */
+CUI_API bool cui_key_take(cui_ctx *ui, cui_key key);
 CUI_API bool cui_key_down(cui_ctx *ui, cui_key key);
 CUI_API bool cui_shortcut(cui_ctx *ui, int mods, cui_key key);   /* e.g. cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_K) */
 CUI_API int cui_key_mods(cui_ctx *ui);
@@ -513,7 +516,29 @@ typedef struct cui_menu_look {
                              * or slide, as system menus answer a click */
     bool check_left;        /* a check column at every item's left (its tick there when checked), as desktop
                              * menus have, instead of the tick at the right end */
+    cui_color check;        /* the tick (FOREGROUND) */
+    cui_color quiet;        /* headings among the items and their shortcuts (TEXT_MUTED) */
 } cui_menu_look;
+
+/* How what floats over the window looks: menus, popovers, hover cards, dialogs, sheets, toasts, the
+ * command palette and the tour's card. Every field at 0 keeps CUI's look. */
+typedef struct cui_float_look {
+    cui_color edge;         /* the line round it (dark: BORDER; light: a faint black) */
+    cui_color rule;         /* a line inside one: a menu's separator (BORDER) */
+    bool flat;              /* no lighter line along the top edge in dark mode: `edge` alone draws it */
+    bool tooltip;           /* tooltips are such a panel too: its color, edge and text, instead of the theme's inverse */
+} cui_float_look;
+
+/* How a boxed field looks: text fields, text areas, search fields. Every color with alpha 0 keeps CUI's. */
+typedef struct cui_field_look {
+    cui_color bg;           /* its fill (SURFACE) */
+    cui_color edge, edge_hover;   /* its line at rest and under the pointer (3:1 on SURFACE) */
+    cui_color edge_focus;   /* ... with the keyboard (the accent) */
+    cui_color ring;         /* 3 points outside the line with the keyboard, however it came to it (none; the focus
+                             * ring only when the keys moved it there) */
+    float pad;              /* the text's inset from its ends (CUI's) */
+    float height;           /* a one-line field's at the middle size (control_md) */
+} cui_field_look;
 
 /* The surfaces code is shown on. A color with alpha 0 keeps CUI's (dark: SURFACE a little toward
  * BACKGROUND; light: SURFACE_MUTED), so an app whose theme has its own editor color sets these in its
@@ -539,6 +564,7 @@ typedef struct cui_theme {
     float heading[4];                           /* h1..h4: 36/28/22/17 */
 
     cui_shadow shadow_resting[2], shadow_raised[2], shadow_floating[2];
+    cui_shadow shadow_dialog[2];   /* dialogs, sheets and bare modals; all alphas 0: shadow_floating */
 
     /* The app's syntax colors by cui_syntax_kind (CUI_SYNTAX_TEXT..CUI_SYNTAX_WARNING,
      * CUI_SYNTAX_SLOTS of them); one with alpha 0 keeps CUI's (for the kinds after
@@ -548,6 +574,8 @@ typedef struct cui_theme {
 
     cui_menu_look menu;     /* menus; all 0: CUI's look */
     cui_code_look code;     /* code's surfaces; all 0: CUI's */
+    cui_float_look over;    /* what floats over the window; all 0: CUI's */
+    cui_field_look field;   /* boxed text fields; all 0: CUI's */
 
     float motion;           /* 1 = normal, 0 = reduced motion (no travel), >1 slow motion */
     float font_scale;       /* user text scale multiplier (default 1) */
@@ -699,7 +727,8 @@ typedef enum cui_justify {
     CUI_JUSTIFY_START = 0, CUI_JUSTIFY_CENTER, CUI_JUSTIFY_END, CUI_JUSTIFY_BETWEEN, CUI_JUSTIFY_AROUND
 } cui_justify;
 
-typedef enum cui_elevation { CUI_ELEVATION_NONE = 0, CUI_ELEVATION_RESTING, CUI_ELEVATION_RAISED, CUI_ELEVATION_FLOATING } cui_elevation;
+typedef enum cui_elevation { CUI_ELEVATION_NONE = 0, CUI_ELEVATION_RESTING, CUI_ELEVATION_RAISED, CUI_ELEVATION_FLOATING,
+    CUI_ELEVATION_DIALOG /* a dialog's: cui_theme.shadow_dialog, or the floating one */ } cui_elevation;
 
 /* Options for every container. All fields are optional. */
 typedef struct cui_box {
@@ -1244,7 +1273,7 @@ CUI_API void cui_sheet_end(cui_ctx *ui);
  * clips its content. Colors and corners 0 (alpha 0) keep the dialog's. */
 typedef struct cui_modal_opts {
     int _;
-    float width, height;       /* default 720 x 520 */
+    float width, height;       /* default 720 x 520; height < 0: as high as its content, up to the window less the margin */
     float margin;              /* kept free around it in a small window; default 32 */
     float radius;              /* default the theme's surface radius */
     cui_color bg, border_color;

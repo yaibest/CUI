@@ -200,6 +200,17 @@ cui_theme_get(ui)->motion = 2.0f;    /* slow motion, handy when designing */
 
 Respect your users' system setting by passing it in at startup.
 
+## Floating panels and fields
+
+`t->over` (`cui_float_look`) is the look of what floats over the window: menus, popovers, hover cards, dialogs, sheets, toasts and the command palette. `edge` is the line round them and `rule` a menu's separator; `flat` leaves out the lighter line along the top edge in dark mode, for an `edge` that is clear enough alone; `tooltip` makes tooltips small panels of the same kind instead of the theme's inverse. `t->field` (`cui_field_look`) is the look of boxed text fields: their fill, their line at rest, hovered and with the keyboard, and `ring`, 3 points outside the line of the field that has the keyboard. `t->shadow_dialog` gives dialogs, sheets and bare modals a deeper shadow than menus have. Every field at 0 (a color with alpha 0) keeps CUI's look.
+
+```c
+t->over = (cui_float_look){ .edge = CUI_RGB(0x5c626e), .rule = CUI_RGB(0x3c414b), .flat = true, .tooltip = true };
+t->field = (cui_field_look){ .bg = t->colors[CUI_TOKEN_BACKGROUND], .edge = CUI_RGB(0x505661), .edge_focus = t->colors[CUI_TOKEN_ACCENT],
+                             .ring = cui_alpha(t->colors[CUI_TOKEN_ACCENT], 0.24f) };
+t->shadow_dialog[0] = (cui_shadow){ .y = 20, .blur = 48, .alpha = 0.45f };
+```
+
 ## Shadows
 
 Only floating layers (menus, popovers, dialogs, toasts) cast shadows. Cards rest on a border. The three elevations come from the theme and are tuned separately for light and dark:

@@ -129,3 +129,4 @@ To take a newer upstream: merge it into this branch (`git merge`, never a rebase
 | `cui_markdown_block_at` | the Markdown preview's own buttons: a table's "+" bars and its row and column handles, a code block's language |
 | `cui_table_opts.grid`, `cui_markdown_opts.table_grid` | the Markdown preview: columns told apart while cells are empty |
 | `cui_app_clipboard_html` (macOS, Windows, X11) | what is pasted from a browser into the Markdown preview becomes Markdown (plan 24 step 4) |
+| `cui_theme.over` / `.field` / `.shadow_dialog`, `cui_menu_look.check` / `.quiet`, `cui_key_take`, `cui_modal_opts.height` < 0, a bare modal as fast as a dialog | menus, dropdowns, tooltips, dialogs and the settings window in one look (docs/design/ui/surfaces.md): a clear line round every panel, fields of one kind; kit_dialog draws its own card |

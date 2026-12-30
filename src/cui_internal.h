@@ -1000,6 +1000,7 @@ bool cui__icon_button_id(cui_ctx *ui, cui_id id, const char *icon, const cui_but
  * is the only thing that marks them. */
 cui_color cui__quiet_edge(cui_ctx *ui, float hover);
 cui_color cui__control_edge(cui_ctx *ui, float hover);   /* the 3:1 edge of fields, checks, radios, dropzones */
+cui_color cui__float_edge(cui_ctx *ui, float alpha);      /* the line round what floats (cui_theme.over.edge); alpha: the black of light mode's own */
 cui_color cui__edge_on(cui_ctx *ui);                     /* the edge of a focused or open field */
 void cui__focus_ring(cui_ctx *ui, int node, float alpha);   /* keyboard focus ring painted after the node */
 void cui__icon_swap(cui_ctx *ui, cui_id state_id, const char *icon, float size, cui_color c);

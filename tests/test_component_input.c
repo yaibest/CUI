@@ -254,6 +254,29 @@ static void test_cursor(cui_ctx *ui) {
     cui_set_platform(ui, NULL);
 }
 
+/* a press taken: what is built after it does not see it (a search clears, the dialog it is in stays open) */
+static void test_key_take(cui_ctx *ui) {
+    bool open = true;
+    for (int i = 0; i < 2; i++) {
+        const cui_input_event esc = { .kind = CUI_INPUT_KEY, .key = CUI_KEY_ESCAPE, .down = true };
+        const cui_input_event up = { .kind = CUI_INPUT_KEY, .key = CUI_KEY_ESCAPE };
+        cui_begin_frame(ui, 1.0f / 60);
+        if (cui_modal_begin(ui, "Taken", &open, NULL)) cui_modal_end(ui);
+        cui_end_frame(ui);
+        cui_begin_frame(ui, 1.0f / 60);
+        cui_dispatch_input(ui, &esc, NULL, NULL);
+        if (i == 0) {   /* the first Escape is the search's */
+            CHECK(cui_key_take(ui, CUI_KEY_ESCAPE));
+            CHECK(!cui_key_take(ui, CUI_KEY_ESCAPE) && !cui_key_pressed(ui, CUI_KEY_ESCAPE));
+        }
+        if (cui_modal_begin(ui, "Taken", &open, NULL)) cui_modal_end(ui);
+        cui_dispatch_input(ui, &up, NULL, NULL);
+        cui_end_frame(ui);
+        CHECK(open == (i == 0));
+    }
+    for (int i = 0; i < 60; i++) { cui_begin_frame(ui, 1.0f / 30); if (cui_modal_begin(ui, "Taken", &open, NULL)) cui_modal_end(ui); cui_end_frame(ui); }
+}
+
 /* whether anybody can see the window: told by the host, true until then */
 static void test_visible(cui_ctx *ui) {
     CHECK(cui_window_visible(ui));
@@ -527,6 +550,7 @@ int main(void) {
     test_ime_mirror(ui);
     test_cursor(ui);
     test_ctrl_tab_release(ui);
+    test_key_take(ui);
     test_modal_canvas_with_popovers(ui);
     test_visible(ui);
     test_caret_rests(ui);

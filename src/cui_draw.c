@@ -594,7 +594,8 @@ void cui__draw_focus_ring(cui_ctx *ui, cui_rect r, cui_corners rad, float alpha)
 void cui__draw_elevation(cui_ctx *ui, cui_rect r, cui_corners rad, cui_elevation e, float alpha) {
     if (e == CUI_ELEVATION_NONE || alpha <= 0) return;
     cui_theme *t = &ui->theme;
-    const cui_shadow *sh = e == CUI_ELEVATION_RESTING ? t->shadow_resting : e == CUI_ELEVATION_RAISED ? t->shadow_raised : t->shadow_floating;
+    bool dialog = e == CUI_ELEVATION_DIALOG && (t->shadow_dialog[0].alpha > 0 || t->shadow_dialog[1].alpha > 0);
+    const cui_shadow *sh = e == CUI_ELEVATION_RESTING ? t->shadow_resting : e == CUI_ELEVATION_RAISED ? t->shadow_raised : dialog ? t->shadow_dialog : t->shadow_floating;
     for (int i = 1; i >= 0; i--) {
         if (sh[i].alpha <= 0) continue;
         cui_vec2 off = { 0, sh[i].y };

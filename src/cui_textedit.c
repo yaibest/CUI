@@ -1138,6 +1138,17 @@ static void cui__edit_dtor(cui_ctx *ui, void *data) {
 }
 
 /** Build the editor and its chrome with a shared disabled state. */
+#define CUI__FIELD_RING 3.0f   /* cui_field_look.ring's width */
+
+/* The theme's own ring round the field with the keyboard (cui_field_look.ring), outside its line. */
+static void cui__paint_field_ring(cui_ctx *ui, cui_node *n, void *data) {
+    float w = CUI__FIELD_RING;
+    cui_rect r = { n->rect.x - w, n->rect.y - w, n->rect.w + 2 * w, n->rect.h + 2 * w };
+    cui_corners c = { n->radius.tl + w, n->radius.tr + w, n->radius.br + w, n->radius.bl + w };
+    cui_color ring = ui->theme.field.ring;
+    cui_draw_rect_border(ui, r, c, cui__rgba(0, 0, 0, 0), cui_alpha(ring, *(float *)data), w);
+}
+
 int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_input_opts *o, bool multiline, int style, const char *search_icon) {
     cui_input_opts d;
     memset(&d, 0, sizeof d);
@@ -1207,7 +1218,8 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
 
     int len = (int)strlen(buf);
     bool has_error = o->error && *o->error;
-    float h = multiline ? (o->height > 0 ? o->height : 96) : style == CUI__FIELD_BARE && o->height > 0 ? o->height : cui__control_height(ui, o->size);
+    float h = multiline ? (o->height > 0 ? o->height : 96) : style == CUI__FIELD_BARE && o->height > 0 ? o->height
+            : style == CUI__FIELD_BOXED && o->size == CUI_SIZE_MD && ui->theme.field.height > 0 ? ui->theme.field.height : cui__control_height(ui, o->size);
 
     int outer = -1;
     if (style == CUI__FIELD_BOXED && (o->label || o->hint || o->error)) {
@@ -1234,10 +1246,12 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
         bn->pad[1] = bn->pad[3] = CUI__FIELD_PAD;
         if (multiline) { bn->pad[0] = bn->pad[2] = 8; }
         if (o->icon || search_icon) bn->pad[3] = CUI__FIELD_PAD_ICON;
-        bn->bg = disabled ? CUI_C(ui, SURFACE_MUTED) : CUI_C(ui, SURFACE);
+        const cui_field_look *fl = &ui->theme.field;
+        if (fl->pad > 0 && !o->icon && !search_icon) bn->pad[1] = bn->pad[3] = fl->pad;
+        bn->bg = disabled ? CUI_C(ui, SURFACE_MUTED) : fl->bg.a ? fl->bg : CUI_C(ui, SURFACE);
         bn->border = 1;
-        cui_color border = cui__control_edge(ui, e->hover);
-        cui_color focus_c = cui__edge_on(ui);
+        cui_color border = fl->edge.a ? cui_mix(fl->edge, fl->edge_hover.a ? fl->edge_hover : fl->edge, e->hover) : cui__control_edge(ui, e->hover);
+        cui_color focus_c = fl->edge_focus.a ? fl->edge_focus : cui__edge_on(ui);
         border = cui_mix(border, focus_c, e->focus);
         if (has_error) border = CUI_C(ui, DANGER);
         bn->border_color = border;
@@ -1370,7 +1384,13 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
         ui->nodes[box].pad[1] = 6;
     }
     cui__close(ui);
-    if (style == CUI__FIELD_BOXED && e->focus > 0.01f && ui->focus_visible) {
+    if (style == CUI__FIELD_BOXED && e->focus > 0.01f && ui->theme.field.ring.a) {
+        float *fa = cui__frame_alloc(ui, sizeof(float));
+        *fa = e->focus;
+        ui->nodes[box].paint_data = fa;
+        ui->nodes[box].paint = cui__paint_field_ring;
+        ui->nodes[box].flags |= CUI_NF_PAINT_AFTER;
+    } else if (style == CUI__FIELD_BOXED && e->focus > 0.01f && ui->focus_visible) {
         float *fa = cui__frame_alloc(ui, sizeof(float));
         *fa = e->focus;
         ui->nodes[box].paint_data = fa;

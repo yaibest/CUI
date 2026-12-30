@@ -231,6 +231,11 @@ cui_color cui__control_edge(cui_ctx *ui, float hover) {
     return cui_mix(CUI_C(ui, BORDER_STRONG), CUI_C(ui, TEXT_MUTED), 0.5f * cui__clampf(hover, 0, 1));
 }
 
+cui_color cui__float_edge(cui_ctx *ui, float alpha) {
+    if (ui->theme.over.edge.a) return ui->theme.over.edge;
+    return ui->mode == CUI_THEME_DARK ? CUI_C(ui, BORDER) : cui_alpha(cui__rgba(0, 0, 0, 255), alpha);
+}
+
 cui_color cui__edge_on(cui_ctx *ui) {
     return ui->accent == CUI_ACCENT_NEUTRAL ? CUI_C(ui, TEXT_SECONDARY) : CUI_C(ui, ACCENT);
 }

@@ -6,6 +6,9 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_theme.over` (`cui_float_look`), `cui_theme.field` (`cui_field_look`), `cui_theme.shadow_dialog`, and `check` and `quiet` in `cui_menu_look`: an app's theme sets the line round menus, popovers, dialogs and toasts, a menu's separators, headings, shortcuts and tick, tooltips as small panels instead of the inverse bubble, a dialog's own shadow, and boxed text fields' fill, line, focus color and a soft ring round the field with the keyboard. All 0 keeps CUI's look. See [Floating panels and fields](docs/theming.md#floating-panels-and-fields).
+- `cui_key_take`: `cui_key_pressed` that keeps the press from what is built after it in the frame, such as Escape clearing a search instead of closing the dialog it is in.
+- `cui_modal_opts.height` below 0: the bare modal is as high as its content, up to the window less its margin.
 - Table, data grid, tree table: `clearable` in `cui_table_sort` lets a header clear the sorting. Its clicks go through low to high, high to low and unsorted (`column` is -1) ([#274](https://github.com/yappologistic/CUI/pull/274), [#273](https://github.com/yappologistic/CUI/issues/273)).
 - Text fields (`cui_input`, `cui_search` and `cui_textarea`) take `.badge` and `.badge_tone` in `cui_input_opts`, drawing a small tinted badge at the trailing edge of the field (after `suffix` and before trailing action buttons). See [Text field](docs/components.md#text-field) ([#307](https://github.com/yappologistic/CUI/pull/307), [#306](https://github.com/yappologistic/CUI/issues/306)).
 - Month calendar: with `.movable`, events can be dragged to another day. `cui_month_result` reports the event and the number of days in `moved` and `moved_days`, and Esc gives the drag up ([#266](https://github.com/yappologistic/CUI/pull/266), [#265](https://github.com/yappologistic/CUI/issues/265)).
@@ -112,6 +115,8 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Changed
 
+- A bare modal (`cui_modal`) opens as fast as a dialog does; it took the longer time of a sheet.
+- Fixed: `cui_popover_opts.max_height` did nothing for a popover that is a menu (`.menu`).
 - macOS: the `contentView` of the window that `cui_app_native_window` returns is now a container, and the view CUI draws in is inside it ([#319](https://github.com/yappologistic/CUI/pull/319)).
 - Wayland, software renderer: animations are drawn when the compositor asks for the next frame, not by a timer, so no frame is drawn that is never shown ([#247](https://github.com/yappologistic/CUI/pull/247)).
 - `cui_code_block_fn` (`cui_markdown_opts.code_block`) returns a bool: false leaves that block to the built-in `cui_code_block`, so an app can draw the blocks of one language (a diagram) and keep the rest as they are.
